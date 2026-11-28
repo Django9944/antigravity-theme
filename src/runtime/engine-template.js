@@ -349,26 +349,15 @@
     try {
         const origGetPropertyValue = CSSStyleDeclaration.prototype.getPropertyValue;
         const rootDeclarations = new WeakSet();
-        try {
-            if (document.documentElement) {
-                rootDeclarations.add(document.documentElement.style);
-                if (typeof window.getComputedStyle === 'function') {
-                    const origGetComputedStyle = window.getComputedStyle;
-                    rootDeclarations.add(origGetComputedStyle.call(window, document.documentElement));
-                    window.getComputedStyle = function(el, pseudo) {
-                        const decl = origGetComputedStyle.call(window, el, pseudo);
-                        try {
-                            if (el === document.documentElement && !pseudo) rootDeclarations.add(decl);
-                        } catch (e) {}
-                        return decl;
-                    };
-                }
-            }
-        } catch (e) {}
+        let capturingRootDecl = false;
 
         CSSStyleDeclaration.prototype.getPropertyValue = function(prop) {
             if (prop !== '--background') {
                 return origGetPropertyValue.call(this, prop);
+            }
+            if (capturingRootDecl) {
+                try { rootDeclarations.add(this); } catch (e) {}
+                return '';
             }
             const val = origGetPropertyValue.call(this, prop);
             if (val && val.trim() === 'transparent' && activeThemeId() !== 'stock') {
@@ -383,6 +372,35 @@
             }
             return val;
         };
+
+        const registerRootDeclaration = (decl) => {
+            if (!decl) return;
+            try {
+                rootDeclarations.add(decl);
+                capturingRootDecl = true;
+                decl.getPropertyValue('--background');
+            } catch (e) {
+            } finally {
+                capturingRootDecl = false;
+            }
+        };
+
+        try {
+            if (document.documentElement) {
+                registerRootDeclaration(document.documentElement.style);
+                if (typeof window.getComputedStyle === 'function') {
+                    const origGetComputedStyle = window.getComputedStyle;
+                    registerRootDeclaration(origGetComputedStyle.call(window, document.documentElement));
+                    window.getComputedStyle = function(el, pseudo) {
+                        const decl = origGetComputedStyle.call(window, el, pseudo);
+                        try {
+                            if (el === document.documentElement && !pseudo) registerRootDeclaration(decl);
+                        } catch (e) {}
+                        return decl;
+                    };
+                }
+            }
+        } catch (e) {}
     } catch (e) {}
 
     // 复用持久隐蔽探测节点，替代每次向 body 插拔 div
