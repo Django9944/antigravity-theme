@@ -77,7 +77,7 @@ jobs:
 
       - name: Download official Antigravity.zip & run real app.asar injection test
         id: verify_asar
-        if: steps.probe.outputs.is_new == 'true' || steps.issue_state.outputs.already_tracked == 'false' || github.event.inputs.force_verify_asar == 'true'
+        if: steps.probe.outputs.is_new == 'true' || github.event.inputs.force_verify_asar == 'true'
         run: |
           set +e
           node scripts/check-antigravity-upstream.mjs --json --verify-remote-asar --sync-manifest > verified.json
@@ -191,14 +191,26 @@ jobs:
 
             core.setOutput('pr_url', prUrl);
 
-      - name: Create or update compatibility tracking Issue
-        if: steps.probe.outputs.is_new == 'true' || steps.issue_state.outputs.already_tracked == 'false' || github.event.inputs.force_verify_asar == 'true'
+      - name: Create, update, or auto-close compatibility tracking Issue
+        if: steps.probe.outputs.is_new == 'true' || github.event.inputs.force_verify_asar == 'true' || steps.issue_state.outputs.issue_num != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUM: ${{ steps.issue_state.outputs.issue_num }}
           ALREADY_TRACKED: ${{ steps.issue_state.outputs.already_tracked }}
           HOST_PR_URL: ${{ steps.host_pr.outputs.pr_url }}
+          IS_NEW: ${{ steps.probe.outputs.is_new }}
+          FORCE_VERIFY: ${{ github.event.inputs.force_verify_asar == true }}
+          LATEST_VER: ${{ steps.probe.outputs.latest_ver }}
+          BUILD_ID: ${{ steps.probe.outputs.build_id }}
         run: |
+          if [ "$IS_NEW" != "true" ] && [ "$FORCE_VERIFY" != "true" ]; then
+            if [ -n "$ISSUE_NUM" ]; then
+              gh issue comment "$ISSUE_NUM" --body "✅ 仓库 \`manifest.json\` 的 \`verifiedHostVersion\` 已同步至 Antigravity \`${LATEST_VER}\` (\`${BUILD_ID}\`)，自动收敛关闭本追踪 Issue。"
+              gh issue close "$ISSUE_NUM" --reason completed
+            fi
+            exit 0
+          fi
+
           TITLE="[Antigravity Watch] Official IDE Update & Compatibility Status"
           BODY="$(node -e "
             const d = require('./verified.json');
@@ -235,6 +247,17 @@ jobs:
           COMPAT="$(node -e "console.log(require('./verified.json').asarVerification?.compatible ? 'true' : 'false')")"
           VER="$(node -e "console.log(require('./verified.json').latestHostVersion)")"
           BUILD="$(node -e "console.log(require('./verified.json').buildId)")"
+
+          if [ "$IS_NEW" != "true" ] && [ "$COMPAT" = "true" ]; then
+            if [ -n "$ISSUE_NUM" ]; then
+              gh issue edit "$ISSUE_NUM" --body "$BODY"
+              gh issue comment "$ISSUE_NUM" --body "✅ 强制复测通过且 \`manifest.json\` 已同步至 Antigravity \`${VER}\` (\`${BUILD}\`)，自动收敛关闭本追踪 Issue。"
+              gh issue close "$ISSUE_NUM" --reason completed
+            else
+              echo "Host ${VER} (${BUILD}) verified compatible and already synced in manifest.json; no issue needed."
+            fi
+            exit 0
+          fi
 
           if [ -n "$ISSUE_NUM" ]; then
             gh issue edit "$ISSUE_NUM" --body "$BODY"
