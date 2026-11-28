@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: write
       contents: write
       issues: write
       pull-requests: write
@@ -31,6 +32,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -117,7 +120,9 @@ jobs:
         env:
           LATEST_VER: ${{ steps.probe.outputs.latest_ver }}
           BUILD_ID: ${{ steps.probe.outputs.build_id }}
+          HAS_AUTO_PR_TOKEN: ${{ secrets.AUTO_PR_TOKEN != '' }}
         with:
+          github-token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
           script: |
             const ver = process.env.LATEST_VER;
             const buildId = process.env.BUILD_ID;
@@ -146,6 +151,7 @@ jobs:
               base: 'main',
             });
 
+            let prUrl = '';
             if (openPrs.data.length > 0) {
               const pr = openPrs.data[0];
               await github.rest.pulls.update({
@@ -155,25 +161,35 @@ jobs:
                 title,
                 body,
               });
-              core.setOutput('pr_url', pr.html_url);
-              return;
+              prUrl = pr.html_url;
+            } else {
+              const created = await github.rest.pulls.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                head: syncBranch,
+                base: 'main',
+                body,
+              });
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: created.data.number,
+                labels: ['upstream-sync'],
+              });
+              prUrl = created.data.html_url;
             }
 
-            const created = await github.rest.pulls.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title,
-              head: syncBranch,
-              base: 'main',
-              body,
-            });
-            await github.rest.issues.addLabels({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: created.data.number,
-              labels: ['upstream-sync'],
-            });
-            core.setOutput('pr_url', created.data.html_url);
+            if (process.env.HAS_AUTO_PR_TOKEN !== 'true') {
+              await github.rest.actions.createWorkflowDispatch({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                workflow_id: 'ci.yml',
+                ref: syncBranch,
+              });
+            }
+
+            core.setOutput('pr_url', prUrl);
 
       - name: Create or update compatibility tracking Issue
         if: steps.probe.outputs.is_new == 'true' || steps.issue_state.outputs.already_tracked == 'false' || github.event.inputs.force_verify_asar == 'true'

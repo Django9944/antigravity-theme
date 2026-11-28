@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: write
       contents: write
       issues: write
       pull-requests: write
@@ -25,6 +26,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -87,7 +89,9 @@ jobs:
           LATEST_HEADING: ${{ steps.monitor.outputs.latest }}
           ADDED_ENTRIES_JSON: ${{ steps.monitor.outputs.added_entries }}
           ADDED_HOST_VARS_JSON: ${{ steps.monitor.outputs.added_host_vars }}
+          HAS_AUTO_PR_TOKEN: ${{ secrets.AUTO_PR_TOKEN != '' }}
         with:
+          github-token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
           script: |
             const latest = process.env.LATEST_HEADING || 'unknown';
             const addedEntries = JSON.parse(process.env.ADDED_ENTRIES_JSON || '[]');
@@ -112,7 +116,7 @@ jobs:
             ];
             const body = bodyLines.join('\n');
 
-            // 1. Create or update Pull Request forchore/upstream-antigravity-sync
+            // 1. Create or update Pull Request for chore/upstream-antigravity-sync
             const openPrs = await github.rest.pulls.list({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -148,6 +152,15 @@ jobs:
                 labels: ['upstream-sync'],
               });
               prUrl = createdPr.data.html_url;
+            }
+
+            if (process.env.HAS_AUTO_PR_TOKEN !== 'true') {
+              await github.rest.actions.createWorkflowDispatch({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                workflow_id: 'ci.yml',
+                ref: syncBranch,
+              });
             }
 
             // 2. Open or update tracking issue linked to the automated PR
