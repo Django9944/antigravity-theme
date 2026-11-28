@@ -546,15 +546,6 @@ div[class*="selection-popup"] [class*="bg-border"],
   --voice-panel-shadow: 0 12px 32px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-@keyframes ag-voice-breathe {
-  0%, 100% {
-    box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.37), 0 2px 10px rgba(0, 0, 0, 0.65);
-  }
-  50% {
-    box-shadow: 0 0 0 5px rgba(0, 0, 0, 0.21), 0 4px 18px rgba(0, 0, 0, 0.65);
-  }
-}
-
 [data-testid="send-button"]:disabled,
 button[data-tooltip-id="input-send-button-send-tooltip"]:not([aria-label*="Cancel" i]):disabled {
   background: rgba(255, 255, 255, 0.08) !important;

@@ -24,6 +24,7 @@ $ManifestPath         = Join-Path $ScriptDir 'manifest.json'
 $PatcherScript        = Join-Path $ScriptDir 'core\asar-patcher.js'
 $UpdaterScript        = Join-Path $ScriptDir 'core\updater.js'
 $AutoHealTaskName     = 'AntigravityTheme-AutoHeal'
+$AutoHealPeriodicTask = 'AntigravityTheme-AutoHeal-Periodic'
 $LegacyAutoHealTask   = 'AntigravityCustomThemes-AutoHeal'
 
 function Die([string]$msg)  { Write-Host "[X] $msg" -ForegroundColor Red; exit 1 }
@@ -371,9 +372,10 @@ if ($DisableAutoHeal) {
         exit 0
     }
     $removed = Remove-ScheduledTaskIfExists $AutoHealTaskName
+    $removedPeriodic = Remove-ScheduledTaskIfExists $AutoHealPeriodicTask
     $removedLegacy = Remove-ScheduledTaskIfExists $LegacyAutoHealTask
-    if ($removed -or $removedLegacy) {
-        Ok "已停用并删除计划任务 ($AutoHealTaskName)"
+    if ($removed -or $removedPeriodic -or $removedLegacy) {
+        Ok "已停用并删除计划任务 ($AutoHealTaskName / $AutoHealPeriodicTask)"
     } else {
         Ok "当前未启用宿主升级自动恢复计划任务。"
     }
@@ -407,10 +409,14 @@ if ($EnableAutoHeal) {
     if ($crt.ExitCode -ne 0) {
         Die "创建计划任务失败：$($crt.Stderr) $($crt.Stdout)"
     }
+    $crtPeriodic = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Create', '/F', '/SC', 'HOURLY', '/MO', '4', '/TN', $AutoHealPeriodicTask, '/TR', $taskCmd)
+    if ($crtPeriodic.ExitCode -ne 0) {
+        Warn "每 4 小时定时自愈任务创建失败（已保留登录触发任务）：$($crtPeriodic.Stderr) $($crtPeriodic.Stdout)"
+    }
     if (Remove-ScheduledTaskIfExists $LegacyAutoHealTask) {
         Ok "已清理旧版计划任务 ($LegacyAutoHealTask)"
     }
-    Ok "已启用宿主升级自动恢复计划任务 ($AutoHealTaskName，用户登录时自动检测)"
+    Ok "已启用宿主升级自动恢复计划任务 ($AutoHealTaskName 登录触发 + $AutoHealPeriodicTask 每 4 小时巡检)"
     Write-Host "    停用命令：powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -DisableAutoHeal" -ForegroundColor Gray
     exit 0
 }
@@ -662,6 +668,9 @@ if ($Uninstall) {
     if (-not $IsSandbox) {
         if (Remove-ScheduledTaskIfExists $AutoHealTaskName) {
             Ok "已停用并删除计划任务 ($AutoHealTaskName)"
+        }
+        if (Remove-ScheduledTaskIfExists $AutoHealPeriodicTask) {
+            Ok "已停用并删除定时巡检任务 ($AutoHealPeriodicTask)"
         }
         if (Remove-ScheduledTaskIfExists $LegacyAutoHealTask) {
             Ok "已清理旧版计划任务 ($LegacyAutoHealTask)"

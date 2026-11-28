@@ -621,6 +621,14 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     expect(baseCss).toContain('@media (prefers-reduced-transparency: reduce)');
     expect(companionCss).toContain('@media (prefers-reduced-transparency: reduce)');
     expect(distCss).toContain('@media (prefers-reduced-transparency: reduce)');
+
+    // F16: voice-breathe animation must use compositor-only properties (no box-shadow repaint) and not duplicate in dark overrides
+    const voiceKeyframes = /@keyframes\s+ag-voice-breathe\s*\{([\s\S]*?)\n\}/.exec(baseCss);
+    expect(voiceKeyframes, 'host-surfaces.css missing @keyframes ag-voice-breathe').not.toBeNull();
+    expect(voiceKeyframes![1]).toContain('transform:');
+    expect(voiceKeyframes![1]).toContain('opacity:');
+    expect(voiceKeyframes![1]).not.toContain('box-shadow');
+    expect(darkCss).not.toContain('@keyframes ag-voice-breathe');
   });
 
   for (const variant of VARIANTS) {

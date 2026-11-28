@@ -272,6 +272,8 @@ try {
         assert.equal(ps1Raw[2], 0xbf, 'install.ps1 must begin with UTF-8 BOM');
         const ps1 = ps1Raw.toString('utf8');
         assert.ok(ps1.includes('AntigravityTheme-AutoHeal'));
+        assert.ok(ps1.includes('AntigravityTheme-AutoHeal-Periodic'));
+        assert.ok(ps1.includes("'HOURLY'"));
         assert.ok(ps1.includes('AntigravityCustomThemes-AutoHeal'));
 
         for (const bat of ['install.bat', 'uninstall.bat', '检查更新.bat']) {

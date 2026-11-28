@@ -1465,10 +1465,12 @@ button[data-tooltip-id="input-send-button-record-tooltip"][aria-pressed="true"] 
 
 @keyframes ag-voice-breathe {
   0%, 100% {
-    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16), 0 2px 10px rgba(239, 68, 68, 0.32);
+    transform: scale(1);
+    opacity: 1;
   }
   50% {
-    box-shadow: 0 0 0 5px rgba(239, 68, 68, 0.08), 0 4px 18px rgba(239, 68, 68, 0.55);
+    transform: scale(1.03);
+    opacity: 0.90;
   }
 }
 
