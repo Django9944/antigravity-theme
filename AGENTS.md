@@ -34,16 +34,19 @@ Run these commands (Node.js >= 20, `pnpm@10.34.9`) after your final edit:
 - Full unit, schema, APCA/WCAG contrast & Shiki snapshot suite: `pnpm test`
 - Cross-platform zero-dependency ASAR & installer sandbox suite: `pnpm test:asar`
 - Verify README release history sync & 3-archive release packager: `pnpm sync:readme && pnpm pack:release`
+- Remote post-push pipeline check: `gh run list --limit 5 && gh pr list --state open`
 
 ### Verification Policy
 
 1. Reproduce defects end-to-end before editing when feasible; confirm the test fails before the fix and passes after.
 2. Never claim a command passed if you did not run it after your final edit. Also assert `git status --porcelain dist/ manifest.json` is clean after `pnpm build`.
-3. For visual palette or desktop runtime CSS/JS changes, verify in `pnpm preview` (`preview/`) across Dark/Light families, `Stock` reset, `#FFFFFF`/`#000000` worst-case backdrops, and `Reduced Transparency` mode, and capture before/after screenshots.
+3. For visual palette or desktop runtime CSS/JS changes, verify in `pnpm preview` (`preview/`) across Dark/Light families, `Stock` reset, `#FFFFFF`/`#000000` worst-case backdrops, and `Reduced Transparency` mode, capture before/after screenshots, and run the 7-surface real-host desktop visual smoke checklist in [CONTRIBUTING.md](CONTRIBUTING.md).
+4. After pushing to GitHub, inspect remote workflow runs and open automated PRs (`gh run list --limit 5` and `gh pr list --state open`) to confirm all checks conclude `success` with zero failures or `action_required` stalls.
 
 ## Pull Request & Human Accountability
 
 - Follow Conventional Commits for PR titles: `feat|fix|docs|refactor|perf|test|build|ci|chore|revert(scope): concise outcome` (enforced by `.github/workflows/pr-title.yml`).
+- **AI co-author attribution**: When creating a git commit with AI assistance, append a blank line followed by `Co-authored-by: Gemini <176961590+gemini-code-assist[bot]@users.noreply.github.com>` at the end of the commit message.
 - **Human ownership is mandatory**: AI agents must NEVER check or attest to human review/readiness checkboxes (`Author Readiness`) in PR descriptions on behalf of the human owner.
 - Keep commits/PRs focused on one topic; never commit credentials, local scratch plans, or `release/` staging artifacts.
 - **Language & localization**: Keep code identifiers, commit messages, PR titles, and engineering governance files in English. Keep user-facing documentation synchronized across [README.md](README.md) (English) and [README.zh-CN.md](README.zh-CN.md) (Simplified Chinese).
