@@ -28,6 +28,7 @@ For visual/UI changes, attach Before/After screenshots from `pnpm preview` (`pre
 - [ ] `pnpm build` (and verified `git status --porcelain dist/ manifest.json` is clean) — `<observed result>`
 - [ ] `pnpm test` (DTCG/CSS schema, APCA/WCAG contrast, Shiki snapshots) — `<observed result>`
 - [ ] `pnpm test:asar` (Cross-platform ASAR patcher, updater & sandbox tests) — `<observed result>`
+- [ ] For runtime CSS/JS or palette changes: verified the 7-surface real-host desktop visual smoke checklist in `CONTRIBUTING.md` (model picker, `...` menu, Settings, Overview expand/collapse, confirmation `alertdialog`, `Stock` reset, Reduced Transparency)
 - [ ] Added a Changeset (`pnpm changeset`) and synchronized bilingual docs (`README.md` & `README.zh-CN.md`) if user-facing behavior changed
 
 ## Author Readiness (Human Owner Sign-Off Required)

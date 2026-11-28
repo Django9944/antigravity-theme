@@ -559,6 +559,70 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     expect(baseCss).toContain('will-change: transform, opacity;');
   });
 
+  it('protects all 7 real-host desktop UI smoke surfaces across base, dark, and companion runtime CSS', () => {
+    const baseCss = readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/host-surfaces.css'), 'utf8');
+    const darkCss = readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/host-dark-overrides.css'), 'utf8');
+    const companionCss = readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/companion.css'), 'utf8');
+    const distCss = readFileSync(resolve(DIST_DIR, 'runtime/current.css'), 'utf8');
+
+    const sharedHostSelectors = [
+      // 1. Model selector & dropdown menus
+      '[role="menu"]',
+      '[role="listbox"]',
+      '[data-popover-popup]',
+      '[data-menu-popup]',
+      '[data-select-popup]',
+      // 2. Top-right / title menu bar dropdown
+      '[data-testid="title-menu-bar"] [role="menu"]',
+      '[data-testid="title-menu-bar-option"]',
+      // 3. Settings modal isolation
+      '.settings-modal-container',
+      '[role="dialog"][aria-label="Settings"]',
+      ':not(.settings-modal-container)',
+      // 5. Confirmation & modal dialogs
+      'dialog[open]',
+      '[data-dialog-popup]',
+      '[data-alert-dialog-popup]',
+      '[data-radix-dialog-content]',
+      '[data-radix-alert-dialog-content]',
+    ] as const;
+
+    for (const [label, css] of [
+      ['host-surfaces.css', baseCss],
+      ['host-dark-overrides.css', darkCss],
+    ] as const) {
+      for (const selector of sharedHostSelectors) {
+        expect(css, `${label} missing real-host selector ${selector}`).toContain(selector);
+      }
+    }
+
+    // 4. Overview & portal exit transition hygiene
+    expect(baseCss).toContain('[data-base-ui-portal] [data-ending-style]');
+    expect(baseCss).toContain('[data-base-ui-portal] [data-closed]');
+    expect(baseCss).not.toMatch(/\[data-ending-style\][^{]*\{[^}]*opacity:\s*1\s*!important/);
+    expect(darkCss).not.toMatch(/\[data-ending-style\][^{]*\{[^}]*opacity:\s*1\s*!important/);
+
+    // Companion generic card rules must stay isolated from host menus/popovers/settings/overview
+    const companionExclusions = [
+      ':not(.settings-modal-container *)',
+      ':not([role="menu"])',
+      ':not([role="listbox"])',
+      ':not([data-popover-popup])',
+      ':not([data-menu-popup])',
+      ':not([data-select-popup])',
+      ':not([data-testid^="overview-panel-host-"])',
+    ] as const;
+    for (const exclusion of companionExclusions) {
+      expect(companionCss, `companion.css missing exclusion ${exclusion}`).toContain(exclusion);
+      expect(distCss, `dist/runtime/current.css missing exclusion ${exclusion}`).toContain(exclusion);
+    }
+
+    // 7. Reduced Transparency fallbacks in both host base and companion stylesheets
+    expect(baseCss).toContain('@media (prefers-reduced-transparency: reduce)');
+    expect(companionCss).toContain('@media (prefers-reduced-transparency: reduce)');
+    expect(distCss).toContain('@media (prefers-reduced-transparency: reduce)');
+  });
+
   for (const variant of VARIANTS) {
     describe(`Variant: ${variant.displayName} (${variant.id})`, () => {
       const variantDir = resolve(DIST_DIR, variant.id);

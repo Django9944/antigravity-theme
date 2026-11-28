@@ -25,6 +25,18 @@ pnpm test:asar        # Run standalone cross-platform ASAR patcher, updater & sa
 pnpm preview          # Launch interactive 3-pane workbench at http://127.0.0.1:4173/preview/
 ```
 
+### Real-Host Desktop Visual Smoke Checklist (7 Surfaces)
+
+Automated `pnpm preview` and unit tests do not cover every host Portal or modal DOM structure. Whenever modifying palettes or runtime CSS/JS (`src/runtime/`, `src/adapters/runtime-bundle.ts`), verify these 7 surfaces in the real Antigravity 2.0 desktop app across Dark and Light modes:
+
+1. **Model selector dropdown** (`[role="listbox"]` / `[data-select-popup]`): themed frosted surface, readable items, and dark neutral shadow (no bright halo).
+2. **Top-right `...` & title menu bar dropdown** (`[data-testid="title-menu-bar"] [role="menu"]`): themed glass background and hover contrast.
+3. **Settings modal** (`.settings-modal-container` / `[aria-label="Settings"]`): opaque surface, active navigation highlight, and readable switches/inputs.
+4. **Overview panel expand/collapse** (`⌥⌘O` / `[data-testid^="overview-panel-host-"]`): smooth `[data-ending-style]` fade-out without a 400 ms stall.
+5. **Confirmation modals (e.g., Delete Conversation)** (`[role="alertdialog"]` / `[aria-modal="true"]`): high-opacity `--ag-surface-modal` surface without distracting background text bleed-through.
+6. **`Stock` reset toggle**: clean restoration to native appearance with zero leftover theme attributes or injected surface styles.
+7. **Reduced Transparency mode** (`prefers-reduced-transparency: reduce`): opaque surfaces with `backdrop-filter: none`.
+
 ## Contribution Boundaries & Rules
 
 1. **Scope Alignment**: Check the "What We Will Not Merge" list in [VISION.md](VISION.md). This project exclusively targets the **Antigravity 2.0 Agent Desktop App** (code editor ports such as Antigravity IDE or VS Code are out of scope).
