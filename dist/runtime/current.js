@@ -367,8 +367,11 @@
         } catch (e) {}
 
         CSSStyleDeclaration.prototype.getPropertyValue = function(prop) {
+            if (prop !== '--background') {
+                return origGetPropertyValue.call(this, prop);
+            }
             const val = origGetPropertyValue.call(this, prop);
-            if (prop === '--background' && val && val.trim() === 'transparent' && activeThemeId() !== 'stock') {
+            if (val && val.trim() === 'transparent' && activeThemeId() !== 'stock') {
                 let isRoot = false;
                 try {
                     isRoot = (this === document.documentElement.style) || rootDeclarations.has(this);

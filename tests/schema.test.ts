@@ -442,6 +442,11 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     const closes = (cleanCss.match(/\}/g) || []).length;
     expect(opens).toBe(closes);
     expect(runtimeCss).toContain('html[data-ag-custom-theme]');
+    expect(runtimeCss).toContain('html[data-ag-custom-theme] ::selection');
+    expect(runtimeCss).toContain('html[data-ag-custom-theme] :is(.xterm, .monaco-editor) ::selection');
+    expect(runtimeCss).not.toContain(
+      ':not(.xterm):not(.xterm *):not(.monaco-editor):not(.monaco-editor *)::selection',
+    );
 
     const runtimeJs = readFileSync(resolve(DIST_DIR, 'runtime/current.js'), 'utf8');
     expect(() => new vm.Script(runtimeJs, { filename: 'dist/runtime/current.js' })).not.toThrow();

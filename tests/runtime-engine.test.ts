@@ -463,4 +463,29 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(fetchOptOut).not.toHaveBeenCalled();
   });
+
+  it('fast-paths non---background properties while bridging root --background to --terminal-bg for xterm (F9)', () => {
+    const win = createWindow((w) => {
+      w.document.body.innerHTML =
+        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+    });
+
+    win.eval(RUNTIME_JS);
+
+    const rootStyle = win.document.documentElement.style;
+    rootStyle.setProperty('--background', 'transparent');
+    rootStyle.setProperty('--terminal-bg', '#112233');
+    rootStyle.setProperty('--foreground', '#abcdef');
+
+    expect(rootStyle.getPropertyValue('--foreground')).toBe('#abcdef');
+    expect(rootStyle.getPropertyValue('--background')).toBe('#112233');
+
+    const stockItem = win.document.querySelector(
+      '.antigravity-theme-item[data-theme-id="stock"]',
+    ) as { click(): void } | null;
+    expect(stockItem).not.toBeNull();
+    stockItem!.click();
+
+    expect(rootStyle.getPropertyValue('--background')).toBe('transparent');
+  });
 });

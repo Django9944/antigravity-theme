@@ -241,8 +241,12 @@ html[data-ag-custom-theme] [data-testid="right-cluster-fade"] {
 }
 
 /* ---------- 5b. Theme-Adaptive Selection Highlight ---------- */
-html[data-ag-custom-theme] :not(.xterm):not(.xterm *):not(.monaco-editor):not(.monaco-editor *)::selection {
+html[data-ag-custom-theme] ::selection {
   background-color: var(--selection, rgba(var(--ag-accent-rgb), 0.24)) !important;
+}
+
+html[data-ag-custom-theme] :is(.xterm, .monaco-editor) ::selection {
+  background-color: revert !important;
 }
 
 /* ---------- 6. OKLCH Inline Code Capsules & Markdown Reading Hierarchy ---------- */
