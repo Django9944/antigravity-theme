@@ -42,6 +42,42 @@ export interface ChangelogReleaseEntry {
   readonly bullets: readonly string[];
 }
 
+const CHANGELOG_PREAMBLE_LINES = [
+  'All notable changes to `@django9944/antigravity-theme` will be documented in this file.',
+  'This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).',
+] as const;
+
+function isChangelogPreambleLine(line: string): boolean {
+  const trimmed = line.trim();
+  return (
+    trimmed.startsWith('All notable changes to ') ||
+    trimmed.startsWith('This project adheres to [Semantic Versioning]')
+  );
+}
+
+/**
+ * Ensures the Keep-a-Changelog preamble stays directly beneath `# Changelog`,
+ * even after `@changesets/cli` prepends a new `## <version>` block.
+ */
+export function normalizeChangelogPreamble(changelogMarkdown: string): string {
+  const clean = changelogMarkdown.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const lines = clean.split('\n');
+  const titleIndex = lines.findIndex((line) => /^#\s+Changelog\b/i.test(line.trim()));
+  if (titleIndex === -1) {
+    return changelogMarkdown;
+  }
+
+  const headerLines = lines.slice(0, titleIndex + 1);
+  const restLines = lines.slice(titleIndex + 1).filter((line) => !isChangelogPreambleLine(line));
+  const tail = restLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+
+  const segments = [headerLines.join('\n').trimEnd(), CHANGELOG_PREAMBLE_LINES.join('\n')];
+  if (tail) {
+    segments.push(tail);
+  }
+  return `${segments.join('\n\n')}\n`;
+}
+
 /**
  * Parses `CHANGELOG.md` into ordered release entries (`## <version>`).
  */
@@ -75,7 +111,7 @@ export function parseChangelogReleases(changelogMarkdown: string): ChangelogRele
       currentLines = [];
       continue;
     }
-    if (currentVersion !== null) {
+    if (currentVersion !== null && !isChangelogPreambleLine(line)) {
       currentLines.push(line);
     }
   }
@@ -150,8 +186,13 @@ export function syncReadmeReleaseHistory(rootDir = DEFAULT_ROOT_DIR): {
   const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')) as {
     version: string;
   };
-  const changelogRaw = readFileSync(resolve(rootDir, 'CHANGELOG.md'), 'utf8');
-  const releases = parseChangelogReleases(changelogRaw);
+  const changelogPath = resolve(rootDir, 'CHANGELOG.md');
+  const changelogRaw = readFileSync(changelogPath, 'utf8');
+  const changelogNormalized = normalizeChangelogPreamble(changelogRaw);
+  if (changelogNormalized !== changelogRaw) {
+    writeFileSync(changelogPath, changelogNormalized, 'utf8');
+  }
+  const releases = parseChangelogReleases(changelogNormalized);
   if (releases.length === 0) {
     throw new Error('No release entries found in CHANGELOG.md');
   }

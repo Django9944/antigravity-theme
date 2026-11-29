@@ -23,6 +23,7 @@ import { packRelease } from '../scripts/pack-release.js';
 import { createPreviewServer, parsePort } from '../scripts/serve-preview.js';
 import {
   generateReleaseNotes,
+  normalizeChangelogPreamble,
   parseChangelogReleases,
   syncReadmeReleaseHistory,
 } from '../scripts/sync-release-readme.js';
@@ -164,6 +165,46 @@ describe('Release Notes & README Iteration Sync', () => {
     expect(firstHeadingIdx).toBeGreaterThan(-1);
     expect(preambleIdx).toBeGreaterThan(-1);
     expect(preambleIdx).toBeLessThan(firstHeadingIdx);
+  });
+
+  it('restores displaced CHANGELOG.md preamble above Changesets-prepended releases idempotently', () => {
+    const dir = makeTempDir('agy-changelog-normalize-');
+    for (const file of ['package.json', 'manifest.json', 'README.md', 'README.zh-CN.md']) {
+      cpSync(resolve(ROOT_DIR, file), resolve(dir, file));
+    }
+
+    const originalChangelog = readFileSync(resolve(ROOT_DIR, 'CHANGELOG.md'), 'utf8');
+    const mutatedChangelog = originalChangelog.replace(
+      'All notable changes to `@django9944/antigravity-theme` will be documented in this file.\nThis project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).\n\n',
+      '',
+    ).replace(
+      '# Changelog\n\n',
+      '# Changelog\n\n## 0.2.5\n\n### Patch Changes\n\n- Automated patch release: example fix (`abc1234`)\n\nAll notable changes to `@django9944/antigravity-theme` will be documented in this file.\nThis project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).\n\n',
+    );
+    writeFileSync(resolve(dir, 'CHANGELOG.md'), mutatedChangelog, 'utf8');
+
+    const firstSync = syncReadmeReleaseHistory(dir);
+    expect(firstSync.releaseCount).toBeGreaterThanOrEqual(3);
+
+    const normalizedChangelog = readFileSync(resolve(dir, 'CHANGELOG.md'), 'utf8');
+    const firstHeadingIdx = normalizedChangelog.search(/^##\s+/m);
+    const preambleIdx = normalizedChangelog.indexOf('All notable changes to');
+    expect(firstHeadingIdx).toBeGreaterThan(-1);
+    expect(preambleIdx).toBeGreaterThan(-1);
+    expect(preambleIdx).toBeLessThan(firstHeadingIdx);
+
+    const parsed = parseChangelogReleases(normalizeChangelogPreamble(mutatedChangelog));
+    expect(parsed[0]?.version).toBe('0.2.5');
+    expect(parsed[0]?.body).not.toContain('All notable changes to');
+
+    const snapshotChangelog = normalizedChangelog;
+    const snapshotEn = readFileSync(resolve(dir, 'README.md'), 'utf8');
+    const snapshotZh = readFileSync(resolve(dir, 'README.zh-CN.md'), 'utf8');
+
+    syncReadmeReleaseHistory(dir);
+    expect(readFileSync(resolve(dir, 'CHANGELOG.md'), 'utf8')).toBe(snapshotChangelog);
+    expect(readFileSync(resolve(dir, 'README.md'), 'utf8')).toBe(snapshotEn);
+    expect(readFileSync(resolve(dir, 'README.zh-CN.md'), 'utf8')).toBe(snapshotZh);
   });
 });
 
