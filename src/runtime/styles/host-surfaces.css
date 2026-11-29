@@ -34,7 +34,7 @@ body {
 #root > div,
 body > div:not([class*="fixed"]):not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]):not(dialog):not([data-base-ui-portal]):not([data-floating-ui-portal]):not([class*="animate-backdropFadeIn"]):not([class*="animate-modalFadeIn"]):not([data-testid="media-modal"]):not(.settings-modal-backdrop),
 main,
-[class*="bg-background"]:not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]):not(dialog):not([data-dialog-popup]):not([data-alert-dialog-popup]):not([data-radix-dialog-content]):not([data-radix-alert-dialog-content]):not([class*="animate-modalFadeIn"]):not([class*="fixed"][class*="inset-0"] *),
+[class*="bg-background"]:not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]):not(dialog):not([data-dialog-popup]):not([data-alert-dialog-popup]):not([data-radix-dialog-content]):not([data-radix-alert-dialog-content]):not([class*="animate-modalFadeIn"]):not([class*="fixed"][class*="inset-0"] *):not([data-testid="browser-omnibox-pill"]),
 [class*="bg-content"]:not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]):not(dialog):not([data-dialog-popup]):not([data-alert-dialog-popup]):not([data-radix-dialog-content]):not([data-radix-alert-dialog-content]):not([class*="animate-modalFadeIn"]):not([class*="fixed"][class*="inset-0"] *),
 div[class*="h-screen"],
 div[class*="w-screen"],
@@ -43,7 +43,8 @@ div[class*="min-h-0"][class*="h-full"],
 .agy-shell,
 .agy-sheet,
 .agy-sheet[data-sheet-inset],
-.agy-inset-shell {
+.agy-inset-shell,
+.agy-sheet [class*="bg-[var(--shell-canvas)]"]:not([data-has-browser-hole="true"]) {
   background-color: transparent !important;
   background-image: none !important;
 }
@@ -810,10 +811,14 @@ button[aria-label*="Scroll to bottom" i] svg {
 /* ---------- 8. Built-in Browser Pane ---------- */
 [data-testid="builtin-browser-pane"],
 [data-testid="browser-pane"] {
-  background-color: var(--terminal-bg) !important;
-  background-image: none !important;
   color: var(--foreground) !important;
   border-top: 1px solid var(--border) !important;
+}
+
+[data-testid="builtin-browser-pane"]:not([data-has-browser-hole="true"]),
+[data-testid="browser-pane"]:not([data-has-browser-hole="true"]) {
+  background-color: var(--terminal-bg) !important;
+  background-image: none !important;
 }
 
 [data-testid="browser-omnibox-pill"],
@@ -2041,6 +2046,37 @@ html[data-ag-custom-theme][data-aux-pane-maximized="true"] .agy-sheet > div.rela
   color: var(--foreground) !important;
 }
 
+/* ---------- 13b. Built-in Browser Hole (WCV) Viewport-Aligned Aurora Mesh ---------- */
+html[data-has-browser-hole="true"],
+html:has(> body[data-has-browser-hole="true"]) {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+body[data-has-browser-hole="true"] .browser-hole-opaque:not([data-has-browser-hole="true"]),
+body[data-has-browser-hole="true"] [data-main-content-header]:not([data-has-browser-hole="true"]),
+body[data-has-browser-hole="true"] [data-side-panel-strip]:not([data-has-browser-hole="true"]),
+body[data-has-browser-hole="true"] [data-testid="title-menu-bar"]:not([data-has-browser-hole="true"]),
+body[data-has-browser-hole="true"] [data-split-sash],
+body[data-has-browser-hole="true"] [data-pane-id]:not([data-has-browser-hole="true"]),
+body[data-has-browser-hole="true"] [data-tiling-pane]:not([data-has-browser-hole="true"]),
+body[data-has-browser-hole="true"] [data-tiling-pane] > [data-pane-id]:not([data-has-browser-hole="true"]) > :first-child,
+body[data-has-browser-hole="true"] .agy-sheet[data-sheet-inset] [data-testid="tiling-splitter"] > [data-splitter-band],
+body[data-has-browser-hole="true"] .browser-hole-ancestor[data-has-browser-hole="true"] > :not([data-has-browser-hole="true"]):not([data-browser-hole]:not([data-browser-hole="false"])):not(.absolute):not(.fixed):not(.bg-sidebar):not(:has(> .bg-sidebar)):not([data-testid="media-modal"]):not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]) {
+  background-color: var(--ag-base-bg) !important;
+  background-image: var(--ag-mesh) !important;
+  background-position: 0 0 !important;
+  background-size: 100vw 100vh !important;
+  background-attachment: fixed !important;
+  background-repeat: no-repeat !important;
+}
+
+body[data-has-browser-hole="true"] .agy-sheet[data-sheet-inset] [data-main-content-body]:not([data-has-browser-hole="true"]) {
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
 /* ---------- 14. Media Modal, Mermaid Lightbox, Sticky Views, Plugins & Ask Question ---------- */
 [data-testid="media-modal"],
 div[class*="animate-backdropFadeIn"]:has(~ div [data-testid="mermaid-lightbox-viewport"]),
@@ -2423,14 +2459,24 @@ textarea:focus-visible,
     --ag-popover-backdrop: none;
   }
 
-  html,
+  html:not([data-has-browser-hole="true"]):not(:has(> body[data-has-browser-hole="true"])),
   .bg-sidebar,
   .bg-sidebar div[style*="position: sticky"],
   .bg-sidebar div[style*="position:sticky"],
   .bg-sidebar div[data-index="0"],
   div[class*="sticky"][class*="top-0"]:has(> div[class*="md-sticky-message-bleed"]),
   div[class*="sticky"][class*="top-0"]:has(> h1),
-  div[class*="sticky"][class*="top-0"]:has(> div > h1) {
+  div[class*="sticky"][class*="top-0"]:has(> div > h1),
+  body[data-has-browser-hole="true"] .browser-hole-opaque:not([data-has-browser-hole="true"]),
+  body[data-has-browser-hole="true"] [data-main-content-header]:not([data-has-browser-hole="true"]),
+  body[data-has-browser-hole="true"] [data-side-panel-strip]:not([data-has-browser-hole="true"]),
+  body[data-has-browser-hole="true"] [data-testid="title-menu-bar"]:not([data-has-browser-hole="true"]),
+  body[data-has-browser-hole="true"] [data-split-sash],
+  body[data-has-browser-hole="true"] [data-pane-id]:not([data-has-browser-hole="true"]),
+  body[data-has-browser-hole="true"] [data-tiling-pane]:not([data-has-browser-hole="true"]),
+  body[data-has-browser-hole="true"] [data-tiling-pane] > [data-pane-id]:not([data-has-browser-hole="true"]) > :first-child,
+  body[data-has-browser-hole="true"] .agy-sheet[data-sheet-inset] [data-testid="tiling-splitter"] > [data-splitter-band],
+  body[data-has-browser-hole="true"] .browser-hole-ancestor[data-has-browser-hole="true"] > :not([data-has-browser-hole="true"]):not([data-browser-hole]:not([data-browser-hole="false"])):not(.absolute):not(.fixed):not(.bg-sidebar):not(:has(> .bg-sidebar)):not([data-testid="media-modal"]):not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]) {
     background-image: none !important;
     background-color: var(--ag-base-bg) !important;
   }

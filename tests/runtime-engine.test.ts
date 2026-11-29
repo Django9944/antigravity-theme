@@ -488,4 +488,33 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
 
     expect(rootStyle.getPropertyValue('--background')).toBe('transparent');
   });
+
+  it('injects --shell token for custom themes, clears it on stock reset, and includes browser-hole Aurora Mesh overrides', () => {
+    const win = createWindow((w) => {
+      w.document.body.innerHTML =
+        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+    });
+
+    win.eval(RUNTIME_JS);
+
+    const varsEl = win.document.getElementById('antigravity-theme-vars') as {
+      textContent: string | null;
+    } | null;
+    const baseEl = win.document.getElementById('antigravity-theme-base') as {
+      textContent: string | null;
+    } | null;
+    expect(varsEl?.textContent).toContain('--shell:');
+    expect(baseEl?.textContent).toContain(
+      'body[data-has-browser-hole="true"] .browser-hole-opaque:not([data-has-browser-hole="true"])',
+    );
+    expect(baseEl?.textContent).toContain('html:has(> body[data-has-browser-hole="true"])');
+
+    const stockItem = win.document.querySelector(
+      '.antigravity-theme-item[data-theme-id="stock"]',
+    ) as { click(): void } | null;
+    expect(stockItem).not.toBeNull();
+    stockItem!.click();
+
+    expect(varsEl?.textContent).toBe('');
+  });
 });

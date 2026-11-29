@@ -2,7 +2,7 @@
    Compiled by @django9944/antigravity-theme (Copyright (c) 2026 Django9944).
    Appended only when host Appearance resolves to Dark mode. */
 
-html {
+html:not([data-has-browser-hole="true"]):not(:has(> body[data-has-browser-hole="true"])) {
   background-color: var(--ag-base-bg) !important;
 }
 
@@ -373,6 +373,13 @@ div[class*="bg-sidebar"] button[data-testid="title-menu-bar-option"]:focus-visib
   --context-track: rgba(255, 255, 255, 0.10);
   --muted: rgba(255, 255, 255, 0.10) !important;
   --color-muted: rgba(255, 255, 255, 0.10) !important;
+}
+
+[data-testid="browser-omnibox-pill"],
+[data-testid="browser-url-input"]:not([data-testid="browser-omnibox-pill"] *) {
+  background-color: rgba(15, 23, 42, 0.56) !important;
+  border-color: rgba(var(--ag-accent-rgb), 0.24) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.24) !important;
 }
 
 [data-testid="browser-omnibox-pill"]:focus-within,

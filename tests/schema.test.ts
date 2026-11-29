@@ -505,6 +505,9 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
         for (const bridgeKey of requiredPopoverBridgeVars) {
           expect(tokenSet[bridgeKey], `${theme.id} missing ${bridgeKey}`).toContain('rgba(');
         }
+        expect(tokenSet['--shell'], `${theme.id} missing --shell`).toMatch(
+          /^#[0-9a-f]{6}\s*!important$/i,
+        );
         for (const shadowKey of requiredShadowVars) {
           const val = tokenSet[shadowKey];
           expect(val, `${theme.id} missing ${shadowKey}`).toBeTruthy();
@@ -629,6 +632,15 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     expect(voiceKeyframes![1]).toContain('opacity:');
     expect(voiceKeyframes![1]).not.toContain('box-shadow');
     expect(darkCss).not.toContain('@keyframes ag-voice-breathe');
+
+    // Browser-hole (WCV side panel) Aurora Mesh and omnibox specificity guards
+    expect(baseCss).toContain(
+      'body[data-has-browser-hole="true"] .browser-hole-opaque:not([data-has-browser-hole="true"])',
+    );
+    expect(baseCss).toContain('html:has(> body[data-has-browser-hole="true"])');
+    expect(baseCss).toContain(':not([data-testid="browser-omnibox-pill"])');
+    expect(darkCss).toContain('html:not([data-has-browser-hole="true"])');
+    expect(darkCss).toContain('[data-testid="browser-omnibox-pill"],');
   });
 
   for (const variant of VARIANTS) {

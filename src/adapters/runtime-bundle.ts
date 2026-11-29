@@ -125,6 +125,7 @@ function buildRuntimeTokenMap(
     ['--color-primary-foreground', `${ir.agent.approveBtnFg} !important`],
     ['--sidebar', `${ir.runtime.titlebarColor} !important`],
     ['--color-sidebar', `${ir.runtime.titlebarColor} !important`],
+    ['--shell', `${ir.runtime.titlebarColor} !important`],
     ['--border', `${borderHairline} !important`],
     ['--color-border', `${borderHairline} !important`],
     ['--terminal-bg', `${ir.runtime.baseFallbackBg} !important`],
