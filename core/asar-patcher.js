@@ -135,63 +135,135 @@ function collectUtilsEntries(root) {
     return entries;
 }
 
+function readExact(fd, length, position) {
+    const out = Buffer.allocUnsafe(length);
+    let offset = 0;
+    while (offset < length) {
+        const n = fs.readSync(fd, out, offset, length - offset, position + offset);
+        if (n <= 0) {
+            throw new Error(`读取 ASAR 数据意外到达文件末尾 (offset=${position + offset}, expected=${length})`);
+        }
+        offset += n;
+    }
+    return out;
+}
+
+function writeAll(fd, buf) {
+    let offset = 0;
+    while (offset < buf.length) {
+        const n = fs.writeSync(fd, buf, offset, buf.length - offset);
+        if (n <= 0) {
+            throw new Error('写入 ASAR 文件失败');
+        }
+        offset += n;
+    }
+}
+
+function streamCopyBytes(inFd, outFd, startPos, totalBytes) {
+    if (totalBytes <= 0) return;
+    const chunkSize = 4 * 1024 * 1024;
+    const chunk = Buffer.allocUnsafe(Math.min(chunkSize, totalBytes));
+    let remaining = totalBytes;
+    let pos = startPos;
+    while (remaining > 0) {
+        const toRead = Math.min(chunk.length, remaining);
+        const n = fs.readSync(inFd, chunk, 0, toRead, pos);
+        if (n <= 0) {
+            throw new Error(`流式复制 ASAR 片段时意外到达末尾 (pos=${pos})`);
+        }
+        writeAll(outFd, chunk.subarray(0, n));
+        pos += n;
+        remaining -= n;
+    }
+}
+
+function streamSha256Hex(filePath) {
+    const hash = crypto.createHash('sha256');
+    const chunkSize = 4 * 1024 * 1024;
+    const chunk = Buffer.allocUnsafe(chunkSize);
+    const fd = fs.openSync(filePath, 'r');
+    try {
+        let pos = 0;
+        while (true) {
+            const n = fs.readSync(fd, chunk, 0, chunkSize, pos);
+            if (n <= 0) break;
+            hash.update(chunk.subarray(0, n));
+            pos += n;
+        }
+    } finally {
+        fs.closeSync(fd);
+    }
+    return hash.digest('hex');
+}
+
 function parseAsar(filePath) {
     if (!fs.existsSync(filePath)) {
         throw new Error(`ASAR 文件不存在: ${filePath}`);
     }
-    const buf = fs.readFileSync(filePath);
-    if (buf.length < 16) {
-        throw new Error(`ASAR 文件长度不足 16 字节: ${filePath}`);
-    }
-    const u0 = buf.readUInt32LE(0);
-    const H = buf.readUInt32LE(4);
-    const payloadSize = buf.readUInt32LE(8);
-    const jsonLen = buf.readUInt32LE(12);
-    const dataStart = 8 + H;
-    if (u0 !== 4 || jsonLen === 0 || 16 + jsonLen > buf.length || dataStart > buf.length) {
-        throw new Error(`ASAR 头部结构无效 (u0=${u0}, H=${H}, jsonLen=${jsonLen}, len=${buf.length})`);
-    }
-    const jsonStr = buf.toString('utf8', 16, 16 + jsonLen);
-    const tree = JSON.parse(jsonStr);
-    const candidates = collectUtilsEntries(tree);
-    if (candidates.length === 0) {
-        throw new Error('ASAR 头部未找到 utils.js 条目');
-    }
+    const fd = fs.openSync(filePath, 'r');
+    try {
+        const stat = fs.fstatSync(fd);
+        const fileSize = stat.size;
+        if (fileSize < 16) {
+            throw new Error(`ASAR 文件长度不足 16 字节: ${filePath}`);
+        }
+        const prefix = readExact(fd, 16, 0);
+        const u0 = prefix.readUInt32LE(0);
+        const H = prefix.readUInt32LE(4);
+        const payloadSize = prefix.readUInt32LE(8);
+        const jsonLen = prefix.readUInt32LE(12);
+        const dataStart = 8 + H;
+        if (u0 !== 4 || jsonLen === 0 || 16 + jsonLen > fileSize || dataStart > fileSize) {
+            throw new Error(`ASAR 头部结构无效 (u0=${u0}, H=${H}, jsonLen=${jsonLen}, len=${fileSize})`);
+        }
+        const headerJsonBuf = readExact(fd, jsonLen, 16);
+        const tree = JSON.parse(headerJsonBuf.toString('utf8'));
+        const candidates = collectUtilsEntries(tree);
+        if (candidates.length === 0) {
+            throw new Error('ASAR 头部未找到 utils.js 条目');
+        }
 
-    let selected = null;
-    for (const item of candidates) {
-        const offset = Number(item.node.offset);
-        const size = Number(item.node.size);
-        if (offset < 0 || size <= 0 || dataStart + offset + size > buf.length) {
-            continue;
+        let selected = null;
+        for (const item of candidates) {
+            const offset = Number(item.node.offset);
+            const size = Number(item.node.size);
+            if (offset < 0 || size <= 0 || dataStart + offset + size > fileSize) {
+                continue;
+            }
+            const utilsBuf = readExact(fd, size, dataStart + offset);
+            const content = utilsBuf.toString('utf8');
+            if (findAnchor(content) || content.includes(HOOK_START) || content.includes(LEGACY_MARKER)) {
+                selected = { ...item, offset, size, utilsBuf, content };
+                break;
+            }
+            if (!selected) {
+                selected = { ...item, offset, size, utilsBuf, content };
+            }
         }
-        const content = buf.toString('utf8', dataStart + offset, dataStart + offset + size);
-        if (findAnchor(content) || content.includes(HOOK_START) || content.includes(LEGACY_MARKER)) {
-            selected = { ...item, offset, size, content };
-            break;
-        }
+
         if (!selected) {
-            selected = { ...item, offset, size, content };
+            throw new Error('ASAR 中的 utils.js 偏移或大小越界');
         }
-    }
 
-    if (!selected) {
-        throw new Error('ASAR 中的 utils.js 偏移或大小越界');
+        return {
+            filePath,
+            fileSize,
+            headerJsonBuf,
+            H,
+            payloadSize,
+            jsonLen,
+            dataStart,
+            tree,
+            utilsPath: selected.relPath,
+            utilsNode: selected.node,
+            offset: selected.offset,
+            size: selected.size,
+            utilsBuf: selected.utilsBuf,
+            content: selected.content
+        };
+    } finally {
+        fs.closeSync(fd);
     }
-
-    return {
-        buf,
-        H,
-        payloadSize,
-        jsonLen,
-        dataStart,
-        tree,
-        utilsPath: selected.relPath,
-        utilsNode: selected.node,
-        offset: selected.offset,
-        size: selected.size,
-        content: selected.content
-    };
 }
 
 function stripHooksFromText(text) {
@@ -211,12 +283,22 @@ function stripHooksFromText(text) {
     return out;
 }
 
-function verifyNodeIntegrity(buf, dataStart, node) {
+function verifyNodeIntegrity(parsed, node) {
     const off = Number(node.offset);
     const sz = Number(node.size);
-    if (off < 0 || sz < 0 || dataStart + off + sz > buf.length) return false;
+    if (off < 0 || sz < 0 || parsed.dataStart + off + sz > parsed.fileSize) return false;
     if (!node.integrity) return true;
-    const slice = buf.subarray(dataStart + off, dataStart + off + sz);
+    let slice = null;
+    if (node === parsed.utilsNode && parsed.utilsBuf && parsed.utilsBuf.length === sz) {
+        slice = parsed.utilsBuf;
+    } else {
+        const fd = fs.openSync(parsed.filePath, 'r');
+        try {
+            slice = readExact(fd, sz, parsed.dataStart + off);
+        } finally {
+            fs.closeSync(fd);
+        }
+    }
     const fullHash = crypto.createHash('sha256').update(slice).digest('hex');
     if (fullHash !== String(node.integrity.hash).toLowerCase()) return false;
     const bs = Number(node.integrity.blockSize) || 4194304;
@@ -231,7 +313,7 @@ function verifyNodeIntegrity(buf, dataStart, node) {
     return true;
 }
 
-function verifyAllBounds(buf, dataStart, root) {
+function verifyAllBounds(parsed, root) {
     let ok = true;
     function walk(n) {
         if (!n || !n.files) return;
@@ -241,7 +323,7 @@ function verifyAllBounds(buf, dataStart, root) {
             } else if (v.offset !== undefined && v.size !== undefined) {
                 const off = Number(v.offset);
                 const sz = Number(v.size);
-                if (off < 0 || sz < 0 || dataStart + off + sz > buf.length) {
+                if (off < 0 || sz < 0 || parsed.dataStart + off + sz > parsed.fileSize) {
                     ok = false;
                 }
             }
@@ -251,8 +333,8 @@ function verifyAllBounds(buf, dataStart, root) {
     return ok;
 }
 
-function rebuildAsarWithNewUtils(parsed, newUtilsStr) {
-    const { buf, dataStart, tree, utilsNode, offset: oldOff, size: oldSize } = parsed;
+function writeRebuiltAsar(parsed, newUtilsStr, outputAsar) {
+    const { filePath, fileSize, dataStart, tree, utilsNode, offset: oldOff, size: oldSize } = parsed;
     const newUtilsBuf = Buffer.from(newUtilsStr, 'utf8');
     const delta = newUtilsBuf.length - oldSize;
 
@@ -296,12 +378,27 @@ function rebuildAsarWithNewUtils(parsed, newUtilsStr) {
     headerBuf.writeUInt32LE(newJsonBuf.length, 12);
     newJsonBuf.copy(headerBuf, 16);
 
-    return Buffer.concat([
-        headerBuf,
-        buf.subarray(dataStart, dataStart + oldOff),
-        newUtilsBuf,
-        buf.subarray(dataStart + oldOff + oldSize)
-    ]);
+    const sameTarget = path.resolve(outputAsar) === path.resolve(filePath);
+    const writeTarget = sameTarget
+        ? path.join(path.dirname(outputAsar), `.${path.basename(outputAsar)}.rebuild.${process.pid}.${Date.now()}`)
+        : outputAsar;
+
+    const inFd = fs.openSync(filePath, 'r');
+    const outFd = fs.openSync(writeTarget, 'w');
+    try {
+        writeAll(outFd, headerBuf);
+        streamCopyBytes(inFd, outFd, dataStart, oldOff);
+        writeAll(outFd, newUtilsBuf);
+        const tailStart = dataStart + oldOff + oldSize;
+        streamCopyBytes(inFd, outFd, tailStart, fileSize - tailStart);
+    } finally {
+        fs.closeSync(outFd);
+        fs.closeSync(inFd);
+    }
+    if (sameTarget) {
+        fs.renameSync(writeTarget, outputAsar);
+    }
+    return fs.statSync(outputAsar).size;
 }
 
 function readFuseWireFromBinary(binPath) {
@@ -377,7 +474,7 @@ function inspectHostFuses(targetAsar, parsed) {
 
     const actualHeaderSha256 = crypto
         .createHash('sha256')
-        .update(parsed.buf.subarray(16, 16 + parsed.jsonLen))
+        .update(parsed.headerJsonBuf)
         .digest('hex');
 
     let plistExpectedHeaderSha256 = null;
@@ -469,8 +566,8 @@ function main() {
     }
 
     if (action === 'doctor') {
-        const integrityOk = verifyNodeIntegrity(parsed.buf, parsed.dataStart, parsed.utilsNode);
-        const boundsOk = verifyAllBounds(parsed.buf, parsed.dataStart, parsed.tree);
+        const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
+        const boundsOk = verifyAllBounds(parsed, parsed.tree);
         const fuses = inspectHostFuses(targetAsar, parsed);
         const status = !hasAnchor
             ? 'ANCHOR_MISSING'
@@ -486,8 +583,8 @@ function main() {
             platform: process.platform,
             arch: process.arch,
             nodeVersion: process.version,
-            asarSize: parsed.buf.length,
-            asarSha256: crypto.createHash('sha256').update(parsed.buf).digest('hex').slice(0, 16),
+            asarSize: parsed.fileSize,
+            asarSha256: streamSha256Hex(targetAsar).slice(0, 16),
             utilsPath: parsed.utilsPath,
             utilsSize: parsed.size,
             status,
@@ -532,8 +629,8 @@ function main() {
     }
 
     if (action === 'verify-patched') {
-        const integrityOk = verifyNodeIntegrity(parsed.buf, parsed.dataStart, parsed.utilsNode);
-        const boundsOk = verifyAllBounds(parsed.buf, parsed.dataStart, parsed.tree);
+        const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
+        const boundsOk = verifyAllBounds(parsed, parsed.tree);
         const hasCandidates =
             parsed.content.includes('_ctCandidates') &&
             parsed.content.includes("require('path')") &&
@@ -549,8 +646,8 @@ function main() {
     }
 
     if (action === 'verify-clean') {
-        const integrityOk = verifyNodeIntegrity(parsed.buf, parsed.dataStart, parsed.utilsNode);
-        const boundsOk = verifyAllBounds(parsed.buf, parsed.dataStart, parsed.tree);
+        const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
+        const boundsOk = verifyAllBounds(parsed, parsed.tree);
         if (!hasCurrentHook && !hasOutdatedHook && !hasLegacyHook && hasAnchor && integrityOk && boundsOk) {
             console.log('CLEAN_OK');
             process.exit(0);
@@ -567,12 +664,11 @@ function main() {
         if (cleanUtils.includes(HOOK_START) || OUTDATED_HOOK_RE.test(cleanUtils) || cleanUtils.includes(LEGACY_MARKER)) {
             throw new Error('剥离旧版钩子失败，内容仍有残留标记');
         }
-        const outBuf = rebuildAsarWithNewUtils(parsed, cleanUtils);
-        fs.writeFileSync(outputAsar, outBuf);
+        writeRebuiltAsar(parsed, cleanUtils, outputAsar);
         const check = parseAsar(outputAsar);
         if (
-            !verifyNodeIntegrity(check.buf, check.dataStart, check.utilsNode) ||
-            !verifyAllBounds(check.buf, check.dataStart, check.tree)
+            !verifyNodeIntegrity(check, check.utilsNode) ||
+            !verifyAllBounds(check, check.tree)
         ) {
             throw new Error('剥离后的 ASAR 完整性校验未通过');
         }
@@ -594,17 +690,16 @@ function main() {
             throw new Error('未找到注入锚点（loadHubWindowUrl / win.loadURL）');
         }
         const newUtils = cleanUtils.replace(anchorToUse, () => anchorToUse + HOOK_BLOCK);
-        const outBuf = rebuildAsarWithNewUtils(parsed, newUtils);
-        fs.writeFileSync(outputAsar, outBuf);
+        const outSize = writeRebuiltAsar(parsed, newUtils, outputAsar);
         const check = parseAsar(outputAsar);
         if (
             !check.content.includes(HOOK_START) ||
-            !verifyNodeIntegrity(check.buf, check.dataStart, check.utilsNode) ||
-            !verifyAllBounds(check.buf, check.dataStart, check.tree)
+            !verifyNodeIntegrity(check, check.utilsNode) ||
+            !verifyAllBounds(check, check.tree)
         ) {
             throw new Error('注入后的临时 ASAR 完整性校验未通过');
         }
-        console.log(`INJECT_OK:${outBuf.length - parsed.buf.length}`);
+        console.log(`INJECT_OK:${outSize - parsed.fileSize}`);
         process.exit(0);
     }
 

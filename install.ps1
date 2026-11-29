@@ -416,15 +416,35 @@ $locations = @(Get-ClientResources)
 if ($locations.Count -eq 0) {
     Die "未找到 Antigravity 客户端。请确认已安装官方 Antigravity（默认位于 %LOCALAPPDATA%\Programs\Antigravity）。"
 }
-$ResDir      = $locations[0]
-$AsarPath    = Join-Path $ResDir 'app.asar'
-$BackupPath  = Join-Path $ResDir 'app.asar.stock-backup'
-$UserDataDir = if ($env:AG_USER_DATA_DIR) { $env:AG_USER_DATA_DIR } else { Join-Path $env:APPDATA 'Antigravity' }
-$ThemeDirs   = @(
+$ResDir           = $locations[0]
+$AsarPath         = Join-Path $ResDir 'app.asar'
+$UserDataDir      = if ($env:AG_USER_DATA_DIR) { $env:AG_USER_DATA_DIR } else { Join-Path $env:APPDATA 'Antigravity' }
+$BackupDir        = if ($env:AG_BACKUP_DIR) { $env:AG_BACKUP_DIR } else { Join-Path $UserDataDir 'custom-theme-backup' }
+$BackupPath       = Join-Path $BackupDir 'app.asar.stock'
+$LegacyBackupPath = Join-Path $ResDir 'app.asar.stock-backup'
+$AutoHealLog      = Join-Path $UserDataDir 'custom-theme-autoheal.log'
+$ThemeDirs        = @(
     (Join-Path $ResDir 'custom-theme'),
     (Join-Path $UserDataDir 'custom-theme')
 )
 $IsSandbox = Test-IsSandboxPath $ResDir
+
+function Write-AutoHealLog([string]$Message) {
+    try {
+        if (-not (Test-Path -LiteralPath $UserDataDir)) {
+            New-Item -ItemType Directory -Path $UserDataDir -Force | Out-Null
+        }
+        if (Test-Path -LiteralPath $AutoHealLog) {
+            $item = Get-Item -LiteralPath $AutoHealLog -ErrorAction SilentlyContinue
+            if ($item -and $item.Length -gt 262144) {
+                $tail = @(Get-Content -LiteralPath $AutoHealLog -Tail 200 -Encoding UTF8 -ErrorAction SilentlyContinue)
+                Set-Content -LiteralPath $AutoHealLog -Value $tail -Encoding UTF8 -ErrorAction SilentlyContinue
+            }
+        }
+        $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+        Add-Content -LiteralPath $AutoHealLog -Value "[$ts] $Message" -Encoding UTF8 -ErrorAction SilentlyContinue
+    } catch { }
+}
 Ok "已定位客户端：$ResDir"
 
 $Runtime = Select-AsarRuntime -ResourcesDir $ResDir
@@ -493,12 +513,21 @@ if ($AutoHeal) {
         exit 0
     }
     if ($ahCheck.ExitCode -eq 2) {
+        Write-AutoHealLog "ANCHOR_MISSING: Antigravity upgraded and anchor changed; run install.ps1 -Update"
         Warn "检测到 Antigravity 已升级且注入锚点发生变化，已安全跳过自动恢复。请运行 install.ps1 -Update 更新主题包。"
         exit 2
     }
     if ($ahCheck.ExitCode -ne 0) {
+        Write-AutoHealLog "ERROR: inspect failed: $($ahCheck.Stderr)"
         Die "自愈检测异常：$($ahCheck.Stderr)"
     }
+    $runningAh = @(Get-RunningClientProcesses -ResourcesDir $ResDir)
+    if ($runningAh.Count -gt 0 -or (-not (Wait-FileUnlocked -FilePath $AsarPath -TimeoutMs 1500))) {
+        Write-AutoHealLog "DEFERRED: Antigravity running or app.asar locked ($($ahCheck.Stdout)); waiting for next logon/idle cycle"
+        Info "检测到 Antigravity 正在运行，已记录日志并延后至下次登录或空闲周期自动恢复。"
+        exit 0
+    }
+    Write-AutoHealLog "HEALING: restoring theme injection ($($ahCheck.Stdout))"
     Info "检测到宿主升级覆盖了 app.asar ($($ahCheck.Stdout))，正在静默恢复主题注入..."
 }
 
@@ -658,6 +687,11 @@ if ($Uninstall) {
     $curInspect = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
     $asarState  = if ($curInspect.ExitCode -eq 0) { $curInspect.Stdout } else { 'ERROR' }
 
+    if ((-not (Test-Path -LiteralPath $BackupPath)) -and (Test-Path -LiteralPath $LegacyBackupPath)) {
+        if (-not (Test-Path -LiteralPath $BackupDir)) { New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null }
+        Move-Item -LiteralPath $LegacyBackupPath -Destination $BackupPath -Force -ErrorAction SilentlyContinue
+    }
+
     if (Test-Path -LiteralPath $BackupPath) {
         $bakInspect = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $BackupPath
         $bakState   = if ($bakInspect.ExitCode -eq 0) { $bakInspect.Stdout } else { 'ERROR' }
@@ -685,7 +719,7 @@ if ($Uninstall) {
                     throw "还原后 app.asar 哈希校验失败"
                 }
                 Remove-Item -LiteralPath $BackupPath -Force
-                Ok "已还原原生 app.asar 并清理备份文件（app.asar.stock-backup）"
+                Ok "已还原原生 app.asar 并清理备份文件（app.asar.stock）"
             } catch {
                 if (Test-Path -LiteralPath $tmpRestore) { Remove-Item -LiteralPath $tmpRestore -Force -ErrorAction SilentlyContinue }
                 Die "还原原生 app.asar 失败：$($_.Exception.Message)"
@@ -708,7 +742,7 @@ if ($Uninstall) {
         }
     } else {
         if ($asarState -like 'PATCHED_*') {
-            Info "未找到 app.asar.stock-backup，正在通过逆向剥离自愈引擎无损还原原厂 app.asar..."
+            Info "未找到 app.asar.stock，正在通过逆向剥离自愈引擎无损还原原厂 app.asar..."
             $tmpRestore = "$AsarPath.restore.tmp"
             $stripRes = Invoke-AsarEngine -Runtime $Runtime -Action 'strip' -TargetAsar $AsarPath -OutputAsar $tmpRestore
             if ($stripRes.ExitCode -ne 0) {
@@ -724,6 +758,10 @@ if ($Uninstall) {
         } else {
             Ok "当前 app.asar 已是原厂纯净状态"
         }
+    }
+
+    if (Test-Path -LiteralPath $LegacyBackupPath) {
+        Remove-Item -LiteralPath $LegacyBackupPath -Force -ErrorAction SilentlyContinue
     }
 
     foreach ($d in $ThemeDirs) {
@@ -752,17 +790,27 @@ if ($inspectRes.ExitCode -ne 0) {
 $asarState = $inspectRes.Stdout
 
 # ---------- 安装流程：2) 原厂备份与自愈 ----------
+if (-not (Test-Path -LiteralPath $BackupDir)) {
+    New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
+}
+if ((-not (Test-Path -LiteralPath $BackupPath)) -and (Test-Path -LiteralPath $LegacyBackupPath)) {
+    Move-Item -LiteralPath $LegacyBackupPath -Destination $BackupPath -Force -ErrorAction SilentlyContinue
+}
+if (Test-Path -LiteralPath $LegacyBackupPath) {
+    Remove-Item -LiteralPath $LegacyBackupPath -Force -ErrorAction SilentlyContinue
+}
+
 if ($asarState -eq 'CLEAN') {
     if (Test-Path -LiteralPath $BackupPath) {
         $currentHash = Get-Sha256Hex $AsarPath
         $backupHash  = Get-Sha256Hex $BackupPath
         if ($currentHash -ne $backupHash) {
             Copy-Item -LiteralPath $AsarPath -Destination $BackupPath -Force
-            Ok "检测到客户端版本已升级，已自动更新原生备份：app.asar.stock-backup"
+            Ok "检测到客户端版本已升级，已自动更新原生备份：$BackupPath"
         }
     } else {
         Copy-Item -LiteralPath $AsarPath -Destination $BackupPath
-        Ok "已备份原版 app.asar -> app.asar.stock-backup"
+        Ok "已备份原版 app.asar -> $BackupPath"
     }
 } else {
     $needHeal = $false
@@ -780,7 +828,7 @@ if ($asarState -eq 'CLEAN') {
         $healRes = Invoke-AsarEngine -Runtime $Runtime -Action 'strip' -TargetAsar $AsarPath -OutputAsar $tmpStock
         if ($healRes.ExitCode -eq 0) {
             Move-Item -LiteralPath $tmpStock -Destination $BackupPath -Force
-            Ok "已重建原厂纯净备份 -> app.asar.stock-backup"
+            Ok "已重建原厂纯净备份 -> $BackupPath"
         } else {
             if (Test-Path -LiteralPath $tmpStock) { Remove-Item -LiteralPath $tmpStock -Force -ErrorAction SilentlyContinue }
             Warn "重建原厂备份跳过（$($healRes.Stderr)），继续执行主题更新。"
@@ -833,9 +881,9 @@ try {
     if ($asarTouched -and (Test-Path -LiteralPath $BackupPath)) {
         try {
             Copy-Item -LiteralPath $BackupPath -Destination $AsarPath -Force
-            Warn "已从 app.asar.stock-backup 自动回滚 app.asar。"
+            Warn "已从 app.asar.stock 自动回滚 app.asar。"
         } catch {
-            Write-Host "[X] 自动回滚失败，请手动用 app.asar.stock-backup 覆盖 app.asar。" -ForegroundColor Red
+            Write-Host "[X] 自动回滚失败，请手动用 app.asar.stock 覆盖 app.asar。" -ForegroundColor Red
         }
     }
     Die "写入或校验 app.asar 失败：$($_.Exception.Message)"

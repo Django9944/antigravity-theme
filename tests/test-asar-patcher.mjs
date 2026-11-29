@@ -671,7 +671,9 @@ try {
 
             let r = spawnSync(psExe, psBase, { encoding: 'utf8', env: winEnv });
             assert.equal(r.status, 0, `install.ps1 failed:\n${r.stdout}\n${r.stderr}`);
-            assert.ok(fs.existsSync(path.join(fakeRes, 'app.asar.stock-backup')));
+            const unifiedBackup = path.join(fakeUserData, 'custom-theme-backup', 'app.asar.stock');
+            assert.ok(fs.existsSync(unifiedBackup), 'Windows backup must live under custom-theme-backup/app.asar.stock');
+            assert.ok(!fs.existsSync(path.join(fakeRes, 'app.asar.stock-backup')));
             assert.ok(fs.existsSync(path.join(fakeRes, 'custom-theme', 'current.css')));
             assert.ok(fs.existsSync(path.join(fakeRes, 'custom-theme', 'current.js')));
             assert.ok(fs.existsSync(path.join(fakeUserData, 'custom-theme', 'current.css')));
@@ -680,9 +682,12 @@ try {
             assert.equal(r.status, 0, `install.ps1 -Doctor failed:\n${r.stdout}\n${r.stderr}`);
             assert.ok(r.stdout.includes('PATCHED_V2'));
 
+            // Seed a legacy backup to confirm -Uninstall cleans up both unified and legacy paths
+            fs.writeFileSync(path.join(fakeRes, 'app.asar.stock-backup'), 'legacy');
             r = spawnSync(psExe, [...psBase, '-Uninstall'], { encoding: 'utf8', env: winEnv });
             assert.equal(r.status, 0, `install.ps1 -Uninstall failed:\n${r.stdout}\n${r.stderr}`);
             assert.equal(sha256(fs.readFileSync(fakeAsar)), sha256(stockBuf));
+            assert.ok(!fs.existsSync(unifiedBackup));
             assert.ok(!fs.existsSync(path.join(fakeRes, 'app.asar.stock-backup')));
             assert.ok(!fs.existsSync(path.join(fakeUserData, 'custom-theme')));
 
@@ -888,6 +893,45 @@ try {
             assert.notEqual(pyRefused.status, 0, 'Python fallback inject must refuse when Fuse is enabled');
             assert.ok(pyRefused.stderr.includes('EnableEmbeddedAsarIntegrityValidation'), pyRefused.stderr);
         }
+    });
+
+    test('Batch 5: streamed ASAR header/slice inspection, >8MB multi-block round-trip, and cross-platform stock backup parity (P2-2, P3-2)', () => {
+        const patcherSrc = fs.readFileSync(PATCHER, 'utf8');
+        assert.ok(!patcherSrc.includes('fs.readFileSync(filePath)'), 'core/asar-patcher.js must stream-parse headers/slices instead of readFileSync whole ASAR');
+
+        const ps1Src = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+        assert.ok(ps1Src.includes('custom-theme-backup'), 'install.ps1 must store stock backup in custom-theme-backup');
+        assert.ok(ps1Src.includes("'app.asar.stock'"), 'install.ps1 must name unified backup app.asar.stock');
+        assert.ok(ps1Src.includes('app.asar.stock-backup'), 'install.ps1 must migrate/clean legacy app.asar.stock-backup');
+        assert.ok(ps1Src.includes('custom-theme-autoheal.log'), 'install.ps1 must log and rotate auto-heal status');
+        assert.ok(ps1Src.includes('Write-AutoHealLog'), 'install.ps1 must define Write-AutoHealLog');
+
+        const shSrc = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+        assert.ok(shSrc.includes('rotate_autoheal_log'), 'install.sh must rotate custom-theme-autoheal.log');
+        assert.ok(shSrc.includes('262144'), 'install.sh must cap auto-heal log at 262144 bytes');
+
+        const bigPad = '// ' + 'z'.repeat(8 * 1024 * 1024 + 524288) + '\n';
+        const bigCode = bigPad + 'void loadHubWindowUrl(win, url, { skipBootstrapMint });\n';
+        const stockBuf = createSyntheticAsar(bigCode);
+        const stockHash = sha256(stockBuf);
+        const stockPath = path.join(tmpDir, 'b5-big8m.asar');
+        const patchedPath = path.join(tmpDir, 'b5-big8m-patched.asar');
+        const strippedPath = path.join(tmpDir, 'b5-big8m-stripped.asar');
+        fs.writeFileSync(stockPath, stockBuf);
+
+        assert.equal(runPatcher(['inspect', stockPath]).stdout.trim(), 'CLEAN');
+        const doc = JSON.parse(runPatcher(['doctor', stockPath, '--json']).stdout);
+        assert.equal(doc.status, 'CLEAN');
+        assert.equal(doc.integrityOk, true);
+        assert.equal(doc.boundsOk, true);
+        assert.equal(doc.asarSha256, stockHash.slice(0, 16));
+
+        assert.equal(runPatcher(['inject', stockPath, patchedPath]).status, 0);
+        verifyNeighborIntact(patchedPath);
+        assert.equal(runPatcher(['verify-patched', patchedPath]).status, 0);
+        assert.equal(runPatcher(['strip', patchedPath, strippedPath]).status, 0);
+        verifyNeighborIntact(strippedPath);
+        assert.equal(sha256(fs.readFileSync(strippedPath)), stockHash);
     });
 
     await testAsync('core/updater.js httpGetBuffer validates redirect targets and enforces maxBytes caps', async () => {

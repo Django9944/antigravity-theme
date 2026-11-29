@@ -949,7 +949,20 @@ if [ "$MODE" = "enable-auto-heal" ]; then
 fi
 
 # ---------- 静默自愈模式 (--auto-heal，宿主更新覆盖 app.asar 后自动恢复) ----------
+rotate_autoheal_log() {
+    local log_file="${USER_DATA_DIR}/custom-theme-autoheal.log"
+    if [ -f "$log_file" ]; then
+        local sz
+        sz="$(wc -c < "$log_file" 2>/dev/null | tr -d ' ' || echo 0)"
+        if [ "${sz:-0}" -gt 262144 ]; then
+            local tmp_log="${log_file}.tmp"
+            tail -n 200 "$log_file" > "$tmp_log" 2>/dev/null && mv -f "$tmp_log" "$log_file" || rm -f "$tmp_log"
+        fi
+    fi
+}
+
 if [ "$MODE" = "auto-heal" ]; then
+    rotate_autoheal_log
     ASAR_STATE="$(run_asar_engine inspect "$ASAR_PATH" 2>/dev/null || echo "ANCHOR_MISSING")"
     if [ "$ASAR_STATE" = "$EXPECTED_PATCH_STATE" ]; then
         exit 0
