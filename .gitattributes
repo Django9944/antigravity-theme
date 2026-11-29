@@ -10,4 +10,5 @@
 *.json text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+*.ps1 text eol=lf
 *.bat text eol=crlf

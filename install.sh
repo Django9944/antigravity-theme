@@ -239,19 +239,85 @@ PLIST_EOF
 }
 
 # ---------- 检查更新分支 ----------
+probe_optional_js_runtime() {
+    OPT_NODE_BIN=""
+    OPT_NODE_ENV=()
+    local electron_candidates=()
+    if [ -n "$CUSTOM_APP_PATH" ]; then
+        local cclean="${CUSTOM_APP_PATH%/}"
+        electron_candidates+=("${cclean}/Contents/MacOS/Antigravity")
+    fi
+    electron_candidates+=(
+        "/Applications/Antigravity.app/Contents/MacOS/Antigravity"
+        "${USER_HOME}/Applications/Antigravity.app/Contents/MacOS/Antigravity"
+    )
+    for bin in "${electron_candidates[@]}"; do
+        if [ -x "$bin" ]; then
+            if ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$bin" -e "process.exit(0)" >/dev/null 2>&1; then
+                OPT_NODE_BIN="$bin"
+                OPT_NODE_ENV=("ELECTRON_RUN_AS_NODE=1" "ELECTRON_NO_ASAR=1")
+                return 0
+            fi
+        fi
+    done
+    local sys_node=""
+    if command -v node >/dev/null 2>&1; then
+        sys_node="$(command -v node)"
+    elif [ -x "/opt/homebrew/bin/node" ]; then
+        sys_node="/opt/homebrew/bin/node"
+    elif [ -x "/usr/local/bin/node" ]; then
+        sys_node="/usr/local/bin/node"
+    fi
+    if [ -n "$sys_node" ]; then
+        OPT_NODE_BIN="$sys_node"
+        OPT_NODE_ENV=("ELECTRON_NO_ASAR=1")
+        return 0
+    fi
+    return 1
+}
+
 if [ "$MODE" = "check-update" ]; then
     info "正在检测 GitHub 最新发行版 (${REPO})..."
-    API_URL="https://api.github.com/repos/${REPO}/releases/latest"
-    if ! command -v curl >/dev/null 2>&1; then
-        die "未找到 curl 命令，请直接访问: ${RELEASES_URL}"
+    REMOTE_TAG=""
+    PUBLISHED_AT="近期"
+    HTML_URL="$RELEASES_URL"
+    SUMMARY_TEXT=""
+    HAS_UPDATE=0
+
+    if [ -f "$UPDATER_SCRIPT" ] && probe_optional_js_runtime; then
+        UPD_CHECK_JSON="$(env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" "$UPDATER_SCRIPT" check --platform macos 2>/dev/null || true)"
+        if [ -n "$UPD_CHECK_JSON" ]; then
+            PARSED_CHK="$(printf '%s' "$UPD_CHECK_JSON" | env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')||'{}'); console.log(JSON.stringify([d.remoteTag||'', d.publishedAt||'近期', d.htmlUrl||'', d.hasUpdate?'1':'0', (d.summary||[]).join('\n')]));" 2>/dev/null || true)"
+            if [ -n "$PARSED_CHK" ]; then
+                REMOTE_TAG="$(printf '%s' "$PARSED_CHK" | env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(a[0]);")"
+                PUBLISHED_AT="$(printf '%s' "$PARSED_CHK" | env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(a[1]);")"
+                HTML_URL="$(printf '%s' "$PARSED_CHK" | env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(a[2]);")"
+                HAS_UPDATE="$(printf '%s' "$PARSED_CHK" | env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(a[3]);")"
+                SUMMARY_TEXT="$(printf '%s' "$PARSED_CHK" | env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(a[4]);")"
+                [ -n "$HTML_URL" ] || HTML_URL="$RELEASES_URL"
+            fi
+        fi
     fi
 
-    RESP="$(curl -sL --max-time 10 -H "User-Agent: Antigravity-Theme-Updater" "$API_URL" || true)"
-    REMOTE_TAG="$(printf "%s" "$RESP" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' || true)"
-    PUBLISHED_AT="$(printf "%s" "$RESP" | grep -m1 '"published_at"' | sed -E 's/.*"published_at"[[:space:]]*:[[:space:]]*"([^T"]+)".*/\1/' || true)"
-    HTML_URL="$(printf "%s" "$RESP" | grep -m1 '"html_url"' | sed -E 's/.*"html_url"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' || true)"
-    [ -n "$HTML_URL" ] || HTML_URL="$RELEASES_URL"
-    [ -n "$PUBLISHED_AT" ] || PUBLISHED_AT="近期"
+    if [ -z "$REMOTE_TAG" ]; then
+        if ! command -v curl >/dev/null 2>&1; then
+            die "未找到 curl 命令，请直接访问: ${RELEASES_URL}"
+        fi
+        API_URL="https://api.github.com/repos/${REPO}/releases/latest"
+        RESP="$(curl -sL --max-time 10 -H "User-Agent: Antigravity-Theme-Updater" "$API_URL" || true)"
+        REMOTE_TAG="$(printf "%s" "$RESP" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' || true)"
+        PUBLISHED_AT="$(printf "%s" "$RESP" | grep -m1 '"published_at"' | sed -E 's/.*"published_at"[[:space:]]*:[[:space:]]*"([^T"]+)".*/\1/' || true)"
+        HTML_URL="$(printf "%s" "$RESP" | grep -m1 '"html_url"' | sed -E 's/.*"html_url"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' || true)"
+        [ -n "$HTML_URL" ] || HTML_URL="$RELEASES_URL"
+        [ -n "$PUBLISHED_AT" ] || PUBLISHED_AT="近期"
+        if [ -n "$REMOTE_TAG" ]; then
+            R_CLEAN="${REMOTE_TAG#v}"; R_CLEAN="${R_CLEAN#V}"
+            C_CLEAN="${CURRENT_VERSION#v}"; C_CLEAN="${C_CLEAN#V}"
+            if [ "$R_CLEAN" != "$C_CLEAN" ] && [ "$(printf "%s\n%s\n" "$C_CLEAN" "$R_CLEAN" | sort -V | tail -n1)" = "$R_CLEAN" ]; then
+                HAS_UPDATE=1
+            fi
+        fi
+    fi
 
     if [ -z "$REMOTE_TAG" ]; then
         warn "检查更新失败（无法获取远端版本信息，或仓库尚未发布正式 Release）。"
@@ -260,19 +326,13 @@ if [ "$MODE" = "check-update" ]; then
         exit 0
     fi
 
-    R_CLEAN="${REMOTE_TAG#v}"; R_CLEAN="${R_CLEAN#V}"
-    C_CLEAN="${CURRENT_VERSION#v}"; C_CLEAN="${C_CLEAN#V}"
-
-    if [ "$R_CLEAN" != "$C_CLEAN" ] && [ "$(printf "%s\n%s\n" "$C_CLEAN" "$R_CLEAN" | sort -V | tail -n1)" = "$R_CLEAN" ]; then
+    if [ "$HAS_UPDATE" = "1" ]; then
         echo ""
         ok "发现新版本：${REMOTE_TAG} （当前版本：${CURRENT_VERSION}）"
         printf "${C_GRAY}    发布时间：%s${C_RESET}\n" "$PUBLISHED_AT"
-        if [ -f "$UPDATER_SCRIPT" ] && command -v node >/dev/null 2>&1; then
-            SUMMARY_TEXT="$(node "$UPDATER_SCRIPT" check --platform macos 2>/dev/null | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')||'{}'); console.log((d.summary||[]).join('\n'));" 2>/dev/null || true)"
-            if [ -n "$SUMMARY_TEXT" ]; then
-                printf "\n${C_YELLOW}更新内容描述：${C_RESET}\n"
-                printf "${C_GRAY}%s${C_RESET}\n" "$SUMMARY_TEXT"
-            fi
+        if [ -n "$SUMMARY_TEXT" ]; then
+            printf "\n${C_YELLOW}更新内容描述：${C_RESET}\n"
+            printf "${C_GRAY}%s${C_RESET}\n" "$SUMMARY_TEXT"
         fi
         echo ""
         if [ "$NON_INTERACTIVE" -eq 0 ]; then
@@ -396,6 +456,14 @@ select_asar_runtime() {
             NODE_BIN="$(command -v node)"
             NODE_ENV_ARGS=("ELECTRON_NO_ASAR=1")
             return 0
+        elif [ -x "/opt/homebrew/bin/node" ]; then
+            NODE_BIN="/opt/homebrew/bin/node"
+            NODE_ENV_ARGS=("ELECTRON_NO_ASAR=1")
+            return 0
+        elif [ -x "/usr/local/bin/node" ]; then
+            NODE_BIN="/usr/local/bin/node"
+            NODE_ENV_ARGS=("ELECTRON_NO_ASAR=1")
+            return 0
         fi
     fi
 
@@ -423,7 +491,7 @@ run_asar_engine() {
         fi
     else
         python3 - "$MANIFEST_PATH" "$action" "$target_asar" "$output_asar" <<'PY_EOF'
-import sys, json, struct, hashlib, re, platform
+import sys, os, json, struct, hashlib, re, platform
 
 manifest_path = sys.argv[1]
 action = sys.argv[2]
@@ -441,6 +509,7 @@ HOOK_END = MANIFEST.get("hookEndMarker", "/* === End Antigravity Custom Theme Ho
 LEGACY_MARKER = MANIFEST.get("legacyMarker", "custom-theme injection hook")
 CURRENT_PATCH_STATUS = f"PATCHED_{str(HOOK_VERSION).upper()}"
 OUTDATED_HOOK_RE = re.compile(r"/\* === Antigravity Custom Theme Hook v\d+ === \*/")
+FUSE_SENTINEL = b"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX"
 
 def find_anchor(text):
     for a in ANCHORS:
@@ -559,7 +628,104 @@ def parse_asar(path):
             selected = (rel, node, off, sz, content)
     if selected is None:
         raise RuntimeError("ASAR 中的 utils.js 偏移或大小越界")
-    return buf, data_start, tree, selected[0], selected[1], selected[2], selected[3], selected[4]
+    return buf, data_start, json_len, tree, selected[0], selected[1], selected[2], selected[3], selected[4]
+
+def read_fuse_wire_from_binary(bin_path):
+    chunk_size = 4 * 1024 * 1024
+    overlap = 128
+    try:
+        with open(bin_path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            total = f.tell()
+            pos = 0
+            while pos < total:
+                f.seek(pos)
+                chunk = f.read(chunk_size)
+                if not chunk:
+                    break
+                hit = chunk.find(FUSE_SENTINEL)
+                if hit != -1:
+                    f.seek(pos + hit)
+                    tail = f.read(128)
+                    if len(tail) >= 34 and tail[:32] == FUSE_SENTINEL:
+                        fuse_ver = tail[32]
+                        fuse_cnt = tail[33]
+                        def read_flag(idx):
+                            if idx >= fuse_cnt or 34 + idx >= len(tail):
+                                return None
+                            b = tail[34 + idx]
+                            if b == 0x31:
+                                return True
+                            if b == 0x30:
+                                return False
+                            return None
+                        return {
+                            "fuseVersion": fuse_ver,
+                            "fuseCount": fuse_cnt,
+                            "asarIntegrityValidationEnabled": read_flag(4),
+                            "onlyLoadAppFromAsarEnabled": read_flag(5),
+                        }
+                if pos + len(chunk) >= total:
+                    break
+                pos += max(1, len(chunk) - overlap)
+    except Exception:
+        pass
+    return None
+
+def inspect_host_fuses(target_path, buf_bytes, jlen):
+    abs_asar = os.path.abspath(target_path)
+    res_dir = os.path.dirname(abs_asar)
+    parent_dir = os.path.dirname(res_dir)
+    is_mac_bundle = os.path.basename(res_dir) == "Resources" and os.path.basename(parent_dir) == "Contents"
+    cands = (
+        [
+            os.path.join(parent_dir, "Frameworks", "Electron Framework.framework", "Versions", "A", "Electron Framework"),
+            os.path.join(parent_dir, "Frameworks", "Electron Framework.framework", "Electron Framework"),
+        ]
+        if is_mac_bundle
+        else [
+            os.path.join(parent_dir, "Antigravity.exe"),
+            os.path.join(parent_dir, "antigravity"),
+            os.path.join(parent_dir, "Electron"),
+        ]
+    )
+    bin_path = None
+    wire = None
+    for c in cands:
+        if os.path.isfile(c):
+            bin_path = c
+            wire = read_fuse_wire_from_binary(c)
+            if wire:
+                break
+    actual_hdr_sha = hashlib.sha256(buf_bytes[16:16+jlen]).hexdigest()
+    plist_expected = None
+    plist_match = None
+    if is_mac_bundle:
+        plist_path = os.path.join(parent_dir, "Info.plist")
+        if os.path.isfile(plist_path):
+            try:
+                with open(plist_path, "r", encoding="utf-8", errors="ignore") as pf:
+                    ptxt = pf.read()
+                idx = ptxt.find("<key>ElectronAsarIntegrity</key>")
+                if idx != -1:
+                    asar_base = re.escape(os.path.basename(abs_asar))
+                    m = re.search(rf"<key>Resources/{asar_base}</key>\s*<dict>(?:(?!</dict>)[\s\S])*?<key>hash</key>\s*<string>([a-fA-F0-9]{{64}})</string>", ptxt[idx:], re.I)
+                    if m:
+                        plist_expected = m.group(1).lower()
+                        plist_match = (plist_expected == actual_hdr_sha)
+            except Exception:
+                pass
+    return {
+        "binaryFound": bool(bin_path),
+        "binaryPath": bin_path,
+        "fuseVersion": wire["fuseVersion"] if wire else None,
+        "fuseCount": wire["fuseCount"] if wire else None,
+        "asarIntegrityValidationEnabled": wire["asarIntegrityValidationEnabled"] if wire else None,
+        "onlyLoadAppFromAsarEnabled": wire["onlyLoadAppFromAsarEnabled"] if wire else None,
+        "actualHeaderSha256": actual_hdr_sha,
+        "plistExpectedHeaderSha256": plist_expected,
+        "plistHeaderMatch": plist_match,
+    }
 
 def strip_hooks(text):
     out = re.sub(r"\r?\n/\* === Antigravity Custom Theme Hook v\d+ === \*/[\s\S]*?/\* === End Antigravity Custom Theme Hook === \*/", "", text)
@@ -635,7 +801,7 @@ def rebuild_asar(buf, data_start, tree, u_node, old_off, old_sz, new_str):
     hdr = struct.pack("<IIII", 4, new_H, new_payload, len(new_json)) + new_json + (b"\x00" * pad)
     return hdr + buf[data_start:data_start+old_off] + new_bytes + buf[data_start+old_off+old_sz:]
 
-buf, data_start, tree, u_path, u_node, off, sz, content = parse_asar(target_asar)
+buf, data_start, json_len, tree, u_path, u_node, off, sz, content = parse_asar(target_asar)
 has_current = HOOK_START in content and HOOK_END in content
 has_outdated = (not has_current) and bool(OUTDATED_HOOK_RE.search(content))
 has_legacy = LEGACY_MARKER in content
@@ -650,18 +816,48 @@ if action == "inspect":
 elif action == "doctor":
     integ_ok = verify_integrity(buf, data_start, u_node)
     bounds_ok = verify_all_bounds(buf, data_start, tree)
+    fuses = inspect_host_fuses(target_asar, buf, json_len)
     status = "ANCHOR_MISSING" if not has_anchor else (CURRENT_PATCH_STATUS if has_current else ("PATCHED_LEGACY" if (has_outdated or has_legacy) else "CLEAN"))
-    print("--- Antigravity Theme Doctor (Python fallback) ---")
-    print(f"Theme Version  : {MANIFEST.get('version')} ({MANIFEST.get('repo')})")
-    print(f"Platform       : {platform.system()}/{platform.machine()} (Python {platform.python_version()})")
-    print(f"ASAR Size      : {len(buf)} bytes (sha256:{hashlib.sha256(buf).hexdigest()[:16]}...)")
-    print(f"Utils Entry    : {u_path} ({sz} bytes)")
-    print(f"Patch Status   : {status}")
-    print(f"Matched Anchor : {matched_anchor or '<NONE>'}")
-    print(f"Integrity OK   : {integ_ok}")
-    print(f"Bounds OK      : {bounds_ok}")
-    print("--------------------------------------------------")
-    sys.exit(0 if (has_anchor and integ_ok and bounds_ok) else 2)
+    if output_asar == "--json":
+        print(json.dumps({
+            "manifestVersion": MANIFEST.get("version"),
+            "repo": MANIFEST.get("repo"),
+            "hookVersion": HOOK_VERSION,
+            "platform": platform.system().lower(),
+            "arch": platform.machine(),
+            "pythonVersion": platform.python_version(),
+            "asarSize": len(buf),
+            "asarSha256": hashlib.sha256(buf).hexdigest()[:16],
+            "utilsPath": u_path,
+            "utilsSize": sz,
+            "status": status,
+            "matchedAnchor": matched_anchor,
+            "hasCurrentHook": has_current,
+            "hasOutdatedHook": has_outdated,
+            "hasLegacyHook": has_legacy,
+            "integrityOk": integ_ok,
+            "boundsOk": bounds_ok,
+            "fuses": fuses,
+        }, indent=2))
+    else:
+        fuse_flag = fuses.get("asarIntegrityValidationEnabled")
+        fuse_label = "Enabled (BLOCKED)" if fuse_flag is True else ("Disabled (safe)" if fuse_flag is False else "Unavailable")
+        plist_match = fuses.get("plistHeaderMatch")
+        plist_label = "Match" if plist_match is True else ("Mismatch" if plist_match is False else "N/A")
+        print("--- Antigravity Theme Doctor (Python fallback) ---")
+        print(f"Theme Version  : {MANIFEST.get('version')} ({MANIFEST.get('repo')})")
+        print(f"Platform       : {platform.system()}/{platform.machine()} (Python {platform.python_version()})")
+        print(f"ASAR Size      : {len(buf)} bytes (sha256:{hashlib.sha256(buf).hexdigest()[:16]}...)")
+        print(f"Utils Entry    : {u_path} ({sz} bytes)")
+        print(f"Patch Status   : {status}")
+        print(f"Matched Anchor : {matched_anchor or '<NONE>'}")
+        print(f"Integrity OK   : {integ_ok}")
+        print(f"Bounds OK      : {bounds_ok}")
+        print(f"Fuse Integrity : {fuse_label}")
+        print(f"Plist Hash     : {plist_label}")
+        print("--------------------------------------------------")
+    fuse_safe = (fuses.get("asarIntegrityValidationEnabled") is not True)
+    sys.exit(0 if (has_anchor and integ_ok and bounds_ok and fuse_safe) else 2)
 elif action == "verify-patched":
     if has_current and has_anchor and "_ctCandidates" in content and "require('path')" in content and "app.getPath('userData')" in content and verify_integrity(buf, data_start, u_node) and verify_all_bounds(buf, data_start, tree):
         print("VERIFY_OK")
@@ -681,13 +877,17 @@ elif action == "strip":
     out = rebuild_asar(buf, data_start, tree, u_node, off, sz, clean_u)
     with open(output_asar, "wb") as f:
         f.write(out)
-    c_buf, c_ds, c_tree, _, c_node, _, _, _ = parse_asar(output_asar)
+    c_buf, c_ds, _, c_tree, _, c_node, _, _, _ = parse_asar(output_asar)
     if not verify_integrity(c_buf, c_ds, c_node) or not verify_all_bounds(c_buf, c_ds, c_tree):
         raise RuntimeError("剥离后的 ASAR 完整性校验未通过")
     print("STRIP_OK")
 elif action == "inject":
     if not output_asar:
         raise RuntimeError("inject 需要提供输出文件路径")
+    fuses = inspect_host_fuses(target_asar, buf, json_len)
+    if fuses.get("asarIntegrityValidationEnabled") is True:
+        print("检测到宿主启用了 Electron EnableEmbeddedAsarIntegrityValidation Fuse，修改 app.asar 将导致应用无法启动，已安全拒绝注入。", file=sys.stderr)
+        sys.exit(1)
     clean_u = strip_hooks(content)
     anchor_to_use = find_anchor(clean_u)
     if not anchor_to_use:
@@ -696,7 +896,7 @@ elif action == "inject":
     out = rebuild_asar(buf, data_start, tree, u_node, off, sz, new_u)
     with open(output_asar, "wb") as f:
         f.write(out)
-    c_buf, c_ds, c_tree, _, c_node, _, _, c_content = parse_asar(output_asar)
+    c_buf, c_ds, _, c_tree, _, c_node, _, _, c_content = parse_asar(output_asar)
     if HOOK_START not in c_content or not verify_integrity(c_buf, c_ds, c_node) or not verify_all_bounds(c_buf, c_ds, c_tree):
         raise RuntimeError("注入后的临时 ASAR 完整性校验未通过")
     print(f"INJECT_OK:{len(out) - len(buf)}")

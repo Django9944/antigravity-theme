@@ -92,51 +92,153 @@ function Resolve-PayloadFile([string]$FileName) {
     return $null
 }
 
+function Format-CmdArg([string]$Arg) {
+    if ($null -eq $Arg) { return '""' }
+    if ($Arg -notmatch '[\s"]') { return $Arg }
+    return '"' + ($Arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+}
+
+function Invoke-ProcessCaptured {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string[]]$Arguments,
+        [hashtable]$Environment = @{}
+    )
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $FilePath
+    $psi.Arguments = (($Arguments | ForEach-Object { Format-CmdArg $_ }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    foreach ($k in $Environment.Keys) {
+        $psi.EnvironmentVariables[$k] = [string]$Environment[$k]
+    }
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
+    $proc.WaitForExit()
+    return [PSCustomObject]@{
+        ExitCode = $proc.ExitCode
+        Stdout   = $stdoutTask.GetAwaiter().GetResult().Trim()
+        Stderr   = $stderrTask.GetAwaiter().GetResult().Trim()
+    }
+}
+
+function Try-SelectUpdaterRuntime {
+    $candidates = @()
+    if ($AppPath) {
+        $cleanApp = $AppPath.Trim().Trim('"').TrimEnd('\', '/')
+        if ($cleanApp) {
+            $candidates += (Join-Path $cleanApp 'Antigravity.exe')
+            $candidates += (Join-Path (Split-Path -Parent $cleanApp) 'Antigravity.exe')
+        }
+    }
+    if ($env:LOCALAPPDATA) {
+        $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\Antigravity\Antigravity.exe')
+    }
+    foreach ($exe in $candidates) {
+        if ($exe -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            try {
+                $probe = Invoke-ProcessCaptured -FilePath $exe -Arguments @('-e', 'process.exit(0)') -Environment @{
+                    'ELECTRON_RUN_AS_NODE' = '1'
+                    'ELECTRON_NO_ASAR'     = '1'
+                }
+                if ($probe.ExitCode -eq 0) {
+                    return [PSCustomObject]@{
+                        Binary = $exe
+                        Env    = @{ 'ELECTRON_RUN_AS_NODE' = '1'; 'ELECTRON_NO_ASAR' = '1' }
+                    }
+                }
+            } catch { }
+        }
+    }
+    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+    if ($nodeCmd -and $nodeCmd.Source) {
+        return [PSCustomObject]@{
+            Binary = $nodeCmd.Source
+            Env    = @{ 'ELECTRON_NO_ASAR' = '1' }
+        }
+    }
+    return $null
+}
+
 # ---------- 检查更新分支 ----------
 if ($CheckUpdate) {
     Info "正在检测 GitHub 最新发行版 ($Repo)..."
     try {
-        try {
-            $proto = [Net.ServicePointManager]::SecurityProtocol
-            if ($proto -ne [Net.SecurityProtocolType]::SystemDefault) {
-                [Net.ServicePointManager]::SecurityProtocol = $proto -bor [Net.SecurityProtocolType]::Tls12
+        $remoteTag = ''
+        $publishedAt = '近期'
+        $htmlUrl = $ReleasesUrl
+        $hasUpdate = $false
+        $summary = ''
+        $usedUpdater = $false
+
+        $optRuntime = if (Test-Path -LiteralPath $UpdaterScript) { Try-SelectUpdaterRuntime } else { $null }
+        if ($optRuntime) {
+            $chk = Invoke-ProcessCaptured -FilePath $optRuntime.Binary -Arguments @($UpdaterScript, 'check', '--platform', 'windows') -Environment $optRuntime.Env
+            if ($chk.ExitCode -eq 0 -and $chk.Stdout) {
+                try {
+                    $chkObj = $chk.Stdout | ConvertFrom-Json
+                    $remoteTag = [string]$chkObj.remoteTag
+                    if ($chkObj.publishedAt) { $publishedAt = [string]$chkObj.publishedAt }
+                    if ($chkObj.htmlUrl -and ([string]$chkObj.htmlUrl -match '^https://github\.com/')) {
+                        $htmlUrl = [string]$chkObj.htmlUrl
+                    }
+                    $hasUpdate = [bool]$chkObj.hasUpdate
+                    if ($chkObj.summary) { $summary = (@($chkObj.summary)) -join "`n" }
+                    $usedUpdater = $true
+                } catch { }
             }
-        } catch { }
+        }
 
-        $apiUrl  = "https://api.github.com/repos/$Repo/releases/latest"
-        $headers = @{ 'User-Agent' = 'Antigravity-Theme-Updater' }
-        $release = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 10 -ErrorAction Stop
+        if (-not $usedUpdater) {
+            try {
+                $proto = [Net.ServicePointManager]::SecurityProtocol
+                if ($proto -ne [Net.SecurityProtocolType]::SystemDefault) {
+                    [Net.ServicePointManager]::SecurityProtocol = $proto -bor [Net.SecurityProtocolType]::Tls12
+                }
+            } catch { }
 
-        $remoteTag = [string]$release.tag_name
-        $publishedAt = "近期"
-        if ($release.published_at) {
-            if ($release.published_at -is [datetime]) {
-                $publishedAt = $release.published_at.ToString('yyyy-MM-dd')
-            } else {
-                $parsedDt = [datetime]::MinValue
-                $rawPub = [string]$release.published_at
-                if ([datetime]::TryParse($rawPub, [ref]$parsedDt)) {
-                    $publishedAt = $parsedDt.ToString('yyyy-MM-dd')
-                } elseif ($rawPub.Length -ge 10) {
-                    $publishedAt = $rawPub.Substring(0, 10)
+            $apiUrl  = "https://api.github.com/repos/$Repo/releases/latest"
+            $headers = @{ 'User-Agent' = 'Antigravity-Theme-Updater' }
+            $release = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 10 -ErrorAction Stop
+
+            $remoteTag = [string]$release.tag_name
+            if ($release.published_at) {
+                if ($release.published_at -is [datetime]) {
+                    $publishedAt = $release.published_at.ToString('yyyy-MM-dd')
+                } else {
+                    $parsedDt = [datetime]::MinValue
+                    $rawPub = [string]$release.published_at
+                    if ([datetime]::TryParse($rawPub, [ref]$parsedDt)) {
+                        $publishedAt = $parsedDt.ToString('yyyy-MM-dd')
+                    } elseif ($rawPub.Length -ge 10) {
+                        $publishedAt = $rawPub.Substring(0, 10)
+                    }
                 }
             }
-        }
 
-        $htmlUrl = $ReleasesUrl
-        if ($release.html_url -and ([string]$release.html_url -match '^https://github\.com/')) {
-            $htmlUrl = [string]$release.html_url
-        }
+            if ($release.html_url -and ([string]$release.html_url -match '^https://github\.com/')) {
+                $htmlUrl = [string]$release.html_url
+            }
 
-        $hasUpdate = $false
-        if ($remoteTag) {
-            $rClean = ($remoteTag.Trim().TrimStart('v', 'V') -split '-')[0]
-            $cClean = ($CurrentVersion.Trim().TrimStart('v', 'V') -split '-')[0]
-            $rVer = $null; $cVer = $null
-            if ([version]::TryParse($rClean, [ref]$rVer) -and [version]::TryParse($cClean, [ref]$cVer)) {
-                $hasUpdate = ($rVer -gt $cVer)
-            } else {
-                $hasUpdate = ($remoteTag.Trim().ToLower() -ne $CurrentVersion.Trim().ToLower())
+            if ($remoteTag) {
+                $rClean = ($remoteTag.Trim().TrimStart('v', 'V') -split '-')[0]
+                $cClean = ($CurrentVersion.Trim().TrimStart('v', 'V') -split '-')[0]
+                $rVer = $null; $cVer = $null
+                if ([version]::TryParse($rClean, [ref]$rVer) -and [version]::TryParse($cClean, [ref]$cVer)) {
+                    $hasUpdate = ($rVer -gt $cVer)
+                } else {
+                    $hasUpdate = ($remoteTag.Trim().ToLower() -ne $CurrentVersion.Trim().ToLower())
+                }
+            }
+            if ($release.body) {
+                $summary = ($release.body -split "`r?`n" | Where-Object { $_ -match '^(?:###\s+(?!🚀|🔒)|[-*]\s+|\d+\.\s+)' -and $_ -notmatch '^\*\*Full Changelog\*\*' } | Select-Object -First 8) -join "`n"
             }
         }
 
@@ -144,10 +246,9 @@ if ($CheckUpdate) {
         if ($hasUpdate) {
             Write-Host "[!] 发现新版本：$remoteTag （当前版本：$CurrentVersion）" -ForegroundColor Green
             Write-Host "    发布时间：$publishedAt" -ForegroundColor Gray
-            if ($release.body) {
+            if ($summary) {
                 Write-Host "`n更新内容描述：" -ForegroundColor Yellow
-                $summary = ($release.body -split "`r?`n" | Where-Object { $_ -match '^(?:###\s+(?!🚀|🔒)|[-*]\s+|\d+\.\s+)' -and $_ -notmatch '^\*\*Full Changelog\*\*' } | Select-Object -First 8) -join "`n"
-                if ($summary) { Write-Host $summary -ForegroundColor Gray }
+                Write-Host $summary -ForegroundColor Gray
             }
             Write-Host ""
             if (-not $NonInteractive) {
@@ -236,43 +337,6 @@ function Get-ClientResources {
         }
     }
     return $found
-}
-
-function Format-CmdArg([string]$Arg) {
-    if ($null -eq $Arg) { return '""' }
-    if ($Arg -notmatch '[\s"]') { return $Arg }
-    return '"' + ($Arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
-}
-
-function Invoke-ProcessCaptured {
-    param(
-        [Parameter(Mandatory = $true)][string]$FilePath,
-        [Parameter(Mandatory = $true)][string[]]$Arguments,
-        [hashtable]$Environment = @{}
-    )
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $FilePath
-    $psi.Arguments = (($Arguments | ForEach-Object { Format-CmdArg $_ }) -join ' ')
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
-    $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
-    foreach ($k in $Environment.Keys) {
-        $psi.EnvironmentVariables[$k] = [string]$Environment[$k]
-    }
-    $proc = New-Object System.Diagnostics.Process
-    $proc.StartInfo = $psi
-    [void]$proc.Start()
-    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
-    $stderrTask = $proc.StandardError.ReadToEndAsync()
-    $proc.WaitForExit()
-    return [PSCustomObject]@{
-        ExitCode = $proc.ExitCode
-        Stdout   = $stdoutTask.GetAwaiter().GetResult().Trim()
-        Stderr   = $stderrTask.GetAwaiter().GetResult().Trim()
-    }
 }
 
 function Select-AsarRuntime([string]$ResourcesDir) {

@@ -815,6 +815,81 @@ try {
         assert.ok(md.includes('fix(runtime): improve popup blur (`abc1234`)'));
     });
 
+    test('Batch 3: editorconfig PS1 BOM guard, Python fallback HOOK_BLOCK parity, and FuseBlocked rejection (P1-1, P1-2)', () => {
+        const editorConfig = fs.readFileSync(path.join(ROOT, '.editorconfig'), 'utf8');
+        assert.ok(editorConfig.includes('[*.ps1]'), '.editorconfig must define [*.ps1]');
+        assert.ok(editorConfig.includes('charset = utf-8-bom'), '.editorconfig [*.ps1] must protect utf-8-bom');
+        assert.ok(editorConfig.includes('[*.bat]'), '.editorconfig must define [*.bat]');
+        assert.ok(editorConfig.includes('end_of_line = crlf'), '.editorconfig [*.bat] must protect crlf');
+
+        const gitAttributes = fs.readFileSync(path.join(ROOT, '.gitattributes'), 'utf8');
+        assert.ok(gitAttributes.includes('*.ps1 text eol=lf'), '.gitattributes must protect *.ps1 LF');
+
+        const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+        const pyMatch = shText.match(/<<'PY_EOF'\r?\n([\s\S]*?)\r?\nPY_EOF/);
+        assert.ok(pyMatch, 'install.sh must contain Python fallback block');
+
+        const pyCheck = spawnSync('python3', ['--version'], { encoding: 'utf8' });
+        if (pyCheck.status === 0) {
+            const pyScriptPath = path.join(tmpDir, 'b3-fallback.py');
+            fs.writeFileSync(pyScriptPath, pyMatch[1], 'utf8');
+
+            const stockCode = 'function openHub(win, url) {\n    void loadHubWindowUrl(win, url, { skipBootstrapMint });\n    return win;\n}\n';
+            const stockBuf = createSyntheticAsar(stockCode);
+            const stockPath = path.join(tmpDir, 'b3-stock.asar');
+            const jsPatched = path.join(tmpDir, 'b3-js-patched.asar');
+            const pyPatched = path.join(tmpDir, 'b3-py-patched.asar');
+            fs.writeFileSync(stockPath, stockBuf);
+
+            assert.equal(runPatcher(['inject', stockPath, jsPatched]).status, 0);
+            const pyInj = spawnSync('python3', [pyScriptPath, MANIFEST_PATH, 'inject', stockPath, pyPatched], { encoding: 'utf8' });
+            assert.equal(pyInj.status, 0, pyInj.stderr);
+
+            const readUtils = (asarFile) => {
+                const b = fs.readFileSync(asarFile);
+                const H = b.readUInt32LE(4);
+                const jsonLen = b.readUInt32LE(12);
+                const ds = 8 + H;
+                const tree = JSON.parse(b.toString('utf8', 16, 16 + jsonLen));
+                const u = tree.files.dist.files['utils.js'];
+                return b.toString('utf8', ds + Number(u.offset), ds + Number(u.offset) + Number(u.size));
+            };
+            assert.equal(readUtils(pyPatched), readUtils(jsPatched), 'Python fallback HOOK_BLOCK must match core/asar-patcher.js byte-for-byte');
+
+            const jsonLen = stockBuf.readUInt32LE(12);
+            const stockHeaderSha = sha256(stockBuf.subarray(16, 16 + jsonLen));
+            const appDir = path.join(tmpDir, 'FuseBlockedPy.app');
+            const resDir = path.join(appDir, 'Contents', 'Resources');
+            const fwDir = path.join(appDir, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A');
+            fs.mkdirSync(resDir, { recursive: true });
+            fs.mkdirSync(fwDir, { recursive: true });
+            const blockedAsar = path.join(resDir, 'app.asar');
+            fs.writeFileSync(blockedAsar, stockBuf);
+            const sentinel = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii');
+            const wire = Buffer.concat([
+                Buffer.from('pad-'),
+                sentinel,
+                Buffer.from([1, 9]),
+                Buffer.from('101110011', 'ascii'),
+                Buffer.from('-end')
+            ]);
+            fs.writeFileSync(path.join(fwDir, 'Electron Framework'), wire);
+            fs.writeFileSync(
+                path.join(appDir, 'Contents', 'Info.plist'),
+                `<?xml version="1.0"?><plist><dict><key>ElectronAsarIntegrity</key><dict><key>Resources/app.asar</key><dict><key>algorithm</key><string>SHA256</string><key>hash</key><string>${stockHeaderSha}</string></dict></dict></dict></plist>`,
+                'utf8'
+            );
+
+            const pyDoc = spawnSync('python3', [pyScriptPath, MANIFEST_PATH, 'doctor', blockedAsar], { encoding: 'utf8' });
+            assert.equal(pyDoc.status, 2, 'Python fallback doctor must exit 2 when Fuse is enabled');
+            assert.ok(pyDoc.stdout.includes('Enabled (BLOCKED)'), pyDoc.stdout);
+
+            const pyRefused = spawnSync('python3', [pyScriptPath, MANIFEST_PATH, 'inject', blockedAsar, path.join(tmpDir, 'b3-refused.asar')], { encoding: 'utf8' });
+            assert.notEqual(pyRefused.status, 0, 'Python fallback inject must refuse when Fuse is enabled');
+            assert.ok(pyRefused.stderr.includes('EnableEmbeddedAsarIntegrityValidation'), pyRefused.stderr);
+        }
+    });
+
     await testAsync('core/updater.js httpGetBuffer validates redirect targets and enforces maxBytes caps', async () => {
         const updater = require(UPDATER);
 
