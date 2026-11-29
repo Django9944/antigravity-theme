@@ -2,6 +2,7 @@
 
 [![CI Gates](https://github.com/Django9944/antigravity-theme/actions/workflows/ci.yml/badge.svg)](https://github.com/Django9944/antigravity-theme/actions/workflows/ci.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/Django9944/antigravity-theme?label=Release&color=1666aa)](https://github.com/Django9944/antigravity-theme/releases)
+[![npm 版本](https://img.shields.io/npm/v/%40django9944%2Fantigravity-theme?label=npm&color=cb3837)](https://www.npmjs.com/package/@django9944/antigravity-theme)
 [![Live Preview Workbench](https://img.shields.io/badge/Live_Preview-3--Pane_Workbench-005697)](https://django9944.github.io/antigravity-theme/preview/)
 [![Accessibility](https://img.shields.io/badge/Contrast-APCA_%2B_WCAG_2.1_Verified-00753f)](./tests/contrast.test.ts)
 [![Color Space](https://img.shields.io/badge/Tokens-OKLCH_%2B_W3C_DTCG-6355a2)](./src/palettes/)
@@ -99,6 +100,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 | `antigravity-theme-v<ver>-windows.zip` | Windows 桌面用户 | `install.ps1`、`*.bat`、`manifest.json`、`core/{package.json,asar-patcher.js,updater.js}`、`dist/runtime/` |
 | `SHA256SUMS.txt` | 全局完整性校验 | 统一收录以上 3 个 ZIP 压缩包的 SHA-256 哈希值 |
 
+- **NPM 包主页**：[`@django9944/antigravity-theme`](https://www.npmjs.com/package/@django9944/antigravity-theme)（`pnpm add @django9944/antigravity-theme`）
 - **NPM 索引清单**：[`dist/manifest.json`](./dist/manifest.json)（`@django9944/antigravity-theme/manifest.json`）
 - **NPM 桌面运行时**：`@django9944/antigravity-theme/runtime/current.css` · `@django9944/antigravity-theme/runtime/current.js`
 - **NPM 分变体 Token**：`@django9944/antigravity-theme/<variant-id>/{variables.css,theme.json,code-theme.json,mermaid.json}`
@@ -106,7 +108,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 ## 当前项目状态与本地开发
 
 - **当前版本**：`v0.2.4`
-- **发布渠道**：[GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 与 npm（`@django9944/antigravity-theme`）
+- **发布渠道**：[GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 与 [npm（`@django9944/antigravity-theme`）](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **开源协议**：[MIT License](./LICENSE)
 
 ```bash

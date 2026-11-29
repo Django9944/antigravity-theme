@@ -32,6 +32,7 @@ jobs:
           args: >-
             --verbose
             --accept 200,204,206
+            --exclude '^https://www\.npmjs\.com/package/@django9944/antigravity-theme$'
             --timeout 20
             --max-concurrency 3
             --no-progress
