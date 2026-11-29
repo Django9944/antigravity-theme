@@ -73,7 +73,7 @@
     "ci:publish": "pnpm pack:release && changeset publish"
   },
   "devDependencies": {
-    "@changesets/cli": "^2.29.4",
+    "@changesets/cli": "^3.0.3",
     "@types/culori": "^4.0.1",
     "@types/node": "^22.14.0",
     "ajv": "^8.17.1",
