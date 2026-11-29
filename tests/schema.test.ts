@@ -641,6 +641,15 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     expect(baseCss).toContain(':not([data-testid="browser-omnibox-pill"])');
     expect(darkCss).toContain('html:not([data-has-browser-hole="true"])');
     expect(darkCss).toContain('[data-testid="browser-omnibox-pill"],');
+
+    // Reduced Motion fallbacks & strict Stock isolation for companion media lightbox (P1-4, P2-1)
+    expect(baseCss).toContain('@media (prefers-reduced-motion: reduce)');
+    expect(companionCss).toContain('@media (prefers-reduced-motion: reduce)');
+    expect(distCss).toContain('@media (prefers-reduced-motion: reduce)');
+    expect(companionCss).not.toContain('html:not([data-ag-custom-theme])');
+    expect(distCss).not.toContain('html:not([data-ag-custom-theme])');
+    expect(companionCss).toContain('html[data-ag-custom-theme] [data-testid="media-modal"]');
+    expect(companionCss).toContain('html[data-ag-custom-theme] [data-testid="media-modal-zoom-controls"]');
   });
 
   for (const variant of VARIANTS) {

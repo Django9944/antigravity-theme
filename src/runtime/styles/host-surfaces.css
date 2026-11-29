@@ -2497,3 +2497,18 @@ textarea:focus-visible,
     -webkit-backdrop-filter: none !important;
   }
 }
+
+/* ---------- 17. Reduced Motion Accessibility Fallback ---------- */
+@media (prefers-reduced-motion: reduce) {
+  [data-testid="voice-live-pill"],
+  button[data-tooltip-id="input-send-button-record-tooltip"] {
+    animation: none !important;
+  }
+
+  [data-testid="pane-titlebar-toolbar"] button,
+  [data-testid="new-tab-search-input"],
+  [data-testid="ask-question-collapse-button"],
+  [data-testid="ask-question-dismiss-button"] {
+    transition-duration: 0.01ms !important;
+  }
+}

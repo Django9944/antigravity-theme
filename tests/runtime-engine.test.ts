@@ -517,4 +517,91 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
 
     expect(varsEl?.textContent).toBe('');
   });
+
+  it('supports WAI-ARIA menu roles, keyboard navigation (ArrowDown/ArrowUp/Home/End/Enter), and Escape focus restoration (P1-4)', () => {
+    const win = createWindow((w) => {
+      w.document.body.innerHTML =
+        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+    });
+
+    win.eval(RUNTIME_JS);
+
+    const btn = win.document.getElementById('antigravity-theme-btn') as unknown as {
+      getAttribute(name: string): string | null;
+      dispatchEvent(ev: unknown): boolean;
+      click(): void;
+      focus(): void;
+    };
+    const dropdown = win.document.getElementById('antigravity-theme-dropdown') as unknown as {
+      getAttribute(name: string): string | null;
+      style: { display: string };
+      dispatchEvent(ev: unknown): boolean;
+    };
+    const items = Array.from(
+      win.document.querySelectorAll('.antigravity-theme-item'),
+    ) as unknown as Array<{
+      dataset: { themeId?: string };
+      getAttribute(name: string): string | null;
+    }>;
+
+    expect(btn.getAttribute('aria-haspopup')).toBe('menu');
+    expect(btn.getAttribute('aria-controls')).toBe('antigravity-theme-dropdown');
+    expect(dropdown.getAttribute('role')).toBe('menu');
+    expect(items.length).toBeGreaterThanOrEqual(8);
+    for (const item of items) {
+      expect(item.getAttribute('role')).toBe('menuitemradio');
+      expect(item.getAttribute('aria-checked')).toBe(
+        item.dataset.themeId === 'orbital' ? 'true' : 'false',
+      );
+    }
+
+    btn.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    expect(dropdown.style.display).toBe('block');
+
+    dropdown.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    const activeEl = win.document.activeElement as { dataset?: { themeId?: string } } | null;
+    expect(activeEl?.dataset?.themeId).toBe('prism');
+
+    dropdown.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(win.document.documentElement.getAttribute('data-ag-theme-id')).toBe('prism');
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    expect(win.document.activeElement).toBe(btn);
+
+    btn.click();
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    win.document.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    expect(win.document.activeElement).toBe(btn);
+  });
+
+  it('skips setTitleBarOverlay when booting directly in stock mode, and restores once when switching from custom theme to stock (P2-1)', () => {
+    const setOverlayCalls: unknown[] = [];
+    const win = createWindow((w) => {
+      (w as unknown as { electronNative: unknown }).electronNative = {
+        setTitleBarOverlay: (overlay: unknown) => {
+          setOverlayCalls.push(overlay);
+        },
+      };
+      w.localStorage.setItem('antigravity_selected_theme', 'stock');
+      w.document.body.innerHTML =
+        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+    });
+
+    win.eval(RUNTIME_JS);
+    expect(setOverlayCalls.length).toBe(0);
+
+    const prismItem = win.document.querySelector(
+      '.antigravity-theme-item[data-theme-id="prism"]',
+    ) as { click(): void } | null;
+    prismItem!.click();
+    const afterCustomCount = setOverlayCalls.length;
+    expect(afterCustomCount).toBeGreaterThanOrEqual(1);
+
+    const stockItem = win.document.querySelector(
+      '.antigravity-theme-item[data-theme-id="stock"]',
+    ) as { click(): void } | null;
+    stockItem!.click();
+    expect(setOverlayCalls.length).toBeGreaterThan(afterCustomCount);
+  });
 });

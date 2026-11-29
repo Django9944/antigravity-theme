@@ -7,38 +7,15 @@
    4. Low-distraction ghost icon toolbar switcher + native toolbar button feedback.
    5. OKLCH-verified per-family inline code capsules & Markdown reading hierarchy. */
 
-/* ---------- 1. Stock Mode Media Lightbox Capsule Fallbacks ---------- */
-html:not([data-ag-custom-theme]):not(.dark):not(.theme-dark):not(.dark-theme) body.theme-light,
-html:not([data-ag-custom-theme]):not(.dark):not(.theme-dark):not(.dark-theme) body:not(.dark):not(.theme-dark):not(.dark-theme) {
-  --media-capsule-bg: rgba(240, 240, 242, 0.92);
-  --media-capsule-border: rgba(0, 0, 0, 0.10);
-  --media-capsule-hover: rgba(0, 0, 0, 0.06);
-  --media-capsule-fg: #374151;
-  --media-capsule-shadow: 0 6px 20px rgba(0, 0, 0, 0.10);
-}
-
-html:not([data-ag-custom-theme]).dark body,
-html:not([data-ag-custom-theme]).theme-dark body,
-html:not([data-ag-custom-theme]).dark-theme body,
-html:not([data-ag-custom-theme]) body.theme-dark,
-html:not([data-ag-custom-theme]) body.dark,
-html:not([data-ag-custom-theme]) body.dark-theme {
-  --media-capsule-bg: rgba(255, 255, 255, 0.16);
-  --media-capsule-border: rgba(255, 255, 255, 0.18);
-  --media-capsule-hover: rgba(255, 255, 255, 0.15);
-  --media-capsule-fg: #F8FAFC;
-  --media-capsule-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
-}
-
-/* ---------- 2. Media & Mermaid Lightbox Fullscreen + Dual Capsules ---------- */
-[data-testid="media-modal"],
-div[class*="animate-backdropFadeIn"]:has(~ * [data-testid="mermaid-lightbox-viewport"]) {
+/* ---------- 1. Media & Mermaid Lightbox Fullscreen + Dual Capsules ---------- */
+html[data-ag-custom-theme] [data-testid="media-modal"],
+html[data-ag-custom-theme] div[class*="animate-backdropFadeIn"]:has(~ * [data-testid="mermaid-lightbox-viewport"]) {
   position: fixed !important;
   inset: 0 !important;
   z-index: 5000 !important;
 }
 
-div[class*="animate-modalFadeIn"]:has([data-testid="mermaid-lightbox-viewport"]) {
+html[data-ag-custom-theme] div[class*="animate-modalFadeIn"]:has([data-testid="mermaid-lightbox-viewport"]) {
   position: fixed !important;
   inset: 0 !important;
   background: transparent !important;
@@ -46,7 +23,7 @@ div[class*="animate-modalFadeIn"]:has([data-testid="mermaid-lightbox-viewport"])
   z-index: 5001 !important;
 }
 
-[data-testid="media-modal-header"] {
+html[data-ag-custom-theme] [data-testid="media-modal-header"] {
   position: absolute !important;
   top: 18px !important;
   left: 0 !important;
@@ -68,7 +45,7 @@ div[class*="animate-modalFadeIn"]:has([data-testid="mermaid-lightbox-viewport"])
   pointer-events: none !important;
 }
 
-[data-testid="media-modal-header"] > div {
+html[data-ag-custom-theme] [data-testid="media-modal-header"] > div {
   pointer-events: auto !important;
   display: inline-flex !important;
   align-items: center !important;
@@ -84,7 +61,7 @@ div[class*="animate-modalFadeIn"]:has([data-testid="mermaid-lightbox-viewport"])
   box-shadow: var(--media-capsule-shadow, 0 6px 20px rgba(0, 0, 0, 0.18)) !important;
 }
 
-[data-testid="media-modal-header"] button {
+html[data-ag-custom-theme] [data-testid="media-modal-header"] button {
   background: transparent !important;
   background-color: transparent !important;
   color: var(--media-capsule-fg, var(--foreground, #F8FAFC)) !important;
@@ -101,23 +78,23 @@ div[class*="animate-modalFadeIn"]:has([data-testid="mermaid-lightbox-viewport"])
   padding: 0 !important;
 }
 
-[data-testid="media-modal-header"] button:hover {
+html[data-ag-custom-theme] [data-testid="media-modal-header"] button:hover {
   background: var(--media-capsule-hover, rgba(255, 255, 255, 0.15)) !important;
   transform: scale(1.08) !important;
 }
 
-[data-testid="media-modal-header"] button:active {
+html[data-ag-custom-theme] [data-testid="media-modal-header"] button:active {
   transform: scale(0.95) !important;
 }
 
-[data-testid="media-modal-header"] button svg {
+html[data-ag-custom-theme] [data-testid="media-modal-header"] button svg {
   width: 16px !important;
   height: 16px !important;
   fill: currentColor !important;
   color: var(--media-capsule-fg, var(--foreground, #F8FAFC)) !important;
 }
 
-[data-testid="media-modal-zoom-controls"] {
+html[data-ag-custom-theme] [data-testid="media-modal-zoom-controls"] {
   height: 40px !important;
   box-sizing: border-box !important;
   background: var(--media-capsule-bg, rgba(255, 255, 255, 0.16)) !important;
@@ -130,18 +107,18 @@ div[class*="animate-modalFadeIn"]:has([data-testid="mermaid-lightbox-viewport"])
   color: var(--media-capsule-fg, var(--foreground, #F8FAFC)) !important;
 }
 
-[data-testid="media-modal-zoom-reset"] {
+html[data-ag-custom-theme] [data-testid="media-modal-zoom-reset"] {
   color: var(--media-capsule-fg, var(--foreground, #1B2A4A)) !important;
   font-weight: 600 !important;
   opacity: 1 !important;
 }
 
-[data-testid="media-modal-zoom-controls"] button {
+html[data-ag-custom-theme] [data-testid="media-modal-zoom-controls"] button {
   background: transparent !important;
   color: var(--media-capsule-fg, var(--foreground, #F8FAFC)) !important;
 }
 
-[data-testid="media-modal-zoom-controls"] button:hover {
+html[data-ag-custom-theme] [data-testid="media-modal-zoom-controls"] button:hover {
   background: var(--media-capsule-hover, rgba(255, 255, 255, 0.15)) !important;
 }
 
@@ -574,10 +551,23 @@ html[data-ag-custom-theme]:is([data-ag-color-scheme="dark"], .dark, :has(> body.
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  [data-testid="media-modal-header"] > div,
-  [data-testid="media-modal-zoom-controls"],
+  html[data-ag-custom-theme] [data-testid="media-modal-header"] > div,
+  html[data-ag-custom-theme] [data-testid="media-modal-zoom-controls"],
   html[data-ag-custom-theme] :is(.agy-selection-pill, .selection-popup .agy-selection-pill):not(.settings-modal-container *):not([data-testid="media-modal"] *) {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-ag-custom-theme] [data-testid="media-modal-header"] button,
+  #antigravity-theme-btn,
+  .antigravity-theme-item,
+  html[data-ag-custom-theme] :is(bdi.context-scope-mention, [data-markdown-root] .inline-pill, [data-markdown-root] [data-testid="comment-pill"], [data-testid="artifact-card"], .artifact-card, [data-testid="changed-files-card-review"], .agy-user-bubble-header, [data-testid="side-question-origin"]) {
+    transition: none !important;
+  }
+
+  html[data-ag-custom-theme] [data-testid="media-modal-header"] button:is(:hover, :active) {
+    transform: none !important;
   }
 }

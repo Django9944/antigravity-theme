@@ -555,6 +555,7 @@
 
     function applyTheme(themeId, persistNative) {
         const theme = getTheme(themeId);
+        const wasCustomTheme = lastActiveId !== null && lastActiveId !== 'stock';
         saveThemePref(theme.id, persistNative);
 
         lastActiveId = theme.id;
@@ -564,7 +565,13 @@
         syncThemeStyleSheets(theme, lastEffectiveDark);
         ensureThemeAttributes(theme.id);
 
-        enforceTitleBarColor(true);
+        if (theme.id !== 'stock' || wasCustomTheme) {
+            enforceTitleBarColor(true);
+            if (theme.id === 'stock') {
+                lastAppliedOverlay = null;
+                lastSyncedSurfaceColor = null;
+            }
+        }
         updateSelectorUI(theme.id);
         syncModalChrome();
         syncAuxPaneState();
@@ -1084,6 +1091,8 @@
             const tid = el.dataset.themeId;
             const isCurrent = tid === activeId;
             const t = getTheme(tid);
+            el.setAttribute('aria-checked', isCurrent ? 'true' : 'false');
+            el.setAttribute('tabindex', isCurrent ? '0' : '-1');
             el.style.color = isDarkTheme ? '#F3F4F6' : '#1B2A4A';
             el.style.background = isCurrent
                 ? (isDarkTheme ? 'rgba(66, 133, 244, 0.25)' : 'rgba(66, 133, 244, 0.12)')
@@ -1193,7 +1202,19 @@
         } catch (e) {}
     }
 
-    function setDropdownOpenState(dropdown, open, btn) {
+    function focusDropdownItem(dropdown, targetIndex) {
+        if (!dropdown) return;
+        const items = Array.from(dropdown.querySelectorAll('.antigravity-theme-item'));
+        if (!items.length) return;
+        const safeIdx = ((targetIndex % items.length) + items.length) % items.length;
+        items.forEach((el, idx) => {
+            el.setAttribute('tabindex', idx === safeIdx ? '0' : '-1');
+        });
+        const target = items[safeIdx];
+        if (target && typeof target.focus === 'function') target.focus();
+    }
+
+    function setDropdownOpenState(dropdown, open, btn, opts) {
         if (!dropdown) return;
         const targetBtn = btn || document.getElementById('antigravity-theme-btn');
         if (open) {
@@ -1213,10 +1234,21 @@
             }
             dropdown.style.display = 'block';
             dropdown.setAttribute('data-browser-occluder', 'true');
+            if (opts && opts.focusActive) {
+                const items = Array.from(dropdown.querySelectorAll('.antigravity-theme-item'));
+                let idx = items.findIndex((el) => el.dataset.themeId === activeThemeId());
+                if (opts.focusEdge === 'first') idx = 0;
+                else if (opts.focusEdge === 'last') idx = items.length - 1;
+                if (idx < 0) idx = 0;
+                focusDropdownItem(dropdown, idx);
+            }
         } else {
             if (targetBtn) targetBtn.setAttribute('aria-expanded', 'false');
             dropdown.style.display = 'none';
             dropdown.removeAttribute('data-browser-occluder');
+            if (opts && opts.restoreFocus && targetBtn && typeof targetBtn.focus === 'function') {
+                targetBtn.focus();
+            }
         }
     }
 
@@ -1245,6 +1277,8 @@
         const btn = document.createElement('button');
         btn.id = 'antigravity-theme-btn';
         btn.setAttribute('type', 'button');
+        btn.setAttribute('aria-haspopup', 'menu');
+        btn.setAttribute('aria-controls', 'antigravity-theme-dropdown');
         btn.setAttribute('aria-expanded', 'false');
         btn.setAttribute('aria-label', `切换主题 (${initialLabel})`);
         btn.title = `主题: ${initialLabel}`;
@@ -1282,6 +1316,8 @@
             dropdown.id = 'antigravity-theme-dropdown';
             document.body.appendChild(dropdown);
         }
+        dropdown.setAttribute('role', 'menu');
+        dropdown.setAttribute('aria-labelledby', 'antigravity-theme-btn');
 
         dropdown.style.cssText = `
             display: none;
@@ -1308,6 +1344,9 @@
             const isCurrent = t.id === currentId;
             const item = document.createElement('div');
             item.className = 'antigravity-theme-item';
+            item.setAttribute('role', 'menuitemradio');
+            item.setAttribute('aria-checked', isCurrent ? 'true' : 'false');
+            item.setAttribute('tabindex', isCurrent ? '0' : '-1');
             item.dataset.themeId = t.id;
             item.style.cssText = `
                 display: flex;
@@ -1358,7 +1397,7 @@
                 e.preventDefault();
                 e.stopPropagation();
                 applyTheme(t.id);
-                setDropdownOpenState(dropdown, false);
+                setDropdownOpenState(dropdown, false, btn);
             };
             dropdown.appendChild(item);
         });
@@ -1413,7 +1452,47 @@
             e.preventDefault();
             e.stopPropagation();
             const isOpen = dropdown.style.display === 'block';
-            setDropdownOpenState(dropdown, !isOpen, btn);
+            setDropdownOpenState(dropdown, !isOpen, btn, !isOpen ? { focusActive: true } : undefined);
+        };
+
+        btn.onkeydown = (e) => {
+            if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                setDropdownOpenState(dropdown, true, btn, { focusActive: true });
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                e.stopPropagation();
+                setDropdownOpenState(dropdown, true, btn, { focusActive: true, focusEdge: 'last' });
+            }
+        };
+
+        dropdown.onkeydown = (e) => {
+            const items = Array.from(dropdown.querySelectorAll('.antigravity-theme-item'));
+            if (!items.length) return;
+            const curIdx = items.indexOf(document.activeElement);
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                focusDropdownItem(dropdown, curIdx >= 0 ? curIdx + 1 : 0);
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                focusDropdownItem(dropdown, curIdx >= 0 ? curIdx - 1 : items.length - 1);
+            } else if (e.key === 'Home') {
+                e.preventDefault();
+                focusDropdownItem(dropdown, 0);
+            } else if (e.key === 'End') {
+                e.preventDefault();
+                focusDropdownItem(dropdown, items.length - 1);
+            } else if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                const focusedItem = items[curIdx >= 0 ? curIdx : 0];
+                if (focusedItem && focusedItem.dataset.themeId) {
+                    applyTheme(focusedItem.dataset.themeId);
+                }
+                setDropdownOpenState(dropdown, false, btn, { restoreFocus: true });
+            } else if (e.key === 'Tab') {
+                setDropdownOpenState(dropdown, false, btn);
+            }
         };
 
         if (!window.__antigravityThemeListenersAttached) {
@@ -1422,14 +1501,16 @@
                 const dd = document.getElementById('antigravity-theme-dropdown');
                 const b = document.getElementById('antigravity-theme-btn');
                 if (dd && b && !b.contains(e.target) && !dd.contains(e.target)) {
-                    setDropdownOpenState(dd, false);
+                    setDropdownOpenState(dd, false, b);
                 }
             });
 
             document.addEventListener('keydown', (e) => {
                 if (e.key === 'Escape') {
                     const dd = document.getElementById('antigravity-theme-dropdown');
-                    if (dd) setDropdownOpenState(dd, false);
+                    if (dd && dd.style.display === 'block') {
+                        setDropdownOpenState(dd, false, document.getElementById('antigravity-theme-btn'), { restoreFocus: true });
+                    }
                 }
             });
 
@@ -1452,7 +1533,9 @@
         updateSelectorUI(currentId);
         renderUpdateBadgeUI();
         checkThemeUpdateOnce();
-        enforceTitleBarColor(true);
+        if (currentId !== 'stock') {
+            enforceTitleBarColor(true);
+        }
     }
 
     const scheduleFrame = typeof requestAnimationFrame === 'function'
