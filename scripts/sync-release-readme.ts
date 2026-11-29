@@ -8,6 +8,15 @@ export const RELEASE_HISTORY_START = '<!-- RELEASE_HISTORY:START -->';
 export const RELEASE_HISTORY_END = '<!-- RELEASE_HISTORY:END -->';
 
 const ZH_BULLET_TRANSLATIONS: Readonly<Record<string, readonly string[]>> = {
+  '0.2.4': [
+    '修复打开内置浏览器侧边栏（`data-has-browser-hole="true"`）时极光网格（Aurora Mesh）主题背景消失的问题，将 `--shell` 变量同步至主题顶栏色，并修复深浅模式下 `[data-testid="browser-omnibox-pill"]` 选择器优先级冲突。',
+  ],
+  '0.2.3': [
+    '自动补丁发版：优化 F16 语音呼吸动画为纯合成层渲染并新增 F20 Windows 每 4 小时定时自愈巡检（`73af415`）；修复 F9 xterm 终端桥接对 Proxy 根样式声明的捕获（`54e7dc6`）；为 F9 属性桥接增加快速路径并优化 F6 选区选择器（`e240f58`）；同步 `verifiedHostVersion` 至 `2.36.0`（`223a440`）。',
+  ],
+  '0.2.2': [
+    '自动补丁发版：提升确认弹窗（Confirmation Modal）背景不透明度与毛玻璃模糊度（`b9ad054`）。',
+  ],
   '0.2.1': [
     '**桌面运行时质感与性能打磨**：改用纯黑悬浮投影与主题色系磨砂玻璃弹窗，解除总览面板与弹窗退场动画阻塞，优化折叠态模糊卸载与引擎体积，并完成 Hook v2 去重与安装器加固。',
     '**自适应首页预览与文档对齐**：新增明暗自适应 SVG 首页预览图与本地化发版历史同步，明确独立项目定位与安全/贡献治理规范。',
@@ -99,7 +108,11 @@ export function renderReadmeReleaseHistory(
     const heading = `### [${tag}](${repoUrl}/releases/tag/${tag}) ${badge}`.trim();
     const localizedBullets =
       locale === 'zh-CN' ? ZH_BULLET_TRANSLATIONS[rel.version] : undefined;
-    const activeBullets = localizedBullets ?? rel.bullets;
+    const activeBullets =
+      localizedBullets ??
+      (locale === 'zh-CN'
+        ? rel.bullets.map((b) => b.replace(/^Automated patch release:\s*/i, '自动补丁发版：'))
+        : rel.bullets);
     const items =
       activeBullets.length > 0
         ? activeBullets.map((b) => `- ${b}`).join('\n')

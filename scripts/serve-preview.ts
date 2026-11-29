@@ -14,7 +14,7 @@ const MIME_TYPES: Record<string, string> = {
   '.png': 'image/png',
 };
 
-function parsePort(raw: string | undefined): number {
+export function parsePort(raw: string | undefined): number {
   if (raw === undefined) return 4173;
   if (!/^\d+$/.test(raw.trim())) {
     throw new Error(`Invalid PORT "${raw}"; expected integer between 1 and 65535.`);
@@ -25,13 +25,6 @@ function parsePort(raw: string | undefined): number {
   }
   return port;
 }
-
-const PORT = parsePort(process.env.PORT);
-
-const ALLOWED_ROOTS = new Map<string, string>([
-  ['preview', realpathSync(resolve(ROOT_DIR, 'preview'))],
-  ['dist', realpathSync(resolve(ROOT_DIR, 'dist'))],
-]);
 
 function sendText(
   res: import('node:http').ServerResponse,
@@ -48,7 +41,13 @@ function sendText(
   res.end(body);
 }
 
-const server = createServer((req, res) => {
+export function createPreviewServer(rootDir = ROOT_DIR): import('node:http').Server {
+  const allowedRoots = new Map<string, string>([
+    ['preview', realpathSync(resolve(rootDir, 'preview'))],
+    ['dist', realpathSync(resolve(rootDir, 'dist'))],
+  ]);
+
+  return createServer((req, res) => {
   const method = req.method ?? 'GET';
   if (method !== 'GET' && method !== 'HEAD') {
     sendText(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
@@ -87,12 +86,12 @@ const server = createServer((req, res) => {
   }
 
   const rootPrefix = segments[0];
-  if (!rootPrefix || !ALLOWED_ROOTS.has(rootPrefix)) {
+  if (!rootPrefix || !allowedRoots.has(rootPrefix)) {
     sendText(res, 403, 'Forbidden');
     return;
   }
 
-  const allowedRoot = ALLOWED_ROOTS.get(rootPrefix)!;
+  const allowedRoot = allowedRoots.get(rootPrefix)!;
   const subSegments = segments.slice(1);
   let candidate = resolve(allowedRoot, ...subSegments);
 
@@ -164,8 +163,22 @@ const server = createServer((req, res) => {
       sendText(res, 500, 'Internal Server Error');
     }
   }
-});
+  });
+}
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Antigravity Theme preview running at http://127.0.0.1:${PORT}/preview/`);
-});
+function isExecutedDirectly(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isExecutedDirectly()) {
+  const port = parsePort(process.env.PORT);
+  const server = createPreviewServer(ROOT_DIR);
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`Antigravity Theme preview running at http://127.0.0.1:${port}/preview/`);
+  });
+}

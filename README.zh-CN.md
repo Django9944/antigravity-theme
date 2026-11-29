@@ -39,7 +39,7 @@
 | **在线校验更新** | 双击 `检查更新.command` | 双击 `检查更新.bat` |
 | **彻底卸载 / 还原原厂** | 双击 `uninstall.command` | 双击 `uninstall.bat` |
 
-3. **在客户端内实时切换主题**：重启 Antigravity（首次安装默认启用旗舰 **Orbital 星轨** 主题）。将鼠标移至窗口**右上角悬浮主题胶囊**，即可实时切换 7 大色系、明暗模式，或随时点击 **`Stock`** 无痕切回官方原版外观。
+3. **在客户端内实时切换主题**：重启 Antigravity（首次安装默认启用旗舰 **Orbital 星轨** 主题）。将鼠标移至窗口**右上角悬浮主题胶囊**，即可实时切换 7 大色系，或随时点击 **`Stock`** 无痕切回官方原版外观（深浅明暗外观自动跟随宿主 `Settings -> Appearance`）。
 
 ### 进阶命令行与自动自愈（CLI）
 
@@ -60,7 +60,7 @@
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1                     # 一键安装与分发载荷
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Doctor             # 只读 ASAR 兼容诊断
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -EnableAutoHeal     # 注册登录自愈计划任务
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -EnableAutoHeal     # 注册登录触发 + 每 4 小时巡检自愈计划任务
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Update             # 校验 SHA256 在线更新
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall          # 还原原厂 ASAR 并清理任务
 ```
@@ -132,15 +132,15 @@ pnpm preview          # 在 http://127.0.0.1:4173/preview/ 启动三栏交互仿
 
 ### [v0.2.4](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.4) （当前最新版本 / Latest）
 
-- Fix Aurora Mesh theme background disappearing when opening the built-in browser side panel (`data-has-browser-hole="true"`), sync `--shell` token with theme titlebar color, and fix `[data-testid="browser-omnibox-pill"]` specificity clash in Dark/Light modes.
+- 修复打开内置浏览器侧边栏（`data-has-browser-hole="true"`）时极光网格（Aurora Mesh）主题背景消失的问题，将 `--shell` 变量同步至主题顶栏色，并修复深浅模式下 `[data-testid="browser-omnibox-pill"]` 选择器优先级冲突。
 
 ### [v0.2.3](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.3)
 
-- Automated patch release: perf(runtime): composite F16 voice animation and add F20 Windows periodic auto-heal (`73af415`); fix(runtime): capture proxied root style declarations in F9 xterm bridge (`54e7dc6`); perf(runtime): fast-path F9 property bridge and replace F6 wildcard selection (`e240f58`); chore(host): sync verifiedHostVersion to 2.36.0 (#11) (`223a440`)
+- 自动补丁发版：优化 F16 语音呼吸动画为纯合成层渲染并新增 F20 Windows 每 4 小时定时自愈巡检（`73af415`）；修复 F9 xterm 终端桥接对 Proxy 根样式声明的捕获（`54e7dc6`）；为 F9 属性桥接增加快速路径并优化 F6 选区选择器（`e240f58`）；同步 `verifiedHostVersion` 至 `2.36.0`（`223a440`）。
 
 ### [v0.2.2](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.2)
 
-- Automated patch release: fix(runtime): increase confirmation modal opacity and backdrop blur (`b9ad054`)
+- 自动补丁发版：提升确认弹窗（Confirmation Modal）背景不透明度与毛玻璃模糊度（`b9ad054`）。
 
 ### [v0.2.1](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.1)
 

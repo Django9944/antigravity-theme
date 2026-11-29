@@ -20,6 +20,7 @@ import {
   type UpstreamBaseline,
 } from '../scripts/check-upstream-app.js';
 import { packRelease } from '../scripts/pack-release.js';
+import { createPreviewServer, parsePort } from '../scripts/serve-preview.js';
 import {
   generateReleaseNotes,
   parseChangelogReleases,
@@ -156,6 +157,13 @@ describe('Release Notes & README Iteration Sync', () => {
     expect(notes).toContain(`antigravity-theme-${currentTag}-macos.zip`);
     expect(notes).toContain(`antigravity-theme-${currentTag}-windows.zip`);
     expect(notes).toContain('SHA256SUMS.txt');
+
+    const rootChangelog = readFileSync(resolve(ROOT_DIR, 'CHANGELOG.md'), 'utf8');
+    const firstHeadingIdx = rootChangelog.search(/^##\s+/m);
+    const preambleIdx = rootChangelog.indexOf('All notable changes to');
+    expect(firstHeadingIdx).toBeGreaterThan(-1);
+    expect(preambleIdx).toBeGreaterThan(-1);
+    expect(preambleIdx).toBeLessThan(firstHeadingIdx);
   });
 });
 
@@ -244,5 +252,81 @@ describe('packRelease Purity & Version Enforcement', () => {
     expect(basename(res.archives[0]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}\\.(zip|tar\\.gz)$`));
     expect(basename(res.archives[1]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}-macos\\.(zip|tar\\.gz)$`));
     expect(basename(res.archives[2]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}-windows\\.(zip|tar\\.gz)$`));
+  });
+});
+
+describe('Preview HTTP Server Security & Routing (P2-4)', () => {
+  it('validates PORT parsing bounds', () => {
+    expect(parsePort(undefined)).toBe(4173);
+    expect(parsePort('8080')).toBe(8080);
+    expect(() => parsePort('0')).toThrow();
+    expect(() => parsePort('70000')).toThrow();
+    expect(() => parsePort('abc')).toThrow();
+  });
+
+  it('serves /preview/ and /dist/ safely while blocking traversal, dotfiles, symlinks, and non-GET/HEAD', async () => {
+    const dir = makeTempDir('agy-preview-srv-');
+    mkdirSync(resolve(dir, 'preview'), { recursive: true });
+    mkdirSync(resolve(dir, 'dist'), { recursive: true });
+    writeFileSync(resolve(dir, 'preview', 'index.html'), '<h1>Preview</h1>', 'utf8');
+    writeFileSync(resolve(dir, 'preview', '.secret'), 'top-secret', 'utf8');
+    writeFileSync(resolve(dir, 'dist', 'manifest.json'), '{"ok":true}', 'utf8');
+    writeFileSync(resolve(dir, 'package.json'), '{"private":true}', 'utf8');
+
+    let symlinkCreated = false;
+    try {
+      symlinkSync(resolve(dir, 'package.json'), resolve(dir, 'preview', 'evil-link.html'));
+      symlinkCreated = true;
+    } catch {
+      // Skip symlink sub-case on restricted Windows environments
+    }
+
+    const server = createPreviewServer(dir);
+    await new Promise<void>((resolveListen) => {
+      server.listen(0, '127.0.0.1', () => resolveListen());
+    });
+
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') throw new Error('Unexpected server address');
+      const base = `http://127.0.0.1:${addr.port}`;
+
+      const rootRedir = await fetch(`${base}/`, { redirect: 'manual' });
+      expect(rootRedir.status).toBe(302);
+      expect(rootRedir.headers.get('location')).toBe('/preview/');
+
+      const okHtml = await fetch(`${base}/preview/`);
+      expect(okHtml.status).toBe(200);
+      expect(await okHtml.text()).toContain('Preview');
+
+      const okJson = await fetch(`${base}/dist/manifest.json`);
+      expect(okJson.status).toBe(200);
+      expect(await okJson.text()).toBe('{"ok":true}');
+
+      const headRes = await fetch(`${base}/preview/index.html`, { method: 'HEAD' });
+      expect(headRes.status).toBe(200);
+      expect(await headRes.text()).toBe('');
+
+      const postRes = await fetch(`${base}/preview/index.html`, { method: 'POST' });
+      expect(postRes.status).toBe(405);
+
+      const badUriRes = await fetch(`${base}/%E0%A4%A`);
+      expect(badUriRes.status).toBe(400);
+
+      const nullRes = await fetch(`${base}/preview/bad%00.html`);
+      expect(nullRes.status).toBe(400);
+
+      for (const forbidden of ['/package.json', '/../package.json', '/preview/.secret']) {
+        const res = await fetch(`${base}${forbidden}`);
+        expect(res.status, forbidden).toBe(403);
+      }
+
+      if (symlinkCreated) {
+        const symRes = await fetch(`${base}/preview/evil-link.html`);
+        expect(symRes.status).toBe(403);
+      }
+    } finally {
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    }
   });
 });

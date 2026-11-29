@@ -39,7 +39,7 @@
 | **Check for Updates** | Double-click `检查更新.command` | Double-click `检查更新.bat` |
 | **Restore Original (`Stock`)** | Double-click `uninstall.command` | Double-click `uninstall.bat` |
 
-3. **Switch Themes Inside Antigravity**: Restart Antigravity (**Orbital** is enabled by default). Hover or click the **top-right floating theme capsule** to switch live across all 7 families, toggle Dark/Light mode, or select **`Stock`** to revert to the native un-themed UI without uninstalling.
+3. **Switch Themes Inside Antigravity**: Restart Antigravity (**Orbital** is enabled by default). Hover or click the **top-right floating theme capsule** to switch live across all 7 families or select **`Stock`** to revert to the native un-themed UI without uninstalling (Dark/Light appearance automatically follows Antigravity `Settings -> Appearance`).
 
 ### Advanced CLI & Auto-Heal Commands
 
@@ -60,7 +60,7 @@ For terminal power users, CI verification, or enabling silent auto-reapply after
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1                     # Install & deploy payloads
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Doctor             # Read-only ASAR diagnostic
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -EnableAutoHeal     # Register logon auto-heal task
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -EnableAutoHeal     # Register logon + 4-hour periodic auto-heal tasks
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Update             # Verified self-update
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall          # Restore stock & cleanup tasks
 ```

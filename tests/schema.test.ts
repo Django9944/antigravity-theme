@@ -801,4 +801,43 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       });
     });
   }
+
+  it('maintains preview/ workbench parity across all 14 variants, 7 families, and reduced-transparency simulation (P2-3)', () => {
+    const previewHtml = readFileSync(resolve(ROOT_DIR, 'preview/index.html'), 'utf8');
+    const previewApp = readFileSync(resolve(ROOT_DIR, 'preview/app.js'), 'utf8');
+    const previewCss = readFileSync(resolve(ROOT_DIR, 'preview/styles.css'), 'utf8');
+
+    const linkedVariants = [
+      ...previewHtml.matchAll(/href="\.\.\/dist\/([a-z0-9-]+)\/variables\.css"/g),
+    ].map((m) => m[1]!);
+    expect(linkedVariants.sort()).toEqual(VARIANTS.map((v) => v.id).sort());
+
+    const selectMatch = /<select id="family-select"[^>]*>([\s\S]*?)<\/select>/.exec(previewHtml);
+    expect(selectMatch).not.toBeNull();
+    const selectFamilies = [...selectMatch![1]!.matchAll(/<option value="([a-z0-9-]+)"/g)].map(
+      (m) => m[1]!,
+    );
+    const expectedFamilies = [...THEME_FAMILIES.map((f) => f.family), 'stock'];
+    expect(selectFamilies).toEqual(expectedFamilies);
+
+    const labelsMatch = /const FAMILY_LABELS = \{([\s\S]*?)\};/.exec(previewApp);
+    expect(labelsMatch).not.toBeNull();
+    const labelKeys = [...labelsMatch![1]!.matchAll(/^\s*([a-z0-9-]+)\s*:/gm)].map((m) => m[1]!);
+    expect(labelKeys).toEqual(expectedFamilies);
+
+    const reducedBlockMatch = /body\.reduced-transparency\s*\{([^}]*)\}/.exec(previewCss);
+    expect(reducedBlockMatch).not.toBeNull();
+    const reducedBody = reducedBlockMatch![1]!;
+    for (const token of [
+      '--agy-glass-backdrop-shell: none',
+      '--agy-glass-backdrop-canvas: none',
+      '--agy-glass-backdrop-popover: none',
+      '--agy-glass-blur-sm: 0px',
+      '--agy-glass-blur-md: 0px',
+      '--agy-glass-blur-shell: 0px',
+      '--agy-glass-blur-lg: 0px',
+    ]) {
+      expect(reducedBody).toContain(token);
+    }
+  });
 });
