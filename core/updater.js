@@ -11,6 +11,83 @@ const { spawnSync } = require('child_process');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const MANIFEST_PATH = path.join(ROOT_DIR, 'manifest.json');
+const TRUSTED_DOWNLOAD_HOSTS = new Set([
+    'api.github.com',
+    'github.com',
+    'objects.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+    'codeload.github.com',
+    'uploads.github.com'
+]);
+const DEFAULT_MAX_META_BYTES = 2 * 1024 * 1024;
+const DEFAULT_MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
+const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+function assertTrustedHttpsUrl(rawUrl) {
+    let parsed;
+    try {
+        parsed = new URL(String(rawUrl || ''));
+    } catch {
+        throw new Error(`无效的更新 URL: ${String(rawUrl || '')}`);
+    }
+    if (parsed.protocol !== 'https:') {
+        throw new Error(`拒绝非 HTTPS 更新请求 (${parsed.protocol}): ${parsed.toString()}`);
+    }
+    if (parsed.username || parsed.password) {
+        throw new Error(`拒绝包含内嵌凭证的更新 URL: ${parsed.hostname}`);
+    }
+    if (!TRUSTED_DOWNLOAD_HOSTS.has(parsed.hostname.toLowerCase())) {
+        throw new Error(`拒绝未授权的更新域名 (${parsed.hostname}): ${parsed.toString()}`);
+    }
+    return parsed;
+}
+
+function sanitizeAssetFileName(rawName) {
+    const name = String(rawName || '');
+    if (
+        !name ||
+        name === '.' ||
+        name === '..' ||
+        name.includes('\0') ||
+        name.includes('/') ||
+        name.includes('\\') ||
+        path.basename(name) !== name
+    ) {
+        throw new Error(`远端资产文件名不安全: ${name}`);
+    }
+    return name;
+}
+
+function assertSafeStagingTree(rootDir) {
+    if (!fs.existsSync(rootDir)) {
+        throw new Error(`解压目录不存在: ${rootDir}`);
+    }
+    const rootLstat = fs.lstatSync(rootDir);
+    if (rootLstat.isSymbolicLink() || !rootLstat.isDirectory()) {
+        throw new Error(`临时解压根目录必须是普通目录且不允许为符号链接: ${rootDir}`);
+    }
+    const realRoot = fs.realpathSync(rootDir);
+
+    function walk(curDir) {
+        for (const entry of fs.readdirSync(curDir, { withFileTypes: true })) {
+            const fullPath = path.join(curDir, entry.name);
+            const lst = fs.lstatSync(fullPath);
+            if (lst.isSymbolicLink()) {
+                throw new Error(`检测到符号链接，已拒绝继续处理: ${fullPath}`);
+            }
+            const realEntry = fs.realpathSync(fullPath);
+            if (realEntry !== realRoot && !realEntry.startsWith(realRoot + path.sep)) {
+                throw new Error(`检测到路径越界逃逸: ${fullPath}`);
+            }
+            if (lst.isDirectory()) {
+                walk(fullPath);
+            } else if (!lst.isFile()) {
+                throw new Error(`检测到非普通文件条目: ${fullPath}`);
+            }
+        }
+    }
+    walk(rootDir);
+}
 
 function loadManifest(manifestPath = MANIFEST_PATH) {
     return JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -133,10 +210,35 @@ function atomicCopyFile(srcPath, dstPath, { executableOnUnix = false } = {}) {
     }
 }
 
-function httpGetBuffer(url, maxRedirects = 5, timeoutMs = 15000) {
+function httpGetBuffer(
+    url,
+    maxRedirects = 5,
+    timeoutMs = 15000,
+    maxBytes = DEFAULT_MAX_META_BYTES,
+    requestFn = https.get
+) {
     return new Promise((resolve, reject) => {
-        const req = https.get(
-            url,
+        let settled = false;
+        const finishError = (err) => {
+            if (settled) return;
+            settled = true;
+            reject(err);
+        };
+        const finishOk = (buf) => {
+            if (settled) return;
+            settled = true;
+            resolve(buf);
+        };
+
+        let parsedUrl;
+        try {
+            parsedUrl = assertTrustedHttpsUrl(url);
+        } catch (err) {
+            return finishError(err);
+        }
+
+        const req = requestFn(
+            parsedUrl.toString(),
             {
                 headers: {
                     'User-Agent': 'Antigravity-Theme-Updater',
@@ -148,30 +250,64 @@ function httpGetBuffer(url, maxRedirects = 5, timeoutMs = 15000) {
                 if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
                     res.resume();
                     if (maxRedirects <= 0) {
-                        return reject(new Error('HTTP 重定向次数过多'));
+                        return finishError(new Error('HTTP 重定向次数过多'));
                     }
-                    const nextUrl = new URL(res.headers.location, url).toString();
-                    return resolve(httpGetBuffer(nextUrl, maxRedirects - 1, timeoutMs));
+                    let nextUrl;
+                    try {
+                        nextUrl = new URL(res.headers.location, parsedUrl.toString()).toString();
+                        assertTrustedHttpsUrl(nextUrl);
+                    } catch (err) {
+                        return finishError(err);
+                    }
+                    settled = true;
+                    return resolve(httpGetBuffer(nextUrl, maxRedirects - 1, timeoutMs, maxBytes, requestFn));
                 }
                 if (res.statusCode < 200 || res.statusCode >= 300) {
                     res.resume();
-                    return reject(new Error(`HTTP ${res.statusCode}: ${url}`));
+                    return finishError(new Error(`HTTP ${res.statusCode}: ${url}`));
+                }
+                const contentLenHeader = res.headers && res.headers['content-length'];
+                if (contentLenHeader !== undefined) {
+                    const declaredLen = Number(contentLenHeader);
+                    if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+                        res.resume();
+                        const err = new Error(`响应声明体积 (${declaredLen} bytes) 超过上限 (${maxBytes} bytes): ${url}`);
+                        if (typeof req.destroy === 'function') req.destroy();
+                        return finishError(err);
+                    }
                 }
                 const chunks = [];
-                res.on('data', (c) => chunks.push(c));
-                res.on('end', () => resolve(Buffer.concat(chunks)));
+                let totalBytes = 0;
+                res.on('data', (c) => {
+                    if (settled) return;
+                    totalBytes += c.length;
+                    if (totalBytes > maxBytes) {
+                        const err = new Error(`响应体积超过上限 (${maxBytes} bytes): ${url}`);
+                        if (typeof res.destroy === 'function') res.destroy();
+                        if (typeof req.destroy === 'function') req.destroy();
+                        return finishError(err);
+                    }
+                    chunks.push(c);
+                });
+                res.on('end', () => finishOk(Buffer.concat(chunks)));
             }
         );
         req.on('timeout', () => {
-            req.destroy(new Error(`请求超时 (${timeoutMs}ms): ${url}`));
+            const err = new Error(`请求超时 (${timeoutMs}ms): ${url}`);
+            if (typeof req.destroy === 'function') req.destroy(err);
+            finishError(err);
         });
-        req.on('error', reject);
+        req.on('error', finishError);
     });
 }
 
 async function fetchLatestRelease(repo, platformHint) {
-    const apiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
-    const buf = await httpGetBuffer(apiUrl);
+    const cleanRepo = String(repo || '').trim();
+    if (!REPO_SLUG_RE.test(cleanRepo)) {
+        throw new Error(`无效的仓库标识: ${cleanRepo}`);
+    }
+    const apiUrl = `https://api.github.com/repos/${cleanRepo}/releases/latest`;
+    const buf = await httpGetBuffer(apiUrl, 5, 15000, DEFAULT_MAX_META_BYTES);
     const data = JSON.parse(buf.toString('utf8'));
     const assets = Array.isArray(data.assets) ? data.assets : [];
 
@@ -198,14 +334,15 @@ function extractZip(zipPath, destDir) {
     fs.mkdirSync(destDir, { recursive: true });
     if (process.platform === 'win32') {
         const tarRes = spawnSync('tar.exe', ['-xf', zipPath, '-C', destDir], { encoding: 'utf8' });
-        if (tarRes.status === 0) return;
-        const psRes = spawnSync(
-            'powershell.exe',
-            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`],
-            { encoding: 'utf8' }
-        );
-        if (psRes.status !== 0) {
-            throw new Error(`解压 ZIP 失败: ${psRes.stderr || tarRes.stderr}`);
+        if (tarRes.status !== 0) {
+            const psRes = spawnSync(
+                'powershell.exe',
+                ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`],
+                { encoding: 'utf8' }
+            );
+            if (psRes.status !== 0) {
+                throw new Error(`解压 ZIP 失败: ${psRes.stderr || tarRes.stderr}`);
+            }
         }
     } else {
         const res = spawnSync('unzip', ['-oq', zipPath, '-d', destDir], { encoding: 'utf8' });
@@ -213,20 +350,33 @@ function extractZip(zipPath, destDir) {
             throw new Error(`unzip 解压失败: ${res.stderr}`);
         }
     }
+    try {
+        assertSafeStagingTree(destDir);
+    } catch (err) {
+        try {
+            fs.rmSync(destDir, { recursive: true, force: true });
+        } catch {}
+        throw err;
+    }
 }
 
-function copyDirContents(srcDir, dstDir) {
-    fs.mkdirSync(dstDir, { recursive: true });
-    for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
-        const srcPath = path.join(srcDir, entry.name);
-        const dstPath = path.join(dstDir, entry.name);
+function copyRecursive(curSrc, curDst) {
+    fs.mkdirSync(curDst, { recursive: true });
+    for (const entry of fs.readdirSync(curSrc, { withFileTypes: true })) {
+        const srcPath = path.join(curSrc, entry.name);
+        const dstPath = path.join(curDst, entry.name);
         if (entry.isDirectory()) {
-            copyDirContents(srcPath, dstPath);
+            copyRecursive(srcPath, dstPath);
         } else if (entry.isFile()) {
             const isUnixExec = entry.name.endsWith('.sh') || entry.name.endsWith('.command');
             atomicCopyFile(srcPath, dstPath, { executableOnUnix: isUnixExec });
         }
     }
+}
+
+function copyDirContents(srcDir, dstDir) {
+    assertSafeStagingTree(srcDir);
+    copyRecursive(srcDir, dstDir);
 }
 
 function resolvePayloadSource(repoDir, manifest, fileName) {
@@ -297,12 +447,13 @@ async function runCli() {
         assertChecksumPresent(rel);
 
         fs.mkdirSync(workDir, { recursive: true });
-        const zipPath = path.join(workDir, rel.assetName);
-        const zipBuf = await httpGetBuffer(rel.assetUrl, 5, 30000);
+        const safeAssetName = sanitizeAssetFileName(rel.assetName);
+        const zipPath = path.join(workDir, safeAssetName);
+        const zipBuf = await httpGetBuffer(rel.assetUrl, 5, 30000, DEFAULT_MAX_ARCHIVE_BYTES);
         fs.writeFileSync(zipPath, zipBuf);
 
-        const sumsText = (await httpGetBuffer(rel.checksumUrl)).toString('utf8');
-        const v = verifyFileSha256(zipPath, sumsText, rel.assetName);
+        const sumsText = (await httpGetBuffer(rel.checksumUrl, 5, 15000, DEFAULT_MAX_META_BYTES)).toString('utf8');
+        const v = verifyFileSha256(zipPath, sumsText, safeAssetName);
         if (!v.ok) {
             throw new Error(`下载包完整性校验失败: ${v.reason}`);
         }
@@ -373,13 +524,21 @@ if (require.main === module) {
     });
 } else {
     module.exports = {
+        TRUSTED_DOWNLOAD_HOSTS,
+        DEFAULT_MAX_META_BYTES,
+        DEFAULT_MAX_ARCHIVE_BYTES,
         parseSemver,
         compareSemver,
         parseSha256Sums,
         verifyFileSha256,
         decideUpdateMode,
         assertChecksumPresent,
+        assertTrustedHttpsUrl,
+        sanitizeAssetFileName,
+        assertSafeStagingTree,
+        httpGetBuffer,
         atomicCopyFile,
+        copyDirContents,
         extractReleaseSummary,
         resolvePayloadSource,
         resolveStagingRoot

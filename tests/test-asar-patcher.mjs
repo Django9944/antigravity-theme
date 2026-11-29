@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -125,6 +126,18 @@ function test(name, fn) {
     }
 }
 
+async function testAsync(name, fn) {
+    try {
+        await fn();
+        passed++;
+        console.log(`[PASS] ${name}`);
+    } catch (err) {
+        console.error(`[FAIL] ${name}`);
+        console.error(err);
+        process.exitCode = 1;
+    }
+}
+
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-theme-test-'));
 
 try {
@@ -218,6 +231,71 @@ try {
         fs.mkdirSync(flatDir, { recursive: true });
         fs.writeFileSync(path.join(flatDir, 'manifest.json'), '{}');
         assert.equal(updater.resolveStagingRoot(flatDir), flatDir);
+    });
+
+    test('core/updater.js enforces HTTPS redirect allowlist, payload caps, filename sanitization, and symlink-free staging (P0-2)', () => {
+        const updater = require(UPDATER);
+
+        assert.equal(
+            updater.assertTrustedHttpsUrl('https://api.github.com/repos/Django9944/antigravity-theme/releases/latest').hostname,
+            'api.github.com'
+        );
+        assert.equal(
+            updater.assertTrustedHttpsUrl('https://objects.githubusercontent.com/pkg.zip').hostname,
+            'objects.githubusercontent.com'
+        );
+        for (const badUrl of [
+            'http://github.com/Django9944/antigravity-theme',
+            'https://evil.example.com/pkg.zip',
+            'https://github.com.evil.example/pkg.zip',
+            'https://user:pass@github.com/Django9944/antigravity-theme'
+        ]) {
+            assert.throws(() => updater.assertTrustedHttpsUrl(badUrl), `must reject untrusted URL: ${badUrl}`);
+        }
+
+        assert.equal(updater.sanitizeAssetFileName('antigravity-theme-v0.2.4-macos.zip'), 'antigravity-theme-v0.2.4-macos.zip');
+        for (const badName of ['../evil.zip', 'dir/evil.zip', 'dir\\evil.zip', '..', '.', '', 'bad\0.zip']) {
+            assert.throws(() => updater.sanitizeAssetFileName(badName), `must reject unsafe asset name: ${badName}`);
+        }
+
+        const cleanStage = path.join(tmpDir, 'upd-clean-stage');
+        const cleanRuntime = path.join(cleanStage, 'dist', 'runtime');
+        fs.mkdirSync(cleanRuntime, { recursive: true });
+        fs.writeFileSync(path.join(cleanStage, 'manifest.json'), JSON.stringify({ payloadDir: 'dist/runtime', payloads: ['current.css', 'current.js'] }));
+        fs.writeFileSync(path.join(cleanRuntime, 'current.css'), '/* css */');
+        fs.writeFileSync(path.join(cleanRuntime, 'current.js'), '/* js */');
+        updater.assertSafeStagingTree(cleanStage);
+
+        const fakeRepo = path.join(tmpDir, 'upd-repo-apply');
+        const fakeTheme = path.join(tmpDir, 'upd-theme-apply');
+        const applyOk = spawnSync(process.execPath, [UPDATER, 'apply', cleanStage, fakeRepo, fakeTheme], { encoding: 'utf8' });
+        assert.equal(applyOk.status, 0, applyOk.stderr);
+        assert.equal(applyOk.stdout.trim(), 'APPLY_OK');
+        assert.equal(fs.readFileSync(path.join(fakeTheme, 'current.css'), 'utf8'), '/* css */');
+        assert.equal(fs.readFileSync(path.join(fakeTheme, 'current.js'), 'utf8'), '/* js */');
+
+        const symStage = path.join(tmpDir, 'upd-sym-stage');
+        fs.mkdirSync(symStage, { recursive: true });
+        const outsideSecret = path.join(tmpDir, 'upd-outside-secret.txt');
+        fs.writeFileSync(outsideSecret, 'secret');
+        let symlinkCreated = false;
+        try {
+            fs.symlinkSync(outsideSecret, path.join(symStage, 'leak.txt'));
+            symlinkCreated = true;
+        } catch (err) {
+            if (process.platform !== 'win32' || err?.code !== 'EPERM') throw err;
+            console.log('[SKIP] symlink creation requires elevated privilege on this Windows host');
+        }
+        if (symlinkCreated) {
+            assert.throws(() => updater.assertSafeStagingTree(symStage), /符号链接/);
+            const blockedDst = path.join(tmpDir, 'upd-blocked-dst');
+            assert.throws(() => updater.copyDirContents(symStage, blockedDst), /符号链接/);
+            assert.equal(fs.existsSync(path.join(blockedDst, 'leak.txt')), false);
+
+            const applyFail = spawnSync(process.execPath, [UPDATER, 'apply', symStage, path.join(tmpDir, 'upd-blocked-repo')], { encoding: 'utf8' });
+            assert.notEqual(applyFail.status, 0);
+            assert.ok(applyFail.stderr.includes('符号链接'));
+        }
     });
 
     test('scripts/check-antigravity-upstream.mjs parses official Electron updater YAML and verifies ASAR', () => {
@@ -735,6 +813,63 @@ try {
         ]);
         assert.ok(md.includes('"@django9944/antigravity-theme": patch'));
         assert.ok(md.includes('fix(runtime): improve popup blur (`abc1234`)'));
+    });
+
+    await testAsync('core/updater.js httpGetBuffer validates redirect targets and enforces maxBytes caps', async () => {
+        const updater = require(UPDATER);
+
+        const makeMockRequest = (routes) => (targetUrl, _opts, onResponse) => {
+            const req = new EventEmitter();
+            req.destroy = (err) => {
+                if (err) queueMicrotask(() => req.emit('error', err));
+            };
+            queueMicrotask(() => {
+                const handler = routes[targetUrl];
+                if (!handler) {
+                    req.emit('error', new Error(`unexpected URL: ${targetUrl}`));
+                    return;
+                }
+                const res = new EventEmitter();
+                res.statusCode = handler.statusCode;
+                res.headers = handler.headers || {};
+                res.resume = () => {};
+                onResponse(res);
+                if (Array.isArray(handler.chunks)) {
+                    for (const chunk of handler.chunks) {
+                        res.emit('data', Buffer.from(chunk));
+                    }
+                    res.emit('end');
+                }
+            });
+            return req;
+        };
+
+        const okMock = makeMockRequest({
+            'https://github.com/a': { statusCode: 302, headers: { location: 'https://objects.githubusercontent.com/b' } },
+            'https://objects.githubusercontent.com/b': { statusCode: 200, chunks: ['ok-payload'] }
+        });
+        const okBuf = await updater.httpGetBuffer('https://github.com/a', 5, 5000, 1024, okMock);
+        assert.equal(okBuf.toString('utf8'), 'ok-payload');
+
+        const downgradeMock = makeMockRequest({
+            'https://github.com/a': { statusCode: 302, headers: { location: 'http://objects.githubusercontent.com/b' } }
+        });
+        await assert.rejects(() => updater.httpGetBuffer('https://github.com/a', 5, 5000, 1024, downgradeMock));
+
+        const untrustedHostMock = makeMockRequest({
+            'https://github.com/a': { statusCode: 302, headers: { location: 'https://evil.example.com/b' } }
+        });
+        await assert.rejects(() => updater.httpGetBuffer('https://github.com/a', 5, 5000, 1024, untrustedHostMock));
+
+        const headerOverflowMock = makeMockRequest({
+            'https://github.com/big-hdr': { statusCode: 200, headers: { 'content-length': '2048' }, chunks: [] }
+        });
+        await assert.rejects(() => updater.httpGetBuffer('https://github.com/big-hdr', 5, 5000, 1024, headerOverflowMock));
+
+        const streamOverflowMock = makeMockRequest({
+            'https://github.com/big-stream': { statusCode: 200, headers: {}, chunks: ['x'.repeat(600), 'y'.repeat(600)] }
+        });
+        await assert.rejects(() => updater.httpGetBuffer('https://github.com/big-stream', 5, 5000, 1024, streamOverflowMock));
     });
 } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
