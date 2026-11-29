@@ -30,7 +30,7 @@
 
 ### 三步一键启用
 
-1. **下载安装包**：前往 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 下载对应系统的 **`antigravity-theme-v0.2.4-macos.zip`** 或 **`antigravity-theme-v0.2.4-windows.zip`** 并解压。
+1. **下载安装包**：前往 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 下载对应系统的 **`antigravity-theme-v0.2.5-macos.zip`** 或 **`antigravity-theme-v0.2.5-windows.zip`** 并解压。
 2. **双击脚本一键操作**：
 
 | 操作 | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -107,7 +107,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 
 ## 当前项目状态与本地开发
 
-- **当前版本**：`v0.2.4`
+- **当前版本**：`v0.2.5`
 - **发布渠道**：[GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 与 [npm（`@django9944/antigravity-theme`）](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **开源协议**：[MIT License](./LICENSE)
 
@@ -130,7 +130,11 @@ pnpm preview          # 在 http://127.0.0.1:4173/preview/ 启动三栏交互仿
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.2.4](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.4) （当前最新版本 / Latest）
+### [v0.2.5](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.5) （当前最新版本 / Latest）
+
+- 自动补丁发版：fix(scripts): normalize CHANGELOG preamble after changeset version (`d9df3ed`); test(scripts): add preview server security tests, parity gates, and align bilingual docs (`4c0005c`); perf(core): stream-parse ASAR headers, unify Windows backup path, and smooth auto-heal (`9791674`); fix(runtime): add WAI-ARIA menu keyboard nav, reduced-motion rules, and strict Stock scoping (`9dd3c65`); fix(installer): add Fuse guard to Python fallback, protect PS1 BOM, and unify check-update (`b127009`); fix(core): harden updater HTTPS redirect allowlist, payload caps, and staging tree checks (`a46698d`)
+
+### [v0.2.4](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.4)
 
 - 修复打开内置浏览器侧边栏（`data-has-browser-hole="true"`）时极光网格（Aurora Mesh）主题背景消失的问题，将 `--shell` 变量同步至主题顶栏色，并修复深浅模式下 `[data-testid="browser-omnibox-pill"]` 选择器优先级冲突。
 
