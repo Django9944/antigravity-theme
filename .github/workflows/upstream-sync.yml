@@ -2,7 +2,7 @@ name: Upstream Antigravity App Sync
 
 on:
   schedule:
-    - cron: '0 2 * * 1'
+    - cron: '30 3 * * 1'
   workflow_dispatch:
 
 permissions: {}
@@ -197,3 +197,48 @@ jobs:
               labels: ['upstream-sync'],
               body: issueBody,
             });
+
+      - name: Auto-close converged Upstream Sync tracking Issues
+        if: steps.monitor.outputs.has_changes == 'false'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          LATEST_HEADING: ${{ steps.monitor.outputs.latest }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const latest = process.env.LATEST_HEADING || 'latest';
+            const syncBranch = 'chore/upstream-antigravity-sync';
+            const { data: openPrs } = await github.rest.pulls.list({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              head: `${context.repo.owner}:${syncBranch}`,
+              base: 'main',
+            });
+            if (openPrs.length > 0) {
+              return;
+            }
+
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'upstream-sync',
+              per_page: 50,
+            });
+            const trackers = openIssues.filter((i) => !i.pull_request);
+            for (const issue of trackers) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                body: `✅ Upstream Antigravity App baseline (\`${latest}\`) is synchronized on \`main\`. Auto-closing this tracking issue.`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                state: 'closed',
+                state_reason: 'completed',
+              });
+            }

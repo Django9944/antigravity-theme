@@ -88,7 +88,7 @@ jobs:
           echo "verify_exit=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
           echo "compatible=${COMPAT}" >> "$GITHUB_OUTPUT"
 
-      - name: Sync upstream baseline & push host version branch when compatible
+      - name: Sync verifiedHostVersion & push host version branch when compatible
         id: sync_pr
         if: steps.probe.outputs.is_new == 'true' && steps.verify_asar.outputs.compatible == 'true'
         env:
@@ -96,10 +96,9 @@ jobs:
           BUILD_ID: ${{ steps.probe.outputs.build_id }}
         run: |
           pnpm install --frozen-lockfile
-          pnpm check:upstream -- --apply || true
           pnpm build
 
-          if [ -z "$(git status --porcelain manifest.json .upstream-baseline.json)" ]; then
+          if [ -z "$(git status --porcelain manifest.json)" ]; then
             echo "pushed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -108,7 +107,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$SYNC_BRANCH"
-          git add manifest.json .upstream-baseline.json
+          git add manifest.json
           git commit -m "chore(host): sync verifiedHostVersion to ${LATEST_VER}"
           git push origin "$SYNC_BRANCH" --force
           echo "pushed=true" >> "$GITHUB_OUTPUT"
@@ -138,7 +137,6 @@ jobs:
               `Automated host compatibility watch verified Antigravity **\`${ver}\`** (\`${buildId}\`) against real \`app.asar\` injection & byte-exact stripping.`,
               '',
               '- Updated `manifest.json` (`verifiedHostVersion`)',
-              '- Synced `.upstream-baseline.json` (when changelog entry is available)',
               '',
               'Once merged, `Release` workflow will automatically open a patch release PR if needed.',
             ].join('\n');
