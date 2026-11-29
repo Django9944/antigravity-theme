@@ -10,7 +10,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Django9944/antigravity-theme.git"
+    "url": "git+https://github.com/Django9944/antigravity-theme.git"
   },
   "homepage": "https://github.com/Django9944/antigravity-theme#readme",
   "bugs": {
