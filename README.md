@@ -30,7 +30,7 @@
 
 ### 3-Step Desktop Onboarding
 
-1. **Download**: Grab **`antigravity-theme-v0.2.4-macos.zip`** or **`antigravity-theme-v0.2.4-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
+1. **Download**: Grab **`antigravity-theme-v0.2.5-macos.zip`** or **`antigravity-theme-v0.2.5-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
 2. **One-Click Install (Double-Click Launchers)**:
 
 | Action | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -107,7 +107,7 @@ Try every variant, toggle Aurora mesh backdrops, test `#FFFFFF` / `#000000` wors
 
 ## Project Status & Local Development
 
-- **Current Version**: `v0.2.4`
+- **Current Version**: `v0.2.5`
 - **Distribution**: [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) (`ZIP` bundles + `SHA256SUMS.txt`) & [npm (`@django9944/antigravity-theme`)](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **License**: [MIT License](./LICENSE)
 
@@ -130,7 +130,11 @@ pnpm preview          # Launch interactive 3-pane preview at http://127.0.0.1:41
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.2.4](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.4) (Latest Release)
+### [v0.2.5](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.5) (Latest Release)
+
+- Automated patch release: fix(scripts): normalize CHANGELOG preamble after changeset version (`d9df3ed`); test(scripts): add preview server security tests, parity gates, and align bilingual docs (`4c0005c`); perf(core): stream-parse ASAR headers, unify Windows backup path, and smooth auto-heal (`9791674`); fix(runtime): add WAI-ARIA menu keyboard nav, reduced-motion rules, and strict Stock scoping (`9dd3c65`); fix(installer): add Fuse guard to Python fallback, protect PS1 BOM, and unify check-update (`b127009`); fix(core): harden updater HTTPS redirect allowlist, payload caps, and staging tree checks (`a46698d`)
+
+### [v0.2.4](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.4)
 
 - Fix Aurora Mesh theme background disappearing when opening the built-in browser side panel (`data-has-browser-hole="true"`), sync `--shell` token with theme titlebar color, and fix `[data-testid="browser-omnibox-pill"]` specificity clash in Dark/Light modes.
 
