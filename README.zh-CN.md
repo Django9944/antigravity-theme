@@ -29,7 +29,7 @@
 
 ### 三步一键启用
 
-1. **下载安装包**：前往 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 下载对应系统的 **`antigravity-theme-v0.2.3-macos.zip`** 或 **`antigravity-theme-v0.2.3-windows.zip`** 并解压。
+1. **下载安装包**：前往 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 下载对应系统的 **`antigravity-theme-v0.2.4-macos.zip`** 或 **`antigravity-theme-v0.2.4-windows.zip`** 并解压。
 2. **双击脚本一键操作**：
 
 | 操作 | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -105,7 +105,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 
 ## 当前项目状态与本地开发
 
-- **当前版本**：`v0.2.3`
+- **当前版本**：`v0.2.4`
 - **发布渠道**：[GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 与 npm（`@django9944/antigravity-theme`）
 - **开源协议**：[MIT License](./LICENSE)
 
@@ -128,7 +128,11 @@ pnpm preview          # 在 http://127.0.0.1:4173/preview/ 启动三栏交互仿
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.2.3](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.3) （当前最新版本 / Latest）
+### [v0.2.4](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.4) （当前最新版本 / Latest）
+
+- Fix Aurora Mesh theme background disappearing when opening the built-in browser side panel (`data-has-browser-hole="true"`), sync `--shell` token with theme titlebar color, and fix `[data-testid="browser-omnibox-pill"]` specificity clash in Dark/Light modes.
+
+### [v0.2.3](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.3)
 
 - Automated patch release: perf(runtime): composite F16 voice animation and add F20 Windows periodic auto-heal (`73af415`); fix(runtime): capture proxied root style declarations in F9 xterm bridge (`54e7dc6`); perf(runtime): fast-path F9 property bridge and replace F6 wildcard selection (`e240f58`); chore(host): sync verifiedHostVersion to 2.36.0 (#11) (`223a440`)
 

@@ -29,7 +29,7 @@
 
 ### 3-Step Desktop Onboarding
 
-1. **Download**: Grab **`antigravity-theme-v0.2.3-macos.zip`** or **`antigravity-theme-v0.2.3-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
+1. **Download**: Grab **`antigravity-theme-v0.2.4-macos.zip`** or **`antigravity-theme-v0.2.4-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
 2. **One-Click Install (Double-Click Launchers)**:
 
 | Action | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -105,7 +105,7 @@ Try every variant, toggle Aurora mesh backdrops, test `#FFFFFF` / `#000000` wors
 
 ## Project Status & Local Development
 
-- **Current Version**: `v0.2.3`
+- **Current Version**: `v0.2.4`
 - **Distribution**: [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) (`ZIP` bundles + `SHA256SUMS.txt`) & npm (`@django9944/antigravity-theme`)
 - **License**: [MIT License](./LICENSE)
 
@@ -128,7 +128,11 @@ pnpm preview          # Launch interactive 3-pane preview at http://127.0.0.1:41
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.2.3](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.3) (Latest Release)
+### [v0.2.4](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.4) (Latest Release)
+
+- Fix Aurora Mesh theme background disappearing when opening the built-in browser side panel (`data-has-browser-hole="true"`), sync `--shell` token with theme titlebar color, and fix `[data-testid="browser-omnibox-pill"]` specificity clash in Dark/Light modes.
+
+### [v0.2.3](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.3)
 
 - Automated patch release: perf(runtime): composite F16 voice animation and add F20 Windows periodic auto-heal (`73af415`); fix(runtime): capture proxied root style declarations in F9 xterm bridge (`54e7dc6`); perf(runtime): fast-path F9 property bridge and replace F6 wildcard selection (`e240f58`); chore(host): sync verifiedHostVersion to 2.36.0 (#11) (`223a440`)
 
