@@ -113,6 +113,64 @@ function verifyNeighborIntact(asarPath) {
     assert.equal(content, 'console.log("neighbor-after-utils");\n', 'neighbor file after.js must remain intact after offset shift');
 }
 
+// INS-01 fixtures: a stock host, a host update that moved the anchor, and a truncated hook that strip cannot remove.
+const INS01_MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+const INS01_STOCK_UTILS = 'function openHub(win, url, skipBootstrapMint) {\n    void loadHubWindowUrl(win, url, { skipBootstrapMint });\n    return win;\n}\n';
+const INS01_ANCHORLESS_UTILS = 'function openHub(win, url) {\n    void openHubWindowNext(win, url);\n    return win;\n}\n';
+const INS01_UNSTRIPPABLE_UTILS = INS01_STOCK_UTILS.replace(
+    '{ skipBootstrapMint });\n',
+    `{ skipBootstrapMint });\n${INS01_MANIFEST.hookStartMarker}\n    console.log("hook block without end marker");\n`
+);
+const INSPECT_JSON_KEYS = ['status', 'hasCurrentHook', 'hasOutdatedHook', 'hasLegacyHook', 'hasAnchor'];
+const STOCK_META_KEYS = ['hostVersion', 'asarSha256', 'sizeBytes', 'createdAt', 'themeVersion', 'hookVersion'];
+
+function python3Available() {
+    const res = spawnSync('python3', ['--version'], { encoding: 'utf8' });
+    return !res.error && res.status === 0;
+}
+
+function extractPythonEngine(destPath) {
+    const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+    const pyMatch = shText.match(/<<'PY_EOF'\r?\n([\s\S]*?)\r?\nPY_EOF/);
+    assert.ok(pyMatch, 'install.sh must contain Python fallback block');
+    fs.writeFileSync(destPath, pyMatch[1], 'utf8');
+    return destPath;
+}
+
+function writeFakeInfoPlist(appDir, shortVersion) {
+    fs.mkdirSync(path.join(appDir, 'Contents'), { recursive: true });
+    fs.writeFileSync(
+        path.join(appDir, 'Contents', 'Info.plist'),
+        [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+            '<plist version="1.0">',
+            '<dict>',
+            '    <key>CFBundleShortVersionString</key>',
+            `    <string>${shortVersion}</string>`,
+            '</dict>',
+            '</plist>',
+            ''
+        ].join('\n'),
+        'utf8'
+    );
+}
+
+function assertStockBackupMetadata(metaPath, stockBuf, expectedHostVersion) {
+    assert.ok(fs.existsSync(metaPath), `install must write backup metadata next to app.asar.stock: ${metaPath}`);
+    const raw = fs.readFileSync(metaPath, 'utf8');
+    const meta = JSON.parse(raw);
+    assert.deepEqual(Object.keys(meta), STOCK_META_KEYS, 'app.asar.stock.json keys must keep a fixed order');
+    assert.equal(raw, `${JSON.stringify(meta, null, 2)}\n`, 'app.asar.stock.json must be one key per line with 2-space indent');
+    assert.equal(meta.hostVersion, expectedHostVersion);
+    assert.equal(meta.asarSha256, sha256(stockBuf), 'asarSha256 must be the SHA-256 of app.asar.stock');
+    assert.equal(meta.sizeBytes, stockBuf.length);
+    assert.match(meta.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/, 'createdAt must be ISO 8601 UTC');
+    assert.ok(Math.abs(Date.parse(meta.createdAt) - Date.now()) < 10 * 60 * 1000, 'createdAt must be the current UTC time');
+    assert.equal(meta.themeVersion, INS01_MANIFEST.version);
+    assert.equal(meta.hookVersion, INS01_MANIFEST.hookVersion);
+}
+
 let passed = 0;
 function test(name, fn) {
     try {
@@ -655,6 +713,108 @@ try {
         assert.equal(JSON.parse(d.stdout).status, 'ANCHOR_MISSING');
     });
 
+    test('inspect --json reports hook markers and anchor state, exits non-zero only for unparseable ASARs, and JS/Python output match byte-for-byte (INS-01)', () => {
+        const currentStatus = `PATCHED_${INS01_MANIFEST.hookVersion.toUpperCase()}`;
+        const legacyHook =
+            '    // === Antigravity custom-theme injection hook (start) ===\n' +
+            '    console.log("old");\n' +
+            '    // === Antigravity custom-theme injection hook (end) ===\n';
+        const v1Hook = '\n/* === Antigravity Custom Theme Hook v1 === */\nconsole.log("v1");\n/* === End Antigravity Custom Theme Hook === */';
+        const hookedNoAnchor = INS01_ANCHORLESS_UTILS.replace(
+            'void openHubWindowNext(win, url);\n',
+            `void openHubWindowNext(win, url);\n${INS01_MANIFEST.hookStartMarker}\nconsole.log("hook");\n${INS01_MANIFEST.hookEndMarker}\n`
+        );
+
+        const cleanPath = path.join(tmpDir, 'ij-clean.asar');
+        fs.writeFileSync(cleanPath, createSyntheticAsar(INS01_STOCK_UTILS));
+        const patchedPath = path.join(tmpDir, 'ij-patched.asar');
+        const injected = runPatcher(['inject', cleanPath, patchedPath]);
+        assert.equal(injected.status, 0, injected.stderr);
+
+        const fixtures = [
+            { name: 'clean', file: cleanPath, expected: { status: 'CLEAN', hasCurrentHook: false, hasOutdatedHook: false, hasLegacyHook: false, hasAnchor: true } },
+            { name: 'patched', file: patchedPath, expected: { status: currentStatus, hasCurrentHook: true, hasOutdatedHook: false, hasLegacyHook: false, hasAnchor: true } },
+            {
+                name: 'legacy-patched',
+                code: INS01_STOCK_UTILS.replace('{ skipBootstrapMint });\n', `{ skipBootstrapMint });\n${legacyHook}`),
+                expected: { status: 'PATCHED_LEGACY', hasCurrentHook: false, hasOutdatedHook: false, hasLegacyHook: true, hasAnchor: true }
+            },
+            {
+                name: 'outdated-v1',
+                code: INS01_STOCK_UTILS.replace('{ skipBootstrapMint });', `{ skipBootstrapMint });${v1Hook}`),
+                expected: { status: 'PATCHED_LEGACY', hasCurrentHook: false, hasOutdatedHook: true, hasLegacyHook: false, hasAnchor: true }
+            },
+            {
+                name: 'unstrippable',
+                code: INS01_UNSTRIPPABLE_UTILS,
+                expected: { status: 'PATCHED_LEGACY', hasCurrentHook: false, hasOutdatedHook: true, hasLegacyHook: false, hasAnchor: true }
+            },
+            {
+                name: 'anchor-less',
+                code: INS01_ANCHORLESS_UTILS,
+                expected: { status: 'ANCHOR_MISSING', hasCurrentHook: false, hasOutdatedHook: false, hasLegacyHook: false, hasAnchor: false }
+            },
+            {
+                name: 'anchor-less-with-hook',
+                code: hookedNoAnchor,
+                expected: { status: 'ANCHOR_MISSING', hasCurrentHook: true, hasOutdatedHook: false, hasLegacyHook: false, hasAnchor: false }
+            }
+        ];
+        for (const fx of fixtures) {
+            if (!fx.file) {
+                fx.file = path.join(tmpDir, `ij-${fx.name}.asar`);
+                fs.writeFileSync(fx.file, createSyntheticAsar(fx.code));
+            }
+        }
+        const garbagePath = path.join(tmpDir, 'ij-garbage.asar');
+        fs.writeFileSync(garbagePath, Buffer.from('this is not an asar archive'));
+
+        const jsOutputs = new Map();
+        for (const fx of fixtures) {
+            const plain = runPatcher(['inspect', fx.file]);
+            if (fx.expected.hasAnchor) {
+                assert.equal(plain.status, 0, `${fx.name}: plain inspect must keep exit 0: ${plain.stderr}`);
+                assert.equal(plain.stdout.trim(), fx.expected.status, `${fx.name}: plain inspect output must stay unchanged`);
+            } else {
+                assert.equal(plain.status, 2, `${fx.name}: plain inspect must keep exit 2 for a missing anchor`);
+                assert.equal(plain.stdout, '');
+                assert.ok(plain.stderr.includes('ANCHOR_MISSING'));
+            }
+
+            const res = runPatcher(['inspect', fx.file, '--json']);
+            assert.equal(res.status, 0, `${fx.name}: inspect --json must exit 0 whenever the ASAR parses: ${res.stderr}`);
+            const parsed = JSON.parse(res.stdout);
+            assert.deepEqual(Object.keys(parsed), INSPECT_JSON_KEYS, `${fx.name}: inspect --json key order`);
+            assert.deepEqual(parsed, fx.expected, `${fx.name}: inspect --json fields`);
+            assert.equal(res.stdout, `${JSON.stringify(fx.expected)}\n`, `${fx.name}: inspect --json must print one compact JSON line`);
+            jsOutputs.set(fx.name, { plain, res });
+        }
+        const jsGarbage = runPatcher(['inspect', garbagePath, '--json']);
+        assert.equal(jsGarbage.status, 1, 'inspect --json must exit 1 when the ASAR cannot be parsed');
+        assert.equal(jsGarbage.stdout, '');
+
+        if (!python3Available()) {
+            console.log('[SKIP] python3 unavailable: Python fallback inspect --json parity');
+            return;
+        }
+        const pyScript = extractPythonEngine(path.join(tmpDir, 'ij-fallback.py'));
+        // Windows text-mode stdout turns \n into \r\n; the Python engine only ever runs from install.sh on macOS.
+        const normalizeEol = (s) => (process.platform === 'win32' ? s.replace(/\r\n/g, '\n') : s);
+        const runPy = (args) => spawnSync('python3', [pyScript, MANIFEST_PATH, ...args], { encoding: 'utf8' });
+        for (const fx of fixtures) {
+            const js = jsOutputs.get(fx.name);
+            const pyPlain = runPy(['inspect', fx.file]);
+            assert.equal(pyPlain.status, js.plain.status, `${fx.name}: Python plain inspect exit code must match JS: ${pyPlain.stderr}`);
+            assert.equal(normalizeEol(pyPlain.stdout), js.plain.stdout, `${fx.name}: Python plain inspect output must match JS`);
+            const pyJson = runPy(['inspect', fx.file, '--json']);
+            assert.equal(pyJson.status, 0, `${fx.name}: Python inspect --json must exit 0: ${pyJson.stderr}`);
+            assert.equal(normalizeEol(pyJson.stdout), js.res.stdout, `${fx.name}: Python inspect --json must match JS byte-for-byte`);
+        }
+        const pyGarbage = runPy(['inspect', garbagePath, '--json']);
+        assert.equal(pyGarbage.status, 1, 'Python inspect --json must exit 1 when the ASAR cannot be parsed');
+        assert.equal(pyGarbage.stdout, '');
+    });
+
     if (process.platform === 'win32') {
         test('Windows install.ps1 end-to-end sandbox install -> doctor -> uninstall -> auto-heal', () => {
             const fakeApp = path.join(tmpDir, 'FakeAntigravity');
@@ -705,6 +865,57 @@ try {
             r = spawnSync(psExe, [...psBase, '-AutoHeal'], { encoding: 'utf8', env: winEnv });
             assert.equal(r.status, 2);
             assert.equal(sha256(fs.readFileSync(fakeAsar)), sha256(badBuf));
+        });
+
+        test('Windows install.ps1 uninstall never restores a stale stock backup over an updated host (INS-01)', () => {
+            const fakeApp = path.join(tmpDir, 'FakeAntigravityIns01');
+            const fakeRes = path.join(fakeApp, 'resources');
+            fs.mkdirSync(fakeRes, { recursive: true });
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const fakeAsar = path.join(fakeRes, 'app.asar');
+            fs.writeFileSync(fakeAsar, stockBuf);
+
+            const psExe = 'powershell.exe';
+            const psBase = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1'), '-AppPath', fakeApp, '-NonInteractive'];
+            const fakeUserData = path.join(tmpDir, 'WinUserDataIns01');
+            const winEnv = { ...process.env, AG_USER_DATA_DIR: fakeUserData };
+            const backup = path.join(fakeUserData, 'custom-theme-backup', 'app.asar.stock');
+            const backupMeta = `${backup}.json`;
+
+            let r = spawnSync(psExe, psBase, { encoding: 'utf8', env: winEnv });
+            assert.equal(r.status, 0, `install.ps1 failed:\n${r.stdout}\n${r.stderr}`);
+            // The sandbox has no Antigravity.exe, so the host version cannot be confirmed.
+            assertStockBackupMetadata(backupMeta, stockBuf, 'unknown');
+
+            // Strip succeeds: app.asar is rebuilt from the current file and backup + metadata are removed.
+            r = spawnSync(psExe, [...psBase, '-Uninstall'], { encoding: 'utf8', env: winEnv });
+            assert.equal(r.status, 0, `install.ps1 -Uninstall (strip) failed:\n${r.stdout}\n${r.stderr}`);
+            assert.equal(sha256(fs.readFileSync(fakeAsar)), sha256(stockBuf), 'strip must restore the current host byte-for-byte');
+            assert.ok(!fs.existsSync(backup), 'app.asar.stock must be deleted after a successful strip');
+            assert.ok(!fs.existsSync(backupMeta), 'app.asar.stock.json must be deleted after a successful strip');
+
+            // Host auto-update replaced app.asar and moved the anchor: uninstall must not write app.asar.
+            r = spawnSync(psExe, psBase, { encoding: 'utf8', env: winEnv });
+            assert.equal(r.status, 0, `install.ps1 reinstall failed:\n${r.stdout}\n${r.stderr}`);
+            const updatedBuf = createSyntheticAsar(INS01_ANCHORLESS_UTILS);
+            fs.writeFileSync(fakeAsar, updatedBuf);
+            r = spawnSync(psExe, [...psBase, '-Uninstall'], { encoding: 'utf8', env: winEnv });
+            assert.equal(r.status, 0, `install.ps1 -Uninstall (anchor-less host) failed:\n${r.stdout}\n${r.stderr}`);
+            assert.equal(sha256(fs.readFileSync(fakeAsar)), sha256(updatedBuf), 'anchor-less updated host must stay byte-identical');
+            assert.ok(!fs.existsSync(backup), 'stale app.asar.stock must be deleted');
+            assert.ok(!fs.existsSync(backupMeta), 'stale app.asar.stock.json must be deleted');
+            assert.ok(!fs.existsSync(path.join(fakeUserData, 'custom-theme')), 'theme cleanup must still run');
+
+            // Strip fails and the backup version is unconfirmed: leave app.asar untouched and exit non-zero.
+            fs.writeFileSync(fakeAsar, stockBuf);
+            r = spawnSync(psExe, psBase, { encoding: 'utf8', env: winEnv });
+            assert.equal(r.status, 0, `install.ps1 reinstall failed:\n${r.stdout}\n${r.stderr}`);
+            const brokenBuf = createSyntheticAsar(INS01_UNSTRIPPABLE_UTILS);
+            fs.writeFileSync(fakeAsar, brokenBuf);
+            r = spawnSync(psExe, [...psBase, '-Uninstall'], { encoding: 'utf8', env: winEnv });
+            assert.notEqual(r.status, 0, `install.ps1 -Uninstall must fail when strip fails without a same-version backup:\n${r.stdout}\n${r.stderr}`);
+            assert.equal(sha256(fs.readFileSync(fakeAsar)), sha256(brokenBuf), 'app.asar must stay untouched');
+            assert.ok(fs.existsSync(backup), 'backup must be kept when uninstall refuses');
         });
     }
 
@@ -783,6 +994,178 @@ try {
                 assert.equal(pyRes.status, 0, pyRes.stderr);
                 assert.equal(sha256(fs.readFileSync(pyStripped)), sha256(stockBuf));
             }
+        });
+    }
+
+    if (process.platform === 'darwin' || process.platform === 'linux') {
+        // plutil only exists on macOS; elsewhere install.sh records the host version as "unknown".
+        const plistHostVersion = (version) => (process.platform === 'darwin' ? version : 'unknown');
+        const makeUnixSandbox = (name, asarBuf, shortVersion) => {
+            const fakeApp = path.join(tmpDir, `${name}.app`);
+            const fakeRes = path.join(fakeApp, 'Contents', 'Resources');
+            const fakeUserData = path.join(tmpDir, `${name}-UserData`);
+            const fakeHome = path.join(tmpDir, `${name}-Home`);
+            fs.mkdirSync(fakeRes, { recursive: true });
+            fs.mkdirSync(fakeHome, { recursive: true });
+            writeFakeInfoPlist(fakeApp, shortVersion);
+            const fakeAsar = path.join(fakeRes, 'app.asar');
+            fs.writeFileSync(fakeAsar, asarBuf);
+            const env = { ...process.env, HOME: fakeHome, AG_USER_DATA_DIR: fakeUserData };
+            const baseArgs = [path.join(ROOT, 'install.sh'), '--app-path', fakeApp, '--non-interactive'];
+            const backup = path.join(fakeUserData, 'custom-theme-backup', 'app.asar.stock');
+            return {
+                fakeApp,
+                fakeRes,
+                fakeAsar,
+                backup,
+                backupMeta: `${backup}.json`,
+                run: (...args) => spawnSync('bash', [...baseArgs, ...args], { encoding: 'utf8', env })
+            };
+        };
+        const output = (r) => `${r.stdout}\n${r.stderr}`;
+
+        test('install.sh writes app.asar.stock.json whenever it creates, refreshes or heals app.asar.stock (INS-01)', () => {
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const sb = makeUnixSandbox('Ins01Meta', stockBuf, '2.36.0');
+
+            let r = sb.run('--install');
+            assert.equal(r.status, 0, `install.sh --install failed:\n${output(r)}`);
+            assert.equal(sha256(fs.readFileSync(sb.backup)), sha256(stockBuf));
+            assertStockBackupMetadata(sb.backupMeta, stockBuf, plistHostVersion('2.36.0'));
+
+            // Host update kept the anchor: the CLEAN app.asar refreshes the backup and its metadata.
+            const updatedBuf = createSyntheticAsar(`${INS01_STOCK_UTILS}// host 2.37.0 build\n`);
+            fs.writeFileSync(sb.fakeAsar, updatedBuf);
+            writeFakeInfoPlist(sb.fakeApp, '2.37.0');
+            r = sb.run('--install');
+            assert.equal(r.status, 0, `install.sh refresh failed:\n${output(r)}`);
+            assert.equal(sha256(fs.readFileSync(sb.backup)), sha256(updatedBuf));
+            assertStockBackupMetadata(sb.backupMeta, updatedBuf, plistHostVersion('2.37.0'));
+
+            // Backup lost while patched: the strip-based heal rebuilds it and writes fresh metadata.
+            fs.rmSync(sb.backup);
+            fs.rmSync(sb.backupMeta);
+            r = sb.run('--install');
+            assert.equal(r.status, 0, `install.sh heal failed:\n${output(r)}`);
+            assert.equal(sha256(fs.readFileSync(sb.backup)), sha256(updatedBuf));
+            assertStockBackupMetadata(sb.backupMeta, updatedBuf, plistHostVersion('2.37.0'));
+
+            // Strip succeeds: app.asar is rebuilt from the current host file and backup + metadata are removed.
+            r = sb.run('--uninstall');
+            assert.equal(r.status, 0, `install.sh --uninstall failed:\n${output(r)}`);
+            assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(updatedBuf), 'strip must restore the current host byte-for-byte');
+            assert.ok(!fs.existsSync(sb.backup), 'app.asar.stock must be deleted after a successful strip');
+            assert.ok(!fs.existsSync(sb.backupMeta), 'app.asar.stock.json must be deleted after a successful strip');
+        });
+
+        test('install.sh uninstall never writes app.asar when it has no hook marker (CLEAN or anchor-less host update) (INS-01, CP-1)', () => {
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const sb = makeUnixSandbox('Ins01NoHook', stockBuf, '2.36.0');
+
+            let r = sb.run('--install');
+            assert.equal(r.status, 0, `install.sh --install failed:\n${output(r)}`);
+            assert.ok(fs.existsSync(sb.backup));
+
+            // Host auto-update replaced app.asar and moved the anchor.
+            const anchorlessBuf = createSyntheticAsar(INS01_ANCHORLESS_UTILS);
+            fs.writeFileSync(sb.fakeAsar, anchorlessBuf);
+            r = sb.run('--uninstall');
+            assert.equal(r.status, 0, `install.sh --uninstall (anchor-less host) failed:\n${output(r)}`);
+            assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(anchorlessBuf), 'anchor-less updated host must stay byte-identical');
+            assert.ok(!fs.existsSync(sb.backup), 'stale app.asar.stock must be deleted');
+            assert.ok(!fs.existsSync(sb.backupMeta), 'stale app.asar.stock.json must be deleted');
+            assert.ok(!fs.existsSync(path.join(sb.fakeRes, 'custom-theme')), 'theme cleanup must still run');
+
+            // Host auto-update that kept the anchor (CLEAN): same rule.
+            fs.writeFileSync(sb.fakeAsar, stockBuf);
+            r = sb.run('--install');
+            assert.equal(r.status, 0, `install.sh reinstall failed:\n${output(r)}`);
+            const cleanUpdateBuf = createSyntheticAsar(`${INS01_STOCK_UTILS}// host 2.37.0 build\n`);
+            fs.writeFileSync(sb.fakeAsar, cleanUpdateBuf);
+            r = sb.run('--uninstall');
+            assert.equal(r.status, 0, `install.sh --uninstall (CLEAN host) failed:\n${output(r)}`);
+            assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(cleanUpdateBuf), 'CLEAN updated host must stay byte-identical');
+            assert.ok(!fs.existsSync(sb.backup));
+            assert.ok(!fs.existsSync(sb.backupMeta));
+        });
+
+        test('install.sh uninstall falls back to app.asar.stock only when strip fails and the backup is confirmed for the current host (INS-01, CP-2)', () => {
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const sb = makeUnixSandbox('Ins01StripFail', stockBuf, '2.36.0');
+
+            let r = sb.run('--install');
+            assert.equal(r.status, 0, `install.sh --install failed:\n${output(r)}`);
+            const patchedBuf = fs.readFileSync(sb.fakeAsar);
+            const brokenBuf = createSyntheticAsar(INS01_UNSTRIPPABLE_UTILS);
+            fs.writeFileSync(sb.fakeAsar, brokenBuf);
+
+            const expectRefusal = (label) => {
+                const res = sb.run('--uninstall');
+                assert.notEqual(res.status, 0, `${label}: uninstall must fail:\n${output(res)}`);
+                assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(brokenBuf), `${label}: app.asar must stay untouched`);
+                assert.ok(fs.existsSync(sb.backup), `${label}: backup must be kept`);
+                assert.ok(fs.existsSync(path.join(sb.fakeRes, 'custom-theme')), `${label}: no further cleanup after a refusal`);
+            };
+
+            // (b) The host version changed since the backup was taken.
+            writeFakeInfoPlist(sb.fakeApp, '2.37.0');
+            expectRefusal('host version mismatch');
+            writeFakeInfoPlist(sb.fakeApp, '2.36.0');
+
+            assert.ok(fs.existsSync(sb.backupMeta), 'install must have written app.asar.stock.json');
+            const metaRaw = fs.readFileSync(sb.backupMeta, 'utf8');
+            const meta = JSON.parse(metaRaw);
+            const writeMeta = (patch) => fs.writeFileSync(sb.backupMeta, `${JSON.stringify({ ...meta, ...patch }, null, 2)}\n`);
+
+            // A backup without metadata is "version unconfirmed".
+            fs.rmSync(sb.backupMeta);
+            expectRefusal('missing metadata');
+
+            // Metadata SHA-256 does not describe the backup file.
+            writeMeta({ asarSha256: '0'.repeat(64) });
+            expectRefusal('SHA-256 mismatch');
+
+            // "unknown" never counts as a confirmed version, even if both sides say so.
+            writeMeta({ hostVersion: 'unknown' });
+            writeFakeInfoPlist(sb.fakeApp, 'unknown');
+            expectRefusal('unknown host version');
+            writeFakeInfoPlist(sb.fakeApp, '2.36.0');
+
+            // The backup itself must pass verify-clean.
+            const stockBackup = fs.readFileSync(sb.backup);
+            fs.writeFileSync(sb.backup, patchedBuf);
+            writeMeta({ asarSha256: sha256(patchedBuf), sizeBytes: patchedBuf.length });
+            expectRefusal('backup not clean');
+            fs.writeFileSync(sb.backup, stockBackup);
+            fs.writeFileSync(sb.backupMeta, metaRaw);
+
+            // (a) Same host version, matching SHA-256 and a clean backup: restore it.
+            r = sb.run('--uninstall');
+            if (process.platform === 'darwin') {
+                assert.equal(r.status, 0, `install.sh --uninstall (same-version backup) failed:\n${output(r)}`);
+                assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(stockBuf), 'app.asar must be restored byte-identical to the stock backup');
+                assert.ok(!fs.existsSync(sb.backup));
+                assert.ok(!fs.existsSync(sb.backupMeta));
+            } else {
+                assert.notEqual(r.status, 0, `without plutil the backup version stays unconfirmed:\n${output(r)}`);
+                assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(brokenBuf));
+            }
+        });
+
+        test('install.sh uninstall leaves an unparseable app.asar untouched and exits 1 without further cleanup (INS-01)', () => {
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const sb = makeUnixSandbox('Ins01Unparseable', stockBuf, '2.36.0');
+
+            let r = sb.run('--install');
+            assert.equal(r.status, 0, `install.sh --install failed:\n${output(r)}`);
+            const garbage = Buffer.from('this is not an asar archive');
+            fs.writeFileSync(sb.fakeAsar, garbage);
+            r = sb.run('--uninstall');
+            assert.equal(r.status, 1, `uninstall must exit 1 for an unparseable app.asar:\n${output(r)}`);
+            assert.ok(output(r).includes('--doctor'), 'uninstall must point to --doctor');
+            assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(garbage), 'app.asar must stay untouched');
+            assert.ok(fs.existsSync(sb.backup), 'backup must be kept');
+            assert.ok(fs.existsSync(path.join(sb.fakeRes, 'custom-theme')), 'no further cleanup after an unparseable app.asar');
         });
     }
 

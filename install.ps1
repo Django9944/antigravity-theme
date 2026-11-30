@@ -421,6 +421,7 @@ $AsarPath         = Join-Path $ResDir 'app.asar'
 $UserDataDir      = if ($env:AG_USER_DATA_DIR) { $env:AG_USER_DATA_DIR } else { Join-Path $env:APPDATA 'Antigravity' }
 $BackupDir        = if ($env:AG_BACKUP_DIR) { $env:AG_BACKUP_DIR } else { Join-Path $UserDataDir 'custom-theme-backup' }
 $BackupPath       = Join-Path $BackupDir 'app.asar.stock'
+$BackupMetaPath   = "$BackupPath.json"
 $LegacyBackupPath = Join-Path $ResDir 'app.asar.stock-backup'
 $AutoHealLog      = Join-Path $UserDataDir 'custom-theme-autoheal.log'
 $ThemeDirs        = @(
@@ -444,6 +445,108 @@ function Write-AutoHealLog([string]$Message) {
         $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
         Add-Content -LiteralPath $AutoHealLog -Value "[$ts] $Message" -Encoding UTF8 -ErrorAction SilentlyContinue
     } catch { }
+}
+
+# ---------- 原厂备份元数据 (app.asar.stock.json) 与卸载判定辅助函数 ----------
+# 只接受由 [0-9A-Za-z.+-] 组成的版本号，其他值记为 unknown（写入 JSON 时无需转义）
+function ConvertTo-SafeVersionToken([string]$Value) {
+    if ($Value -cmatch '^[0-9A-Za-z.+-]+\z') { return $Value }
+    return 'unknown'
+}
+
+function Get-HostVersion {
+    $appExe = Join-Path (Split-Path -Parent $ResDir) 'Antigravity.exe'
+    $ver = ''
+    if (Test-Path -LiteralPath $appExe -PathType Leaf) {
+        try { $ver = [string]((Get-Item -LiteralPath $appExe).VersionInfo.ProductVersion) } catch { $ver = '' }
+    }
+    return (ConvertTo-SafeVersionToken ($ver.Trim()))
+}
+
+function Write-StockBackupMetadata {
+    $tmpMeta = "$BackupMetaPath.tmp"
+    try {
+        $backupItem = Get-Item -LiteralPath $BackupPath -ErrorAction Stop
+        $createdAt = [DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
+        $lines = @(
+            '{',
+            ('  "hostVersion": "' + (Get-HostVersion) + '",'),
+            ('  "asarSha256": "' + (Get-Sha256Hex $BackupPath) + '",'),
+            ('  "sizeBytes": ' + [string]$backupItem.Length + ','),
+            ('  "createdAt": "' + $createdAt + '",'),
+            ('  "themeVersion": "' + (ConvertTo-SafeVersionToken $CurrentVersion) + '",'),
+            ('  "hookVersion": "' + (ConvertTo-SafeVersionToken $HookVersion) + '"'),
+            '}'
+        )
+        # 每行一个键、2 空格缩进、LF、无 BOM，与 install.sh 写出的格式一致
+        $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
+        [System.IO.File]::WriteAllText($tmpMeta, (($lines -join "`n") + "`n"), $utf8NoBom)
+        Move-Item -LiteralPath $tmpMeta -Destination $BackupMetaPath -Force
+    } catch {
+        if (Test-Path -LiteralPath $tmpMeta) { Remove-Item -LiteralPath $tmpMeta -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $BackupMetaPath) { Remove-Item -LiteralPath $BackupMetaPath -Force -ErrorAction SilentlyContinue }
+        Warn "写入原厂备份元数据失败（$($_.Exception.Message)），卸载时只依赖逆向剥离。"
+    }
+}
+
+function Clear-StockBackup {
+    foreach ($p in @($BackupPath, $BackupMetaPath)) {
+        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# strip 失败时，只有元数据确认属于当前客户端版本、SHA-256 一致且通过 verify-clean 的备份才可用于还原
+function Test-StockBackupMatchesHost {
+    if (-not (Test-Path -LiteralPath $BackupPath -PathType Leaf)) {
+        Warn "未找到原厂备份 ($BackupPath)。"
+        return $false
+    }
+    if (-not (Test-Path -LiteralPath $BackupMetaPath -PathType Leaf)) {
+        Warn "原厂备份缺少版本元数据 ($BackupMetaPath)，无法确认它属于当前客户端版本。"
+        return $false
+    }
+    $metaVersion = ''
+    $metaSha = ''
+    try {
+        $meta = Get-Content -LiteralPath $BackupMetaPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($meta) {
+            $metaVersion = [string]$meta.hostVersion
+            $metaSha = [string]$meta.asarSha256
+        }
+    } catch {
+        $metaVersion = ''
+        $metaSha = ''
+    }
+    $curHostVersion = Get-HostVersion
+    if (($metaVersion -cnotmatch '^[0-9A-Za-z.+-]+\z') -or ($metaVersion -ceq 'unknown') -or ($metaVersion -cne $curHostVersion)) {
+        Warn "原厂备份记录的客户端版本 ($metaVersion) 与当前客户端版本 ($curHostVersion) 不一致或无法确认。"
+        return $false
+    }
+    $backupSha = ''
+    try { $backupSha = Get-Sha256Hex $BackupPath } catch { $backupSha = '' }
+    if (($metaSha -cnotmatch '^[0-9a-f]{64}\z') -or ($backupSha -cne $metaSha)) {
+        Warn "原厂备份的 SHA-256 与元数据记录不一致。"
+        return $false
+    }
+    $vBackup = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-clean' -TargetAsar $BackupPath
+    if ($vBackup.ExitCode -ne 0) {
+        Warn "原厂备份未通过纯净校验 (verify-clean)：$($vBackup.Stderr)"
+        return $false
+    }
+    return $true
+}
+
+# 用已通过 verify-clean 的同目录临时文件替换 app.asar（沿用 ReplaceFile 原子替换，失败时回退 Move-Item）
+function Move-CleanAsarIntoPlace([string]$CleanTmp) {
+    $expectedHash = Get-Sha256Hex $CleanTmp
+    try {
+        [System.IO.File]::Replace($CleanTmp, $AsarPath, $null, $true)
+    } catch {
+        Move-Item -LiteralPath $CleanTmp -Destination $AsarPath -Force
+    }
+    if ((Get-Sha256Hex $AsarPath) -ne $expectedHash) {
+        throw "替换后 app.asar 哈希校验失败"
+    }
 }
 Ok "已定位客户端：$ResDir"
 
@@ -683,81 +786,88 @@ if ($running.Count -gt 0) {
 }
 
 # ---------- 卸载流程 ----------
+# 只依据 hook 标记决定是否改写 app.asar：找不到锚点通常说明宿主已升级，绝不能用旧备份覆盖新版客户端。
 if ($Uninstall) {
-    $curInspect = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
-    $asarState  = if ($curInspect.ExitCode -eq 0) { $curInspect.Stdout } else { 'ERROR' }
+    # '--json' 与 doctor 一样作为第三个参数传给 inspect；退出码只表示 app.asar 能否解析
+    $curInspect = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath -OutputAsar '--json'
+    $inspectObj = $null
+    if ($curInspect.ExitCode -eq 0) {
+        try { $inspectObj = $curInspect.Stdout | ConvertFrom-Json } catch { $inspectObj = $null }
+    }
+    $hookFlags = @('hasCurrentHook', 'hasOutdatedHook', 'hasLegacyHook')
+    $inspectOk = ($null -ne $inspectObj)
+    if ($inspectOk) {
+        foreach ($flag in $hookFlags) {
+            if (-not ($inspectObj.$flag -is [bool])) { $inspectOk = $false }
+        }
+    }
+    if (-not $inspectOk) {
+        Die "无法解析当前 app.asar，已保持原文件不变（$($curInspect.Stderr)）。请运行 install.ps1 -Doctor 查看诊断信息。"
+    }
+    $hasHook = $false
+    foreach ($flag in $hookFlags) {
+        if ($inspectObj.$flag) { $hasHook = $true }
+    }
 
     if ((-not (Test-Path -LiteralPath $BackupPath)) -and (Test-Path -LiteralPath $LegacyBackupPath)) {
         if (-not (Test-Path -LiteralPath $BackupDir)) { New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null }
         Move-Item -LiteralPath $LegacyBackupPath -Destination $BackupPath -Force -ErrorAction SilentlyContinue
     }
 
-    if (Test-Path -LiteralPath $BackupPath) {
-        $bakInspect = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $BackupPath
-        $bakState   = if ($bakInspect.ExitCode -eq 0) { $bakInspect.Stdout } else { 'ERROR' }
+    if ($hasHook) {
+        $tmpRestore = "$AsarPath.restore.tmp"
+        if (Test-Path -LiteralPath $tmpRestore) { Remove-Item -LiteralPath $tmpRestore -Force -ErrorAction SilentlyContinue }
+        $stripped = $false
+        $stripRes = Invoke-AsarEngine -Runtime $Runtime -Action 'strip' -TargetAsar $AsarPath -OutputAsar $tmpRestore
+        if ($stripRes.ExitCode -eq 0) {
+            $vStrip = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-clean' -TargetAsar $tmpRestore
+            if ($vStrip.ExitCode -eq 0) {
+                $stripped = $true
+            } else {
+                Warn "剥离结果未通过纯净校验：$($vStrip.Stderr)"
+            }
+        } else {
+            Warn "逆向剥离当前 app.asar 失败：$($stripRes.Stderr)"
+        }
 
-        if ($asarState -eq 'CLEAN') {
-            Warn "当前 app.asar 未检测到主题钩子（客户端可能已自动升级）。"
-            Write-Host "    为避免把新版客户端回滚成旧版，已跳过还原，仅清理主题文件与旧备份。" -ForegroundColor Yellow
-            Remove-Item -LiteralPath $BackupPath -Force -ErrorAction SilentlyContinue
-        } elseif ($bakState -eq 'CLEAN') {
-            $tmpRestore = "$AsarPath.restore.tmp"
+        if ($stripped) {
+            try {
+                Move-CleanAsarIntoPlace $tmpRestore
+            } catch {
+                if (Test-Path -LiteralPath $tmpRestore) { Remove-Item -LiteralPath $tmpRestore -Force -ErrorAction SilentlyContinue }
+                Die "替换 app.asar 失败：$($_.Exception.Message)"
+            }
+            Clear-StockBackup
+            Ok "已从当前 app.asar 无损剥离主题钩子（保留当前客户端版本），并清理原厂备份"
+        } else {
+            if (Test-Path -LiteralPath $tmpRestore) { Remove-Item -LiteralPath $tmpRestore -Force -ErrorAction SilentlyContinue }
+            Warn "正在检查原厂备份是否属于当前客户端版本..."
+            if (-not (Test-StockBackupMatchesHost)) {
+                Die "无法安全还原 app.asar：剥离失败，且没有与当前客户端版本一致的原厂备份。已保持 app.asar 不变，请重新安装 Antigravity 客户端。"
+            }
             try {
                 Copy-Item -LiteralPath $BackupPath -Destination $tmpRestore -Force
-                $expectedHash = Get-Sha256Hex $BackupPath
-                $vClean = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-clean' -TargetAsar $tmpRestore
-                if ($vClean.ExitCode -ne 0) {
-                    throw "备份文件校验异常：$($vClean.Stderr)"
+                $vCopy = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-clean' -TargetAsar $tmpRestore
+                if ($vCopy.ExitCode -ne 0) {
+                    throw "备份副本校验异常：$($vCopy.Stderr)"
                 }
-                try {
-                    [System.IO.File]::Replace($tmpRestore, $AsarPath, $null, $true)
-                } catch {
-                    Move-Item -LiteralPath $tmpRestore -Destination $AsarPath -Force
+                if ((Get-Sha256Hex $tmpRestore) -ne (Get-Sha256Hex $BackupPath)) {
+                    throw "备份副本哈希与原厂备份不一致"
                 }
-                $restoredHash = Get-Sha256Hex $AsarPath
-                if ($restoredHash -ne $expectedHash) {
-                    throw "还原后 app.asar 哈希校验失败"
-                }
-                Remove-Item -LiteralPath $BackupPath -Force
-                Ok "已还原原生 app.asar 并清理备份文件（app.asar.stock）"
+                Move-CleanAsarIntoPlace $tmpRestore
             } catch {
                 if (Test-Path -LiteralPath $tmpRestore) { Remove-Item -LiteralPath $tmpRestore -Force -ErrorAction SilentlyContinue }
-                Die "还原原生 app.asar 失败：$($_.Exception.Message)"
+                Die "从原厂备份还原 app.asar 失败：$($_.Exception.Message)。请重新安装 Antigravity 客户端。"
             }
-        } else {
-            Warn "备份文件含钩子或状态异常，正在通过逆向剥离引擎直接还原原厂 app.asar..."
-            $tmpRestore = "$AsarPath.restore.tmp"
-            $stripRes = Invoke-AsarEngine -Runtime $Runtime -Action 'strip' -TargetAsar $AsarPath -OutputAsar $tmpRestore
-            if ($stripRes.ExitCode -ne 0) {
-                if (Test-Path -LiteralPath $tmpRestore) { Remove-Item -LiteralPath $tmpRestore -Force -ErrorAction SilentlyContinue }
-                Die "逆向剥离失败：$($stripRes.Stderr)"
-            }
-            try {
-                [System.IO.File]::Replace($tmpRestore, $AsarPath, $null, $true)
-            } catch {
-                Move-Item -LiteralPath $tmpRestore -Destination $AsarPath -Force
-            }
-            Remove-Item -LiteralPath $BackupPath -Force -ErrorAction SilentlyContinue
-            Ok "已通过逆向剥离引擎还原原厂 app.asar"
+            Clear-StockBackup
+            Ok "已从同版本原厂备份还原 app.asar 并清理备份"
         }
+    } elseif ((Test-Path -LiteralPath $BackupPath) -or (Test-Path -LiteralPath $BackupMetaPath)) {
+        Clear-StockBackup
+        Warn "当前 app.asar 未检测到主题钩子（客户端可能已自动升级）。"
+        Write-Host "    为避免把新版客户端回滚成旧版，已跳过还原，仅清理主题文件与过期备份。" -ForegroundColor Yellow
     } else {
-        if ($asarState -like 'PATCHED_*') {
-            Info "未找到 app.asar.stock，正在通过逆向剥离自愈引擎无损还原原厂 app.asar..."
-            $tmpRestore = "$AsarPath.restore.tmp"
-            $stripRes = Invoke-AsarEngine -Runtime $Runtime -Action 'strip' -TargetAsar $AsarPath -OutputAsar $tmpRestore
-            if ($stripRes.ExitCode -ne 0) {
-                if (Test-Path -LiteralPath $tmpRestore) { Remove-Item -LiteralPath $tmpRestore -Force -ErrorAction SilentlyContinue }
-                Die "逆向剥离失败：$($stripRes.Stderr)"
-            }
-            try {
-                [System.IO.File]::Replace($tmpRestore, $AsarPath, $null, $true)
-            } catch {
-                Move-Item -LiteralPath $tmpRestore -Destination $AsarPath -Force
-            }
-            Ok "已无损剥离主题钩子并恢复原厂 app.asar"
-        } else {
-            Ok "当前 app.asar 已是原厂纯净状态"
-        }
+        Ok "当前 app.asar 已是原厂纯净状态"
     }
 
     if (Test-Path -LiteralPath $LegacyBackupPath) {
@@ -806,10 +916,12 @@ if ($asarState -eq 'CLEAN') {
         $backupHash  = Get-Sha256Hex $BackupPath
         if ($currentHash -ne $backupHash) {
             Copy-Item -LiteralPath $AsarPath -Destination $BackupPath -Force
+            Write-StockBackupMetadata
             Ok "检测到客户端版本已升级，已自动更新原生备份：$BackupPath"
         }
     } else {
         Copy-Item -LiteralPath $AsarPath -Destination $BackupPath
+        Write-StockBackupMetadata
         Ok "已备份原版 app.asar -> $BackupPath"
     }
 } else {
@@ -828,6 +940,7 @@ if ($asarState -eq 'CLEAN') {
         $healRes = Invoke-AsarEngine -Runtime $Runtime -Action 'strip' -TargetAsar $AsarPath -OutputAsar $tmpStock
         if ($healRes.ExitCode -eq 0) {
             Move-Item -LiteralPath $tmpStock -Destination $BackupPath -Force
+            Write-StockBackupMetadata
             Ok "已重建原厂纯净备份 -> $BackupPath"
         } else {
             if (Test-Path -LiteralPath $tmpStock) { Remove-Item -LiteralPath $tmpStock -Force -ErrorAction SilentlyContinue }

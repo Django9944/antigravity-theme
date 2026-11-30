@@ -182,6 +182,7 @@ USER_HOME="$(resolve_user_home)"
 USER_DATA_DIR="${AG_USER_DATA_DIR:-${USER_HOME}/Library/Application Support/Antigravity}"
 BACKUP_DIR="${AG_BACKUP_DIR:-${USER_DATA_DIR}/custom-theme-backup}"
 BACKUP_PATH="${BACKUP_DIR}/app.asar.stock"
+BACKUP_META_PATH="${BACKUP_PATH}.json"
 
 fix_user_ownership() {
     local target="$1"
@@ -807,8 +808,19 @@ has_outdated = (not has_current) and bool(OUTDATED_HOOK_RE.search(content))
 has_legacy = LEGACY_MARKER in content
 matched_anchor = find_anchor(content)
 has_anchor = matched_anchor is not None
+status = "ANCHOR_MISSING" if not has_anchor else (CURRENT_PATCH_STATUS if has_current else ("PATCHED_LEGACY" if (has_outdated or has_legacy) else "CLEAN"))
 
 if action == "inspect":
+    if output_asar == "--json":
+        # Keep byte-identical with core/asar-patcher.js: compact JSON, same key order, exit 0 whenever it parses.
+        print(json.dumps({
+            "status": status,
+            "hasCurrentHook": has_current,
+            "hasOutdatedHook": has_outdated,
+            "hasLegacyHook": has_legacy,
+            "hasAnchor": has_anchor,
+        }, separators=(",", ":")))
+        sys.exit(0)
     if not has_anchor:
         print("ANCHOR_MISSING", file=sys.stderr)
         sys.exit(2)
@@ -817,7 +829,6 @@ elif action == "doctor":
     integ_ok = verify_integrity(buf, data_start, u_node)
     bounds_ok = verify_all_bounds(buf, data_start, tree)
     fuses = inspect_host_fuses(target_asar, buf, json_len)
-    status = "ANCHOR_MISSING" if not has_anchor else (CURRENT_PATCH_STATUS if has_current else ("PATCHED_LEGACY" if (has_outdated or has_legacy) else "CLEAN"))
     if output_asar == "--json":
         print(json.dumps({
             "manifestVersion": MANIFEST.get("version"),
@@ -901,6 +912,125 @@ elif action == "inject":
         raise RuntimeError("注入后的临时 ASAR 完整性校验未通过")
     print(f"INJECT_OK:{len(out) - len(buf)}")
 PY_EOF
+    fi
+}
+
+# ---------- 原厂备份元数据 (app.asar.stock.json) 与卸载判定辅助函数 ----------
+file_sha256() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    else
+        sha256sum "$1" | awk '{print $1}'
+    fi
+}
+
+# 只接受由 [0-9A-Za-z.+-] 组成的版本号，其他值记为 unknown（写入 JSON 时无需转义）
+version_token_or_unknown() {
+    local token_re='^[0-9A-Za-z.+-]+$'
+    if [[ $1 =~ $token_re ]]; then
+        printf '%s\n' "$1"
+    else
+        printf 'unknown\n'
+    fi
+}
+
+read_host_version() {
+    local plist="${APP_PATH}/Contents/Info.plist"
+    local ver=""
+    if [ -f "$plist" ] && command -v plutil >/dev/null 2>&1; then
+        # raw + -o - 只输出到 stdout，绝不回写 Info.plist
+        ver="$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null || true)"
+    fi
+    version_token_or_unknown "$ver"
+}
+
+# 读取本脚本写出的 JSON（每行一个键）中的字符串字段；重复或格式异常的值会在调用方校验时被拒绝
+read_json_string_field() {
+    sed -n -E "s/^[[:space:]]*\"$2\"[[:space:]]*:[[:space:]]*\"([^\"]*)\"[[:space:]]*,?[[:space:]]*\$/\1/p" "$1" 2>/dev/null || true
+}
+
+# 从 inspect --json 的单行输出中读取布尔字段 (true/false)；字段缺失时返回 1
+json_bool_field() {
+    case "$1" in
+        *"\"$2\":true"*) printf 'true\n' ;;
+        *"\"$2\":false"*) printf 'false\n' ;;
+        *) return 1 ;;
+    esac
+}
+
+write_stock_backup_metadata() {
+    local sha_re='^[0-9a-f]{64}$'
+    local size_re='^[0-9]+$'
+    local sha size tmp_meta
+    sha="$(file_sha256 "$BACKUP_PATH")" || sha=""
+    size="$(wc -c < "$BACKUP_PATH" | tr -d '[:space:]')" || size=""
+    if ! [[ $sha =~ $sha_re ]] || ! [[ $size =~ $size_re ]]; then
+        rm -f "$BACKUP_META_PATH"
+        warn "无法计算原厂备份的 SHA-256 或大小，已跳过写入备份元数据（卸载时只依赖逆向剥离）。"
+        return 0
+    fi
+    tmp_meta="${BACKUP_META_PATH}.tmp"
+    if {
+        printf '{\n'
+        printf '  "hostVersion": "%s",\n' "$(read_host_version)"
+        printf '  "asarSha256": "%s",\n' "$sha"
+        printf '  "sizeBytes": %s,\n' "$size"
+        printf '  "createdAt": "%s",\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+        printf '  "themeVersion": "%s",\n' "$(version_token_or_unknown "$CURRENT_VERSION")"
+        printf '  "hookVersion": "%s"\n' "$(version_token_or_unknown "$HOOK_VERSION")"
+        printf '}\n'
+    } > "$tmp_meta" && mv -f "$tmp_meta" "$BACKUP_META_PATH"; then
+        fix_user_ownership "$BACKUP_META_PATH"
+    else
+        rm -f "$tmp_meta" "$BACKUP_META_PATH"
+        warn "写入原厂备份元数据失败 (${BACKUP_META_PATH})，卸载时只依赖逆向剥离。"
+    fi
+}
+
+remove_stock_backup() {
+    rm -f "$BACKUP_PATH" "$BACKUP_META_PATH"
+}
+
+# strip 失败时，只有元数据确认属于当前客户端版本、SHA-256 一致且通过 verify-clean 的备份才可用于还原
+stock_backup_matches_host() {
+    local ver_re='^[0-9A-Za-z.+-]+$'
+    local sha_re='^[0-9a-f]{64}$'
+    local meta_ver meta_sha host_ver backup_sha
+    STOCK_META_SHA=""
+    if [ ! -f "$BACKUP_PATH" ]; then
+        warn "未找到原厂备份 (${BACKUP_PATH})。"
+        return 1
+    fi
+    if [ ! -f "$BACKUP_META_PATH" ]; then
+        warn "原厂备份缺少版本元数据 (${BACKUP_META_PATH})，无法确认它属于当前客户端版本。"
+        return 1
+    fi
+    meta_ver="$(read_json_string_field "$BACKUP_META_PATH" hostVersion)"
+    meta_sha="$(read_json_string_field "$BACKUP_META_PATH" asarSha256)"
+    host_ver="$(read_host_version)"
+    if ! [[ $meta_ver =~ $ver_re ]] || [ "$meta_ver" = "unknown" ] || [ "$meta_ver" != "$host_ver" ]; then
+        warn "原厂备份记录的客户端版本 (${meta_ver:-unknown}) 与当前客户端版本 (${host_ver}) 不一致或无法确认。"
+        return 1
+    fi
+    backup_sha="$(file_sha256 "$BACKUP_PATH")" || backup_sha=""
+    if ! [[ $meta_sha =~ $sha_re ]] || [ "$backup_sha" != "$meta_sha" ]; then
+        warn "原厂备份的 SHA-256 与元数据记录不一致。"
+        return 1
+    fi
+    if ! run_asar_engine verify-clean "$BACKUP_PATH" >/dev/null; then
+        warn "原厂备份未通过纯净校验 (verify-clean)。"
+        return 1
+    fi
+    STOCK_META_SHA="$meta_sha"
+    return 0
+}
+
+# 临时文件与 app.asar 位于同一目录，mv 即同一文件系统内的原子 rename
+replace_asar_atomically() {
+    local src="$1"
+    if ! mv -f "$src" "$ASAR_PATH"; then
+        rm -f "$src"
+        die "替换 app.asar 失败，原文件保持不变。"
     fi
 }
 
@@ -1090,44 +1220,50 @@ check_and_quit_running_app() {
 check_and_quit_running_app
 
 # ---------- 卸载流程 ----------
+# 只依据 hook 标记决定是否改写 app.asar：找不到锚点通常说明宿主已升级，绝不能用旧备份覆盖新版客户端。
 if [ "$MODE" = "uninstall" ]; then
     info "正在执行卸载与原厂状态还原..."
-    ASAR_STATE="$(run_asar_engine inspect "$ASAR_PATH" || echo "ERROR")"
+    ASAR_INSPECT_JSON="$(run_asar_engine inspect "$ASAR_PATH" --json)" \
+        || die "无法解析当前 app.asar，已保持原文件不变。请运行 ./install.sh --doctor 查看诊断信息。"
+    ASAR_HAS_HOOK=0
+    for HOOK_FLAG in hasCurrentHook hasOutdatedHook hasLegacyHook; do
+        HOOK_FLAG_VALUE="$(json_bool_field "$ASAR_INSPECT_JSON" "$HOOK_FLAG")" \
+            || die "无法识别 app.asar 的检测结果，已保持原文件不变。请运行 ./install.sh --doctor 查看诊断信息。"
+        if [ "$HOOK_FLAG_VALUE" = "true" ]; then
+            ASAR_HAS_HOOK=1
+        fi
+    done
 
-    if [ -f "$BACKUP_PATH" ]; then
-        BACKUP_STATE="$(run_asar_engine inspect "$BACKUP_PATH" || echo "ERROR")"
-        if [ "$ASAR_STATE" = "CLEAN" ]; then
-            warn "当前 app.asar 未检测到主题钩子（客户端可能已升级），跳过备份覆盖以避免版本降级。"
-            rm -f "$BACKUP_PATH"
-        elif [ "$BACKUP_STATE" = "CLEAN" ]; then
-            TMP_RESTORE="${ASAR_PATH}.restore.tmp"
-            cp -f "$BACKUP_PATH" "$TMP_RESTORE"
-            if run_asar_engine verify-clean "$TMP_RESTORE" >/dev/null 2>&1; then
-                mv -f "$TMP_RESTORE" "$ASAR_PATH"
-                rm -f "$BACKUP_PATH"
-                ok "已从原厂备份还原 app.asar 并清理备份 (${BACKUP_PATH})"
+    if [ "$ASAR_HAS_HOOK" -eq 1 ]; then
+        TMP_RESTORE="${ASAR_PATH}.restore.tmp"
+        rm -f "$TMP_RESTORE"
+        if run_asar_engine strip "$ASAR_PATH" "$TMP_RESTORE" >/dev/null \
+            && run_asar_engine verify-clean "$TMP_RESTORE" >/dev/null; then
+            replace_asar_atomically "$TMP_RESTORE"
+            remove_stock_backup
+            ok "已从当前 app.asar 无损剥离主题钩子（保留当前客户端版本），并清理原厂备份"
+        else
+            rm -f "$TMP_RESTORE"
+            warn "逆向剥离当前 app.asar 失败，正在检查原厂备份是否属于当前客户端版本..."
+            if ! stock_backup_matches_host; then
+                die "无法安全还原 app.asar：剥离失败，且没有与当前客户端版本一致的原厂备份。已保持 app.asar 不变，请重新安装 Antigravity 客户端。"
+            fi
+            if cp -f "$BACKUP_PATH" "$TMP_RESTORE" \
+                && run_asar_engine verify-clean "$TMP_RESTORE" >/dev/null \
+                && [ "$(file_sha256 "$TMP_RESTORE")" = "$STOCK_META_SHA" ]; then
+                replace_asar_atomically "$TMP_RESTORE"
+                remove_stock_backup
+                ok "已从同版本原厂备份还原 app.asar 并清理备份"
             else
                 rm -f "$TMP_RESTORE"
-                die "备份文件校验异常，已取消还原。"
+                die "原厂备份复制后校验失败，已保持 app.asar 不变。请重新安装 Antigravity 客户端。"
             fi
-        else
-            warn "备份文件含钩子或状态异常，正在通过逆向剥离引擎直接还原原厂 app.asar..."
-            TMP_RESTORE="${ASAR_PATH}.restore.tmp"
-            run_asar_engine strip "$ASAR_PATH" "$TMP_RESTORE" >/dev/null
-            mv -f "$TMP_RESTORE" "$ASAR_PATH"
-            rm -f "$BACKUP_PATH"
-            ok "已通过逆向剥离引擎还原原厂 app.asar"
         fi
+    elif [ -f "$BACKUP_PATH" ] || [ -f "$BACKUP_META_PATH" ]; then
+        remove_stock_backup
+        warn "当前 app.asar 未检测到主题钩子（客户端可能已升级），已跳过还原以避免版本降级，并清理过期的原厂备份。"
     else
-        if [[ "$ASAR_STATE" == PATCHED_* ]]; then
-            info "未找到外部备份文件，正在通过逆向剥离自愈引擎无损还原原厂 app.asar..."
-            TMP_RESTORE="${ASAR_PATH}.restore.tmp"
-            run_asar_engine strip "$ASAR_PATH" "$TMP_RESTORE" >/dev/null
-            mv -f "$TMP_RESTORE" "$ASAR_PATH"
-            ok "已无损剥离主题钩子并恢复原厂 app.asar（字节级一致）"
-        else
-            ok "当前 app.asar 已是原厂纯净状态"
-        fi
+        ok "当前 app.asar 已是原厂纯净状态"
     fi
 
     if [ -d "$APP_THEME_DIR" ]; then
@@ -1170,11 +1306,12 @@ fix_user_ownership "$BACKUP_DIR"
 
 if [ "$ASAR_STATE" = "CLEAN" ]; then
     if [ -f "$BACKUP_PATH" ]; then
-        CUR_HASH="$(shasum -a 256 "$ASAR_PATH" | awk '{print $1}')"
-        BAK_HASH="$(shasum -a 256 "$BACKUP_PATH" | awk '{print $1}')"
+        CUR_HASH="$(file_sha256 "$ASAR_PATH")"
+        BAK_HASH="$(file_sha256 "$BACKUP_PATH")"
         if [ "$CUR_HASH" != "$BAK_HASH" ]; then
             cp -f "$ASAR_PATH" "$BACKUP_PATH"
             fix_user_ownership "$BACKUP_PATH"
+            write_stock_backup_metadata
             ok "检测到客户端版本已更新，已同步刷新原厂备份 -> ${BACKUP_PATH}"
         else
             ok "原厂备份已存在且哈希一致 -> ${BACKUP_PATH}"
@@ -1182,6 +1319,7 @@ if [ "$ASAR_STATE" = "CLEAN" ]; then
     else
         cp -f "$ASAR_PATH" "$BACKUP_PATH"
         fix_user_ownership "$BACKUP_PATH"
+        write_stock_backup_metadata
         ok "已备份原版 app.asar -> ${BACKUP_PATH}"
     fi
 else
@@ -1201,6 +1339,7 @@ else
         run_asar_engine strip "$ASAR_PATH" "$TMP_STOCK" >/dev/null
         mv -f "$TMP_STOCK" "$BACKUP_PATH"
         fix_user_ownership "$BACKUP_PATH"
+        write_stock_backup_metadata
         ok "已通过自愈引擎重建原厂纯净备份 -> ${BACKUP_PATH}"
     else
         ok "原厂纯净备份校验正常 -> ${BACKUP_PATH}"
