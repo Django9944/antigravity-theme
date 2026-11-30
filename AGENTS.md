@@ -26,7 +26,7 @@
 
 ## Verification & Toolchain Commands
 
-Run these commands (Node.js >= 20, `pnpm@10.34.9`) after your final edit:
+Run these commands (Node.js >= 22.12, `pnpm@10.34.9`; `.npmrc` sets `engine-strict=true`, so older Node.js versions fail at install time) after your final edit:
 
 - Install dependencies: `pnpm install --frozen-lockfile`
 - Fast check (typecheck): `pnpm typecheck`
