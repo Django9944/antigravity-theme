@@ -107,7 +107,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 
 ```bash
 # 1) 验证签名（Node.js 18+），把 <publicKey> 换成 SECURITY.md 中的 base64 公钥
-node -e 'const c=require("crypto"),f=require("fs");const k=c.createPublicKey({key:Buffer.from(process.argv[1],"base64"),format:"der",type:"spki"});const s=Buffer.from(f.readFileSync("SHA256SUMS.txt.sig","utf8").trim(),"base64");console.log(c.verify(null,f.readFileSync("SHA256SUMS.txt"),k,s)?"OK":"BAD")' '<publicKey>'
+node -e 'const c=require("crypto"),f=require("fs");const k=c.createPublicKey({key:Buffer.from(process.argv[1],"base64"),format:"der",type:"spki"});const s=Buffer.from(f.readFileSync("SHA256SUMS.txt.sig","utf8").trim(),"base64");const ok=c.verify(null,f.readFileSync("SHA256SUMS.txt"),k,s);console.log(ok?"OK":"BAD");if(!ok)process.exitCode=1' '<publicKey>'
 
 # 2) 核对已下载压缩包的校验和
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing    # Linux：sha256sum -c SHA256SUMS.txt --ignore-missing

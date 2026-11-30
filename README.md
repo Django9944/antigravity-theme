@@ -107,7 +107,7 @@ Signed releases ship `SHA256SUMS.txt.sig`, and every ZIP and the npm tarball has
 
 ```bash
 # 1) Signature (Node.js 18+); replace <publicKey> with the base64 key from SECURITY.md
-node -e 'const c=require("crypto"),f=require("fs");const k=c.createPublicKey({key:Buffer.from(process.argv[1],"base64"),format:"der",type:"spki"});const s=Buffer.from(f.readFileSync("SHA256SUMS.txt.sig","utf8").trim(),"base64");console.log(c.verify(null,f.readFileSync("SHA256SUMS.txt"),k,s)?"OK":"BAD")' '<publicKey>'
+node -e 'const c=require("crypto"),f=require("fs");const k=c.createPublicKey({key:Buffer.from(process.argv[1],"base64"),format:"der",type:"spki"});const s=Buffer.from(f.readFileSync("SHA256SUMS.txt.sig","utf8").trim(),"base64");const ok=c.verify(null,f.readFileSync("SHA256SUMS.txt"),k,s);console.log(ok?"OK":"BAD");if(!ok)process.exitCode=1' '<publicKey>'
 
 # 2) Checksums of the archives you downloaded
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing    # Linux: sha256sum -c SHA256SUMS.txt --ignore-missing
