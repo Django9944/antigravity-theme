@@ -1,9 +1,11 @@
+import { createPublicKey } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { Ajv } from 'ajv';
 import { describe, expect, it } from 'vitest';
+import { RELEASE_SIGNING_KEYS } from '../src/release-signing-keys.js';
 import { THEME_FAMILIES, VARIANTS } from '../src/variants.js';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -426,6 +428,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       payloads: string[];
       anchors: string[];
       hookVersion: string;
+      releaseSigningKeys: Array<{ id: string; algorithm: string; publicKey: string }>;
     };
     expect(rootManifest.version).toBe(`v${PKG_JSON.version}`);
     expect(rootManifest.repo).toBe('Django9944/antigravity-theme');
@@ -433,6 +436,22 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     expect(rootManifest.payloads).toEqual(['current.css', 'current.js']);
     expect(rootManifest.hookVersion).toBe('v2');
     expect(rootManifest.anchors.length).toBeGreaterThanOrEqual(2);
+    expect(rootManifest.releaseSigningKeys).toEqual(RELEASE_SIGNING_KEYS);
+    expect(rootManifest.releaseSigningKeys.length).toBeGreaterThan(0);
+    const securityDoc = readFileSync(resolve(ROOT_DIR, 'SECURITY.md'), 'utf8');
+    const documentedKeys = [...securityDoc.matchAll(/^\| `([^`]+)` \| Ed25519 \| `([A-Za-z0-9+/=]+)` \|$/gm)].map(
+      (m) => `${m[1]} ${m[2]}`,
+    );
+    expect(documentedKeys, 'SECURITY.md "Release Signing Keys" table must list exactly RELEASE_SIGNING_KEYS').toEqual(
+      RELEASE_SIGNING_KEYS.map((entry) => `${entry.id} ${entry.publicKey}`),
+    );
+    const ids = rootManifest.releaseSigningKeys.map((entry) => entry.id);
+    expect(new Set(ids).size, 'releaseSigningKeys ids must be unique').toBe(ids.length);
+    for (const entry of rootManifest.releaseSigningKeys) {
+      expect(entry.algorithm).toBe('ed25519');
+      const key = createPublicKey({ key: Buffer.from(entry.publicKey, 'base64'), format: 'der', type: 'spki' });
+      expect(key.asymmetricKeyType, entry.id).toBe('ed25519');
+    }
   });
 
   it('compiles syntactically valid dist/runtime/current.{css,js} with all 7 families and stock reset', () => {

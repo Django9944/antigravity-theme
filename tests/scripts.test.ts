@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { generateKeyPairSync, type KeyObject } from 'node:crypto';
 import {
   chmodSync,
   cpSync,
@@ -525,6 +526,131 @@ describe('packRelease Purity & Version Enforcement', () => {
 
     vi.stubEnv('PATH', makeTempDir('agy-epoch-no-git-bin-'));
     expect(() => resolveSourceDateEpoch(repo)).toThrow(/Cannot determine SOURCE_DATE_EPOCH.*git .*PATH/s);
+  });
+});
+
+const SIGN_RELEASE_SCRIPT = resolve(ROOT_DIR, 'scripts/sign-release.mjs');
+
+describe('sign-release.mjs Ed25519 checksum signatures', () => {
+  function publicKeyEntry(id: string, publicKey: KeyObject): { id: string; algorithm: string; publicKey: string } {
+    return { id, algorithm: 'ed25519', publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64') };
+  }
+
+  function stageSigningFixture(): {
+    dir: string;
+    sums: string;
+    manifest: string;
+    privatePem: string;
+  } {
+    const dir = makeTempDir('agy-sign-');
+    const signing = generateKeyPairSync('ed25519');
+    const other = generateKeyPairSync('ed25519');
+    const sums = join(dir, 'SHA256SUMS.txt');
+    writeFileSync(sums, `${'a'.repeat(64)}  antigravity-theme-v9.9.9-macos.zip\n`);
+    const manifest = join(dir, 'manifest.json');
+    writeFileSync(
+      manifest,
+      JSON.stringify({
+        releaseSigningKeys: [publicKeyEntry('other', other.publicKey), publicKeyEntry('test-key', signing.publicKey)],
+      }),
+    );
+    return {
+      dir,
+      sums,
+      manifest,
+      privatePem: signing.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    };
+  }
+
+  function runSignRelease(args: string[], env: NodeJS.ProcessEnv = {}) {
+    const inherited = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key !== 'RELEASE_SIGNING_KEY'),
+    );
+    return spawnSync(process.execPath, [SIGN_RELEASE_SCRIPT, ...args], {
+      encoding: 'utf8',
+      env: { ...inherited, ...env },
+    });
+  }
+
+  it('signs SHA256SUMS.txt so the manifest public key verifies it, and rejects a one-byte change', () => {
+    const { sums, manifest, privatePem } = stageSigningFixture();
+    const signed = runSignRelease(['sign', sums, '--manifest', manifest], { RELEASE_SIGNING_KEY: privatePem });
+    expect(signed.status, signed.stderr).toBe(0);
+    expect(signed.stdout).toContain('test-key');
+    expect(signed.stdout + signed.stderr).not.toContain('PRIVATE KEY');
+
+    const sigText = readFileSync(`${sums}.sig`, 'utf8');
+    expect(sigText).toMatch(/^[A-Za-z0-9+/]+={0,2}\n$/);
+    expect(Buffer.from(sigText.trim(), 'base64').length).toBe(64);
+
+    const ok = runSignRelease(['verify', sums, '--manifest', manifest]);
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout.trim()).toBe('OK test-key');
+
+    const tampered = readFileSync(sums);
+    tampered[0] = tampered[0] === 0x61 ? 0x62 : 0x61;
+    writeFileSync(sums, tampered);
+    const bad = runSignRelease(['verify', sums, '--manifest', manifest]);
+    expect(bad.status).toBe(4);
+    expect(bad.stderr).toMatch(/BAD/);
+  });
+
+  it('writes no signature when the signing key is not in releaseSigningKeys', () => {
+    const { sums, manifest } = stageSigningFixture();
+    const stranger = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const res = runSignRelease(['sign', sums, '--manifest', manifest], { RELEASE_SIGNING_KEY: stranger });
+    expect(res.status).toBe(4);
+    expect(res.stderr).toMatch(/Self-check failed/);
+    expect(existsSync(`${sums}.sig`)).toBe(false);
+    expect(readdirSync(dirname(sums)).sort(byCodeUnit)).toEqual(['SHA256SUMS.txt', 'manifest.json']);
+  });
+
+  it('fails clearly, without echoing key material, on a missing or malformed key', () => {
+    const { sums, manifest } = stageSigningFixture();
+    expect(runSignRelease(['sign', sums, '--manifest', manifest]).stderr).toMatch(/RELEASE_SIGNING_KEY is empty or not set/);
+
+    const garbage = '-----BEGIN PRIVATE KEY-----\nc2VjcmV0LW1hdGVyaWFs\n-----END PRIVATE KEY-----\n';
+    const res = runSignRelease(['sign', sums, '--manifest', manifest], { RELEASE_SIGNING_KEY: garbage });
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/not a valid PEM private key/);
+    expect(res.stdout + res.stderr).not.toContain('c2VjcmV0LW1hdGVyaWFs');
+
+    const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    expect(runSignRelease(['sign', sums, '--manifest', manifest], { RELEASE_SIGNING_KEY: rsa }).stderr).toMatch(/not an Ed25519 key/);
+    expect(existsSync(`${sums}.sig`)).toBe(false);
+  });
+
+  it('rejects malformed signatures and manifests without usable keys', () => {
+    const { dir, sums, manifest, privatePem } = stageSigningFixture();
+    writeFileSync(`${sums}.sig`, `${Buffer.alloc(63).toString('base64')}\n`);
+    expect(runSignRelease(['verify', sums, '--manifest', manifest]).status).toBe(4);
+    writeFileSync(`${sums}.sig`, 'not base64!\n');
+    expect(runSignRelease(['verify', sums, '--manifest', manifest]).status).toBe(4);
+    rmSync(`${sums}.sig`);
+    expect(runSignRelease(['verify', sums, '--manifest', manifest]).status).toBe(4);
+
+    for (const [label, body] of [
+      ['no keys', {}],
+      ['empty keys', { releaseSigningKeys: [] }],
+      ['wrong algorithm', { releaseSigningKeys: [{ id: 'x', algorithm: 'rsa', publicKey: 'AAAA' }] }],
+      ['not a key', { releaseSigningKeys: [{ id: 'x', algorithm: 'ed25519', publicKey: 'AAAA' }] }],
+    ] as const) {
+      const badManifest = join(dir, `bad-${label.replace(/ /g, '-')}.json`);
+      writeFileSync(badManifest, JSON.stringify(body));
+      const res = runSignRelease(['sign', sums, '--manifest', badManifest], { RELEASE_SIGNING_KEY: privatePem });
+      expect(res.status, label).toBe(1);
+      expect(res.stderr, label).toMatch(/releaseSigningKeys/);
+      expect(existsSync(`${sums}.sig`), label).toBe(false);
+    }
+  });
+
+  it('verifies with the repository manifest keys only (no key in the repo signs for a stranger)', () => {
+    const { sums, privatePem } = stageSigningFixture();
+    const res = runSignRelease(['sign', sums, '--manifest', resolve(ROOT_DIR, 'manifest.json')], {
+      RELEASE_SIGNING_KEY: privatePem,
+    });
+    expect(res.status).toBe(4);
+    expect(existsSync(`${sums}.sig`)).toBe(false);
   });
 });
 
