@@ -11,7 +11,17 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
+    classifyHostVersion,
+    compareSemver,
+    downloadVerified,
+    extractZipEntry,
+    fetchBuffer,
+    findZipEntry,
+    markdownCode,
+    MAX_HOST_PACKAGE_BYTES,
     parseElectronUpdaterYaml,
+    parseUpstreamChannel,
+    renderTrackingIssueBody,
     syncManifestHostVersion,
     verifyAsarFile
 } from '../scripts/check-antigravity-upstream.mjs';
@@ -1885,6 +1895,187 @@ try {
             'https://github.com/big-stream': { statusCode: 200, headers: {}, chunks: ['x'.repeat(600), 'y'.repeat(600)] }
         });
         await assert.rejects(() => updater.httpGetBuffer('https://github.com/big-stream', 5, 5000, 1024, streamOverflowMock));
+    });
+
+    const UPSTREAM_ZIP_URL = 'https://storage.googleapis.com/antigravity-public/antigravity-hub/2.36.0-5596661662220288/darwin-arm/Antigravity.zip';
+    const upstreamYaml = (overrides = {}) => {
+        const o = {
+            version: '2.36.0',
+            url: UPSTREAM_ZIP_URL,
+            sha512: '3Wyy14SRrQi7YMIX4i8wQOYah/FMZznv8Jf6cBCAtN/FErto5HgM7ruU/asuMib98iT63DEL3TjKEIIYGOQwmQ==',
+            size: '215731561',
+            ...overrides
+        };
+        return [`version: ${o.version}`, 'files:', `  - url: ${o.url}`, `    sha512: ${o.sha512}`, `    size: ${o.size}`, 'path: Antigravity.zip', `sha512: ${o.sha512}`].join('\n');
+    };
+
+    test('upstream watch: parseUpstreamChannel accepts the real manifest shape and rejects bad or hostile manifests', () => {
+        const entry = parseUpstreamChannel(upstreamYaml(), 'mac_arm64');
+        assert.equal(entry.version, '2.36.0');
+        assert.equal(entry.buildId, '2.36.0-5596661662220288');
+        assert.equal(entry.size, 215731561);
+
+        const rejects = [
+            ['empty YAML', '', /empty/],
+            ['whitespace YAML', '  \n', /empty/],
+            ['HTML error page', '<!DOCTYPE html><html><body>502 Bad Gateway</body></html>', /HTML/],
+            ['HTML after a YAML-ish prefix', `version: 2.36.0\n<html>oops</html>`, /HTML/],
+            ['file URL', upstreamYaml({ url: 'file:///etc/passwd' }), /non-https/],
+            ['http URL', upstreamYaml({ url: UPSTREAM_ZIP_URL.replace('https:', 'http:') }), /non-https/],
+            ['host outside allowlist', upstreamYaml({ url: 'https://storage.googleapis.com.evil.example/antigravity-public/antigravity-hub/2.36.0-1/x.zip' }), /allowlist/],
+            ['credentials in URL', upstreamYaml({ url: 'https://user:pw@storage.googleapis.com/antigravity-public/antigravity-hub/2.36.0-1/x.zip' }), /credentials/],
+            ['path outside the hub prefix', upstreamYaml({ url: 'https://storage.googleapis.com/other-bucket/antigravity-hub/2.36.0-1/x.zip' }), /outside/],
+            ['non-SemVer version', upstreamYaml({ version: 'latest' }), /invalid version/],
+            ['two-part version', upstreamYaml({ version: '2.36' }), /invalid version/],
+            ['build id for another version', upstreamYaml({ version: '2.37.0' }), /build id/],
+            ['missing sha512', upstreamYaml({ sha512: '' }), /sha512/],
+            ['truncated sha512', upstreamYaml({ sha512: 'abc==' }), /sha512/],
+            ['zero size', upstreamYaml({ size: '0' }), /size/],
+            ['oversized package', upstreamYaml({ size: String(MAX_HOST_PACKAGE_BYTES + 1) }), /size/]
+        ];
+        for (const [label, yaml, pattern] of rejects) {
+            assert.throws(() => parseUpstreamChannel(yaml, 'mac_arm64'), pattern, label);
+        }
+    });
+
+    test('upstream watch: versions compare as SemVer and a rollback is never "new"', () => {
+        assert.equal(classifyHostVersion('2.36.0', '2.35.2'), 'new');
+        assert.equal(classifyHostVersion('2.36.0', '2.36.0'), 'same');
+        assert.equal(classifyHostVersion('2.35.2', '2.36.0'), 'rollback');
+        // A string comparison would call 2.4.0 newer than 2.36.0.
+        assert.equal(classifyHostVersion('2.4.0', '2.36.0'), 'rollback');
+        assert.equal(classifyHostVersion('2.10.0', '2.9.9'), 'new');
+        assert.equal(compareSemver('2.36.0-rc.1', '2.36.0'), -1);
+        assert.equal(compareSemver('2.36.0-rc.2', '2.36.0-rc.10'), -1);
+        assert.throws(() => classifyHostVersion('', '2.36.0'), /Invalid SemVer/);
+        assert.throws(() => classifyHostVersion('2.36.0', 'v2.36.0'), /Invalid SemVer/);
+    });
+
+    const upstreamMock = (routes) => (targetUrl, _opts, onResponse) => {
+        const req = new EventEmitter();
+        req.destroyed = false;
+        req.destroy = (err) => {
+            req.destroyed = true;
+            if (err) queueMicrotask(() => req.emit('error', err));
+        };
+        queueMicrotask(() => {
+            const handler = routes[targetUrl];
+            if (!handler) {
+                req.emit('error', new Error(`unexpected URL: ${targetUrl}`));
+                return;
+            }
+            const res = new EventEmitter();
+            res.statusCode = handler.statusCode;
+            res.headers = handler.headers || {};
+            res.resume = () => {};
+            res.pause = () => {};
+            onResponse(res);
+            for (const chunk of handler.chunks || []) {
+                if (req.destroyed) return;
+                res.emit('data', Buffer.from(chunk));
+            }
+            if (!req.destroyed) res.emit('end');
+        });
+        return req;
+    };
+
+    await testAsync('upstream watch: downloadVerified checks size and sha512, stays on allowlisted https hosts, and deletes failed downloads', async () => {
+        const payload = Buffer.from('fake Antigravity.zip payload');
+        const expected = { size: payload.length, sha512: crypto.createHash('sha512').update(payload).digest('base64') };
+        const dl = (name) => path.join(tmpDir, `upstream-${name}.zip`);
+        const opts = (routes) => ({ requestFn: upstreamMock(routes), timeoutMs: 5000 });
+
+        await downloadVerified(UPSTREAM_ZIP_URL, dl('ok'), expected, opts({ [UPSTREAM_ZIP_URL]: { statusCode: 200, chunks: [payload.subarray(0, 5), payload.subarray(5)] } }));
+        assert.deepEqual(fs.readFileSync(dl('ok')), payload);
+
+        const failures = [
+            ['short body', { [UPSTREAM_ZIP_URL]: { statusCode: 200, chunks: [payload.subarray(1)] } }, /expected/],
+            ['oversized body', { [UPSTREAM_ZIP_URL]: { statusCode: 200, chunks: [payload, 'x'] } }, /declared size/],
+            ['sha512 mismatch', { [UPSTREAM_ZIP_URL]: { statusCode: 200, chunks: [Buffer.from(payload).fill(0x41)] } }, /sha512/],
+            ['non-2xx', { [UPSTREAM_ZIP_URL]: { statusCode: 403, chunks: [] } }, /HTTP 403/],
+            ['redirect to another host', { [UPSTREAM_ZIP_URL]: { statusCode: 302, headers: { location: 'https://evil.example.com/a.zip' } } }, /allowlist/],
+            ['redirect to http', { [UPSTREAM_ZIP_URL]: { statusCode: 302, headers: { location: UPSTREAM_ZIP_URL.replace('https:', 'http:') } } }, /non-https/],
+            ['redirect loop', { [UPSTREAM_ZIP_URL]: { statusCode: 302, headers: { location: UPSTREAM_ZIP_URL } } }, /Too many redirects/]
+        ];
+        for (const [label, routes, pattern] of failures) {
+            const target = dl(label.replace(/\W+/g, '-'));
+            await assert.rejects(() => downloadVerified(UPSTREAM_ZIP_URL, target, expected, opts(routes)), pattern, label);
+            assert.equal(fs.existsSync(target), false, `${label}: failed download must be deleted`);
+        }
+
+        const yamlUrl = 'https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml';
+        const yamlHost = ['antigravity-hub-auto-updater-974169037036.us-central1.run.app'];
+        const big = { [yamlUrl]: { statusCode: 200, chunks: ['x'.repeat(600), 'y'.repeat(600)] } };
+        await assert.rejects(() => fetchBuffer(yamlUrl, { allowedHosts: yamlHost, maxBytes: 1024, requestFn: upstreamMock(big) }), /limit/);
+        const declared = { [yamlUrl]: { statusCode: 200, headers: { 'content-length': '4096' }, chunks: [] } };
+        await assert.rejects(() => fetchBuffer(yamlUrl, { allowedHosts: yamlHost, maxBytes: 1024, requestFn: upstreamMock(declared) }), /declares/);
+        const okYaml = { [yamlUrl]: { statusCode: 200, chunks: [upstreamYaml()] } };
+        const buf = await fetchBuffer(yamlUrl, { allowedHosts: yamlHost, maxBytes: 1024, requestFn: upstreamMock(okYaml) });
+        assert.equal(parseUpstreamChannel(buf.toString('utf8'), 'mac_arm64').version, '2.36.0');
+    });
+
+    const zipAvailable = !spawnSync('zip', ['-v'], { stdio: 'ignore' }).error && !spawnSync('unzip', ['-v'], { stdio: 'ignore' }).error;
+    if (!zipAvailable || process.platform === 'win32') {
+        console.log('[SKIP] upstream watch: ZIP entry extraction limits (zip/unzip not available on this runner)');
+    } else {
+        test('upstream watch: only the app.asar entry is extracted, within its declared size, and never through a symlink', () => {
+            const work = fs.mkdtempSync(path.join(tmpDir, 'upstream-zip-'));
+            const appDir = path.join(work, 'src', 'Antigravity.app', 'Contents', 'Resources');
+            fs.mkdirSync(appDir, { recursive: true });
+            const asarBytes = createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n');
+            fs.writeFileSync(path.join(appDir, 'app.asar'), asarBytes);
+            fs.writeFileSync(path.join(appDir, 'other.txt'), 'x'.repeat(4096));
+            const zipPath = path.join(work, 'Antigravity.zip');
+            assert.equal(spawnSync('zip', ['-q', '-r', zipPath, 'Antigravity.app'], { cwd: path.join(work, 'src') }).status, 0);
+            const entryName = 'Antigravity.app/Contents/Resources/app.asar';
+
+            assert.equal(findZipEntry(zipPath, entryName).uncompressedSize, asarBytes.length);
+            const out = path.join(work, 'app.asar');
+            extractZipEntry(zipPath, entryName, out);
+            assert.deepEqual(fs.readFileSync(out), asarBytes);
+            assert.equal(verifyAsarFile(out).compatible, true);
+
+            const tooSmall = path.join(work, 'too-small.asar');
+            assert.throws(() => extractZipEntry(zipPath, entryName, tooSmall, asarBytes.length - 1), /limit/);
+            assert.equal(fs.existsSync(tooSmall), false);
+            assert.throws(() => findZipEntry(zipPath, 'Antigravity.app/Contents/Resources/missing.asar'), /found 0/);
+            assert.throws(() => extractZipEntry(zipPath, '../app.asar', path.join(work, 'x')), /unsafe/);
+            const notZip = path.join(work, 'not.zip');
+            fs.writeFileSync(notZip, '<html>not a zip</html>');
+            assert.throws(() => findZipEntry(notZip, entryName), /Not a ZIP/);
+
+            const linkSrc = path.join(work, 'link-src', 'Antigravity.app', 'Contents', 'Resources');
+            fs.mkdirSync(linkSrc, { recursive: true });
+            fs.symlinkSync('/etc/hosts', path.join(linkSrc, 'app.asar'));
+            const linkZip = path.join(work, 'link.zip');
+            assert.equal(spawnSync('zip', ['-q', '-r', '-y', linkZip, 'Antigravity.app'], { cwd: path.join(work, 'link-src') }).status, 0);
+            assert.throws(() => extractZipEntry(linkZip, entryName, path.join(work, 'link.asar')), /symlink/);
+        });
+    }
+
+    test('upstream watch: the tracking issue body keeps upstream text inert', () => {
+        const hostile = '```\n@everyone [click](javascript:alert(1)) <img src=x onerror=alert(1)>';
+        assert.equal(markdownCode('@x`y'), '`` @x`y ``');
+        assert.equal(markdownCode('a\nb'), '`a b`');
+        const body = renderTrackingIssueBody({
+            buildId: '2.36.0-5596661662220288',
+            latestHostVersion: '2.36.0',
+            verifiedHostVersion: '2.35.2',
+            themeVersion: 'v0.2.6',
+            hostVersionStatus: 'new',
+            platforms: { mac_arm64: { url: UPSTREAM_ZIP_URL } },
+            asarVerification: { compatible: false, doctor: { matchedAnchor: hostile, asarSha256: 'abc', asarSize: 1 }, candidateHints: [hostile, 'L2: ok'] }
+        }, 'https://github.com/Django9944/antigravity-theme/pull/99');
+        assert.ok(body.startsWith('<!-- antigravity-build:2.36.0-5596661662220288 -->\n'));
+        // The hints block uses a fence longer than any backtick run in the hints, so it cannot be closed early.
+        assert.ok(body.includes('\n````text\n```\n@everyone'), body);
+        assert.ok(body.trimEnd().endsWith('\n````'), body);
+        // Outside the fenced block, every line with hostile text keeps it inside a code span.
+        const outsideFence = body.split('\n````text\n')[0];
+        for (const line of outsideFence.split('\n').filter((l) => l.includes('@everyone'))) {
+            assert.match(line, /`` ``` @everyone .* ``/, line);
+        }
+        assert.ok(!/^@everyone/m.test(outsideFence));
     });
 } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

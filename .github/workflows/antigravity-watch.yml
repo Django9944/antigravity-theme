@@ -19,21 +19,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  watch-antigravity:
-    name: Monitor Official Antigravity Releases & Verify ASAR Compatibility
+  # probe downloads and verifies external upstream manifests/archives without
+  # holding any write tokens or secrets; report consumes the verified artifact
+  # without running dependency code.
+  probe:
+    name: Probe Official Antigravity Releases & Verify ASAR (no credentials)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      actions: write
-      contents: write
-      issues: write
-      pull-requests: write
+      contents: read
+    outputs:
+      latest_ver: ${{ steps.probe.outputs.latest_ver }}
+      build_id: ${{ steps.probe.outputs.build_id }}
+      is_new: ${{ steps.probe.outputs.is_new }}
+      host_version_status: ${{ steps.probe.outputs.host_version_status }}
+      verified_ran: ${{ steps.verify_asar.outputs.verified_ran }}
+      compatible: ${{ steps.verify_asar.outputs.compatible }}
+      has_bot_change: ${{ steps.sync_patch.outputs.has_bot_change }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -46,85 +54,149 @@ jobs:
 
       - name: Query official Antigravity update manifest
         id: probe
-        run: |
-          node scripts/check-antigravity-upstream.mjs --json > probe.json
-          cat probe.json
-          LATEST_VER="$(node -e "console.log(require('./probe.json').latestHostVersion)")"
-          BUILD_ID="$(node -e "console.log(require('./probe.json').buildId)")"
-          IS_NEW="$(node -e "console.log(require('./probe.json').isNewHostVersion ? 'true' : 'false')")"
-          echo "latest_ver=${LATEST_VER}" >> "$GITHUB_OUTPUT"
-          echo "build_id=${BUILD_ID}" >> "$GITHUB_OUTPUT"
-          echo "is_new=${IS_NEW}" >> "$GITHUB_OUTPUT"
-
-      - name: Check existing tracking Issue state
-        id: issue_state
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BUILD_ID: ${{ steps.probe.outputs.build_id }}
+          WATCH_DIR: ${{ runner.temp }}/watch-report
         run: |
-          TITLE="[Antigravity Watch] Official IDE Update & Compatibility Status"
-          MARKER="antigravity-build:${BUILD_ID}"
-          EXISTING_NUM="$(gh issue list --state open --search "\"${TITLE}\" in:title" --json number,title --jq ".[] | select(.title == \"${TITLE}\") | .number" | head -n1)"
-          ALREADY_TRACKED="false"
-          if [ -n "$EXISTING_NUM" ]; then
-            EXISTING_BODY="$(gh issue view "$EXISTING_NUM" --json body --jq '.body')"
-            if printf '%s' "$EXISTING_BODY" | grep -Fq "$MARKER"; then
-              ALREADY_TRACKED="true"
-            fi
-          fi
-          echo "issue_num=${EXISTING_NUM}" >> "$GITHUB_OUTPUT"
-          echo "already_tracked=${ALREADY_TRACKED}" >> "$GITHUB_OUTPUT"
+          mkdir -p "$WATCH_DIR"
+          node scripts/check-antigravity-upstream.mjs --json > "$WATCH_DIR/probe.json"
+          cat "$WATCH_DIR/probe.json"
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const outFile = process.env.GITHUB_OUTPUT;
+            const writeOutput = (key, val) => {
+              const delim = "EOF_" + crypto.randomBytes(12).toString("hex");
+              fs.appendFileSync(outFile, key + "<<" + delim + "\n" + String(val) + "\n" + delim + "\n");
+            };
+            writeOutput("latest_ver", data.latestHostVersion);
+            writeOutput("build_id", data.buildId);
+            writeOutput("is_new", data.isNewHostVersion ? "true" : "false");
+            writeOutput("host_version_status", data.hostVersionStatus || "");
+          ' "$WATCH_DIR/probe.json"
 
       - name: Download official Antigravity.zip & run real app.asar injection test
         id: verify_asar
         if: steps.probe.outputs.is_new == 'true' || github.event.inputs.force_verify_asar == 'true'
+        env:
+          WATCH_DIR: ${{ runner.temp }}/watch-report
         run: |
           set +e
-          node scripts/check-antigravity-upstream.mjs --json --verify-remote-asar --sync-manifest > verified.json
+          node scripts/check-antigravity-upstream.mjs --json --verify-remote-asar --sync-manifest --issue-body "$WATCH_DIR/issue-body.md" > "$WATCH_DIR/verified.json"
           EXIT_CODE=$?
           set -e
-          cat verified.json
-          COMPAT="$(node -e "console.log(require('./verified.json').asarVerification?.compatible ? 'true' : 'false')")"
-          echo "verify_exit=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
-          echo "compatible=${COMPAT}" >> "$GITHUB_OUTPUT"
+          cat "$WATCH_DIR/verified.json"
+          if [ "$EXIT_CODE" -ne 0 ] && [ "$EXIT_CODE" -ne 2 ]; then
+            echo "::error::Upstream ASAR verification failed unexpectedly with exit code ${EXIT_CODE}"
+            exit "$EXIT_CODE"
+          fi
+          node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const compatible = Boolean(data.asarVerification && data.asarVerification.compatible);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "verified_ran=true\ncompatible=" + (compatible ? "true" : "false") + "\n");
+          ' "$WATCH_DIR/verified.json"
 
-      - name: Sync verifiedHostVersion & push host version branch when compatible
-        id: sync_pr
+      - name: Prepare manifest.json patch artifact when compatible
+        id: sync_patch
         if: steps.probe.outputs.is_new == 'true' && steps.verify_asar.outputs.compatible == 'true'
         env:
-          LATEST_VER: ${{ steps.probe.outputs.latest_ver }}
-          BUILD_ID: ${{ steps.probe.outputs.build_id }}
+          WATCH_DIR: ${{ runner.temp }}/watch-report
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-
           if [ -z "$(git status --porcelain manifest.json)" ]; then
-            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "has_bot_change=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          mkdir -p "$WATCH_DIR/bot-change"
+          git add -- manifest.json
+          git diff --cached --binary > "$WATCH_DIR/bot-change/changes.patch"
+          git diff --cached --name-only > "$WATCH_DIR/bot-change/files.txt"
+          cat "$WATCH_DIR/bot-change/files.txt"
+          echo "has_bot_change=true" >> "$GITHUB_OUTPUT"
 
-          SYNC_BRANCH="chore/host-version-sync"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B "$SYNC_BRANCH"
-          git add manifest.json
-          git commit -m "chore(host): sync verifiedHostVersion to ${LATEST_VER}"
-          git push origin "$SYNC_BRANCH" --force
-          echo "pushed=true" >> "$GITHUB_OUTPUT"
+      - name: Upload watch report artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: antigravity-watch-report
+          path: ${{ runner.temp }}/watch-report/
+          if-no-files-found: error
+          retention-days: 3
+
+  report:
+    name: Sync Host Version PR & Tracking Issue
+    needs: probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository (no persisted credentials, no dependency install)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      - name: Download watch report artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: antigravity-watch-report
+          path: ${{ runner.temp }}/watch-report
+
+      - name: Apply manifest.json change and commit
+        id: commit
+        if: needs.probe.outputs.is_new == 'true' && needs.probe.outputs.compatible == 'true' && needs.probe.outputs.has_bot_change == 'true'
+        env:
+          WATCH_DIR: ${{ runner.temp }}/watch-report
+          LATEST_VER: ${{ needs.probe.outputs.latest_ver }}
+        run: |
+          set +e
+          bash .github/scripts/apply-bot-change.sh "$WATCH_DIR/bot-change" '^manifest\.json$'
+          rc=$?
+          set -e
+          if [ "$rc" -eq 3 ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          node -e 'JSON.parse(require("node:fs").readFileSync("manifest.json", "utf8"))'
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "chore(host): sync verifiedHostVersion to ${LATEST_VER}"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Push host version sync branch
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          PUSH_TOKEN: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
+        run: git push --force "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/chore/host-version-sync
 
       - name: Create or update Host Version Sync PR
         id: host_pr
-        if: steps.sync_pr.outputs.pushed == 'true'
+        if: steps.commit.outputs.changed == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          LATEST_VER: ${{ steps.probe.outputs.latest_ver }}
-          BUILD_ID: ${{ steps.probe.outputs.build_id }}
+          LATEST_VER: ${{ needs.probe.outputs.latest_ver }}
+          BUILD_ID: ${{ needs.probe.outputs.build_id }}
           HAS_AUTO_PR_TOKEN: ${{ secrets.AUTO_PR_TOKEN != '' }}
         with:
           github-token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
           script: |
-            const ver = process.env.LATEST_VER;
-            const buildId = process.env.BUILD_ID;
+            const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+            const { markdownCode } = await import(
+              pathToFileURL(path.resolve(process.env.GITHUB_WORKSPACE, 'scripts/check-antigravity-upstream.mjs')).href
+            );
+            const ver = (process.env.LATEST_VER || '').replace(/[\r\n]+/g, ' ').trim();
+            const buildId = process.env.BUILD_ID || '';
             const syncBranch = 'chore/host-version-sync';
             const { execSync } = require('node:child_process');
             const remoteExists = execSync(`git ls-remote --heads origin ${syncBranch}`, { encoding: 'utf8' }).trim();
@@ -132,9 +204,9 @@ jobs:
               core.setOutput('pr_url', '');
               return;
             }
-            const title = `chore(host): sync verifiedHostVersion to ${ver}`;
+            const title = `chore(host): sync verifiedHostVersion to ${ver}`.slice(0, 256);
             const body = [
-              `Automated host compatibility watch verified Antigravity **\`${ver}\`** (\`${buildId}\`) against real \`app.asar\` injection & byte-exact stripping.`,
+              `Automated host compatibility watch verified Antigravity ${markdownCode(ver)} (${markdownCode(buildId)}) against real \`app.asar\` injection & byte-exact stripping.`,
               '',
               '- Updated `manifest.json` (`verifiedHostVersion`)',
               '',
@@ -189,64 +261,64 @@ jobs:
 
             core.setOutput('pr_url', prUrl);
 
-      - name: Create, update, or auto-close compatibility tracking Issue
-        if: steps.probe.outputs.is_new == 'true' || github.event.inputs.force_verify_asar == 'true' || steps.issue_state.outputs.issue_num != ''
+      - name: Check existing tracking Issue state
+        id: issue_state
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_ID: ${{ needs.probe.outputs.build_id }}
+        run: |
+          TITLE="[Antigravity Watch] Official IDE Update & Compatibility Status"
+          MARKER="antigravity-build:${BUILD_ID}"
+          EXISTING_NUM="$(gh issue list --state open --author "app/github-actions" --search "\"${TITLE}\" in:title" --json number,title --jq ".[] | select(.title == \"${TITLE}\") | .number" | head -n1)"
+          ALREADY_TRACKED="false"
+          if [ -n "$EXISTING_NUM" ]; then
+            EXISTING_BODY="$(gh issue view "$EXISTING_NUM" --json body --jq '.body')"
+            if printf '%s' "$EXISTING_BODY" | grep -Fq "$MARKER"; then
+              ALREADY_TRACKED="true"
+            fi
+          fi
+          {
+            echo "issue_num=${EXISTING_NUM}"
+            echo "already_tracked=${ALREADY_TRACKED}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create, update, or auto-close compatibility tracking Issue
+        if: needs.probe.outputs.is_new == 'true' || github.event.inputs.force_verify_asar == 'true' || steps.issue_state.outputs.issue_num != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WATCH_DIR: ${{ runner.temp }}/watch-report
           ISSUE_NUM: ${{ steps.issue_state.outputs.issue_num }}
           ALREADY_TRACKED: ${{ steps.issue_state.outputs.already_tracked }}
           HOST_PR_URL: ${{ steps.host_pr.outputs.pr_url }}
-          IS_NEW: ${{ steps.probe.outputs.is_new }}
+          IS_NEW: ${{ needs.probe.outputs.is_new }}
+          HOST_VERSION_STATUS: ${{ needs.probe.outputs.host_version_status }}
           FORCE_VERIFY: ${{ github.event.inputs.force_verify_asar == true }}
-          LATEST_VER: ${{ steps.probe.outputs.latest_ver }}
-          BUILD_ID: ${{ steps.probe.outputs.build_id }}
+          LATEST_VER: ${{ needs.probe.outputs.latest_ver }}
+          BUILD_ID: ${{ needs.probe.outputs.build_id }}
         run: |
           if [ "$IS_NEW" != "true" ] && [ "$FORCE_VERIFY" != "true" ]; then
-            if [ -n "$ISSUE_NUM" ]; then
+            if [ -n "$ISSUE_NUM" ] && [ "$HOST_VERSION_STATUS" = "same" ]; then
               gh issue comment "$ISSUE_NUM" --body "✅ 仓库 \`manifest.json\` 的 \`verifiedHostVersion\` 已同步至 Antigravity \`${LATEST_VER}\` (\`${BUILD_ID}\`)，自动收敛关闭本追踪 Issue。"
               gh issue close "$ISSUE_NUM" --reason completed
+            elif [ -n "$ISSUE_NUM" ]; then
+              echo "Upstream host version status is '${HOST_VERSION_STATUS}'; keeping tracking Issue #${ISSUE_NUM} open."
             fi
             exit 0
           fi
 
           TITLE="[Antigravity Watch] Official IDE Update & Compatibility Status"
-          BODY="$(node -e "
-            const d = require('./verified.json');
-            const v = d.asarVerification || {};
-            const doc = v.doctor || {};
-            const ok = Boolean(v.compatible);
-            const prUrl = process.env.HOST_PR_URL || '';
-            const badge = ok ? '✅ COMPATIBLE (真实 app.asar 注入 & 字节级剥离校验通过)' : '❌ INCOMPATIBLE (注入锚点或结构变更，需适配 manifest.json)';
-            const hints = Array.isArray(v.candidateHints) && v.candidateHints.length
-              ? '\n### 候选锚点代码片段 (\`dist/utils.js\`)\n\`\`\`js\n' + v.candidateHints.join('\n') + '\n\`\`\`\n'
-              : '';
-            const lines = [
-              '<!-- antigravity-build:' + d.buildId + ' -->',
-              '云端巡检已从 Google Antigravity 官方自动更新通道拉取最新版本并完成真实 \`app.asar\` 注入回归测试：',
-              '',
-              '| 项目 | 状态 |',
-              '| :--- | :--- |',
-              '| **官方最新版本** | \`' + d.latestHostVersion + '\` (build: \`' + d.buildId + '\`) |',
-              '| **仓库已登记版本** | \`' + d.verifiedHostVersion + '\` (主题版本: \`' + d.themeVersion + '\`) |',
-              '| **真实 ASAR 兼容性** | ' + badge + ' |',
-              '| **命中注入锚点** | \`' + (doc.matchedAnchor || '<NONE>') + '\` |',
-              '| **ASAR SHA256 (前16位)** | \`' + (doc.asarSha256 || 'N/A') + '...\` (' + (doc.asarSize || 0) + ' bytes) |',
-              '| **macOS arm64 官方包** | ' + (d.platforms?.mac_arm64?.url || 'N/A') + ' |',
-              '| **macOS x64 官方包** | ' + (d.platforms?.mac_x64?.url || 'N/A') + ' |',
-              '| **Windows x64 官方包** | ' + (d.platforms?.win_x64?.url || 'N/A') + ' |',
-            ];
-            if (prUrl) {
-              lines.push('| **自动同步 PR** | ' + prUrl + ' |');
-            }
-            if (hints) lines.push(hints);
-            console.log(lines.join('\n'));
-          ")"
+          BODY="$(node --input-type=module -e '
+            import fs from "node:fs";
+            import { renderTrackingIssueBody } from "./scripts/check-antigravity-upstream.mjs";
+            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            process.stdout.write(renderTrackingIssueBody(data, process.env.HOST_PR_URL || ""));
+          ' "$WATCH_DIR/verified.json")"
 
-          COMPAT="$(node -e "console.log(require('./verified.json').asarVerification?.compatible ? 'true' : 'false')")"
-          VER="$(node -e "console.log(require('./verified.json').latestHostVersion)")"
-          BUILD="$(node -e "console.log(require('./verified.json').buildId)")"
+          COMPAT="$(node -e "console.log(require(process.argv[1]).asarVerification?.compatible ? 'true' : 'false')" "$WATCH_DIR/verified.json")"
+          VER="$(node -e "console.log(require(process.argv[1]).latestHostVersion)" "$WATCH_DIR/verified.json")"
+          BUILD="$(node -e "console.log(require(process.argv[1]).buildId)" "$WATCH_DIR/verified.json")"
 
-          if [ "$IS_NEW" != "true" ] && [ "$COMPAT" = "true" ]; then
+          if [ "$IS_NEW" != "true" ] && [ "$COMPAT" = "true" ] && [ "$HOST_VERSION_STATUS" = "same" ]; then
             if [ -n "$ISSUE_NUM" ]; then
               gh issue edit "$ISSUE_NUM" --body "$BODY"
               gh issue comment "$ISSUE_NUM" --body "✅ 强制复测通过且 \`manifest.json\` 已同步至 Antigravity \`${VER}\` (\`${BUILD}\`)，自动收敛关闭本追踪 Issue。"
@@ -260,11 +332,16 @@ jobs:
           if [ -n "$ISSUE_NUM" ]; then
             gh issue edit "$ISSUE_NUM" --body "$BODY"
             if [ "$ALREADY_TRACKED" != "true" ]; then
-              PR_NOTE=""
-              if [ -n "$HOST_PR_URL" ]; then
-                PR_NOTE="，已自动创建同步 PR：${HOST_PR_URL}"
-              fi
-              gh issue comment "$ISSUE_NUM" --body "🔔 检测到 Antigravity 官方发布新构建 \`${VER}\` (\`${BUILD}\`)，云端真实 \`app.asar\` 校验结果：**compatible=${COMPAT}**${PR_NOTE}"
+              COMMENT_BODY="$(node --input-type=module -e '
+                import fs from "node:fs";
+                import { markdownCode } from "./scripts/check-antigravity-upstream.mjs";
+                const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+                const compat = Boolean(data.asarVerification && data.asarVerification.compatible);
+                const prUrl = process.env.HOST_PR_URL || "";
+                const prNote = prUrl ? "，已自动创建同步 PR：" + prUrl : "";
+                process.stdout.write("🔔 检测到 Antigravity 官方发布新构建 " + markdownCode(data.latestHostVersion) + " (" + markdownCode(data.buildId) + ")，云端真实 \u0060app.asar\u0060 校验结果：**compatible=" + compat + "**" + prNote);
+              ' "$WATCH_DIR/verified.json")"
+              gh issue comment "$ISSUE_NUM" --body "$COMMENT_BODY"
             fi
           else
             gh issue create --title "$TITLE" --body "$BODY"
