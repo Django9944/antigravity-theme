@@ -26,11 +26,81 @@ $UpdaterScript        = Join-Path $ScriptDir 'core\updater.js'
 $AutoHealTaskName     = 'AntigravityTheme-AutoHeal'
 $AutoHealPeriodicTask = 'AntigravityTheme-AutoHeal-Periodic'
 $LegacyAutoHealTask   = 'AntigravityCustomThemes-AutoHeal'
+$AutoHealMode         = [bool]$AutoHeal
+$UserDataDir          = if ($env:AG_USER_DATA_DIR) { $env:AG_USER_DATA_DIR } else { Join-Path $env:APPDATA 'Antigravity' }
+$AutoHealLog          = Join-Path $UserDataDir 'custom-theme-autoheal.log'
+# Auto-heal only ever runs this stable copy: an extracted folder can be moved, deleted or hold an older
+# release (an old task would copy old payloads back into the theme dirs).
+$EngineDir            = if ($env:AG_ENGINE_DIR) { $env:AG_ENGINE_DIR.TrimEnd('\', '/') } else { Join-Path $env:LOCALAPPDATA 'antigravity-theme\engine' }
+$EngineScript         = Join-Path $EngineDir 'install.ps1'
+# Only directories carrying this marker (or empty ones) are ever replaced or deleted.
+$EngineMarker         = '.antigravity-theme-engine'
+$EngineFiles          = @('install.ps1', 'manifest.json', 'core\asar-patcher.js', 'core\updater.js', 'core\package.json')
+$ResDir               = $null
+$script:AutoHealLogged = $false
 
-function Die([string]$msg)  { Write-Host "[X] $msg" -ForegroundColor Red; exit 1 }
+function Die([string]$msg)  {
+    Write-Host "[X] $msg" -ForegroundColor Red
+    Write-AutoHealLog -Result 'ERROR' -Detail $msg
+    exit 1
+}
 function Ok([string]$msg)   { Write-Host "[OK] $msg" -ForegroundColor Green }
 function Warn([string]$msg) { Write-Host "[!] $msg" -ForegroundColor Yellow }
 function Info([string]$msg) { Write-Host "[*] $msg" -ForegroundColor Cyan }
+
+# 只接受由 [0-9A-Za-z.+-] 组成的版本号，其他值记为 unknown（写入 JSON 时无需转义）
+function ConvertTo-SafeVersionToken([string]$Value) {
+    if ($Value -cmatch '^[0-9A-Za-z.+-]+\z') { return $Value }
+    return 'unknown'
+}
+
+function Get-HostVersion {
+    if (-not $ResDir) { return 'unknown' }
+    $appExe = Join-Path (Split-Path -Parent $ResDir) 'Antigravity.exe'
+    $ver = ''
+    if (Test-Path -LiteralPath $appExe -PathType Leaf) {
+        try { $ver = [string]((Get-Item -LiteralPath $appExe).VersionInfo.ProductVersion) } catch { $ver = '' }
+    }
+    return (ConvertTo-SafeVersionToken ($ver.Trim()))
+}
+
+# Auto-heal appends exactly one result line per run (including Die and unhandled errors):
+# <ISO-8601 local time with offset> <RESULT> host=<host version> hook=<hookVersion> theme=<theme version>
+# Windows shows no notification; a failure reason goes on a [X] / [!] line right before the result line.
+function Write-AutoHealLog {
+    param([string]$Result, [string]$Detail = '')
+    if (-not $AutoHealMode -or $script:AutoHealLogged) { return }
+    $script:AutoHealLogged = $true
+    try {
+        $hostVersion = 'unknown'
+        try { $hostVersion = Get-HostVersion } catch { $hostVersion = 'unknown' }
+        $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
+        if (-not (Test-Path -LiteralPath $UserDataDir)) {
+            New-Item -ItemType Directory -Path $UserDataDir -Force | Out-Null
+        }
+        if (Test-Path -LiteralPath $AutoHealLog) {
+            $item = Get-Item -LiteralPath $AutoHealLog -ErrorAction SilentlyContinue
+            if ($item -and $item.Length -gt 262144) {
+                $tail = @(Get-Content -LiteralPath $AutoHealLog -Tail 200 -Encoding UTF8 -ErrorAction SilentlyContinue)
+                [System.IO.File]::WriteAllText($AutoHealLog, (($tail -join "`n") + "`n"), $utf8NoBom)
+            }
+        }
+        $text = ''
+        if ($Detail) {
+            $prefix = if ($Result -eq 'ERROR') { '[X]' } else { '[!]' }
+            $text += $prefix + ' ' + ($Detail -replace '\s*\r?\n\s*', ' ').Trim() + "`n"
+        }
+        $ts = (Get-Date).ToString("yyyy-MM-dd'T'HH:mm:sszzz", [System.Globalization.CultureInfo]::InvariantCulture)
+        $text += "$ts $Result host=$hostVersion hook=$(ConvertTo-SafeVersionToken $HookVersion) theme=$(ConvertTo-SafeVersionToken $CurrentVersion)`n"
+        [System.IO.File]::AppendAllText($AutoHealLog, $text, $utf8NoBom)
+    } catch { }
+}
+
+# Unhandled terminating errors during auto-heal also log a single ERROR; break keeps the default termination and exit code.
+trap {
+    Write-AutoHealLog -Result 'ERROR' -Detail $_.Exception.Message
+    break
+}
 
 function Get-Sha256Hex([string]$Path) {
     $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -64,6 +134,54 @@ function Remove-ScheduledTaskIfExists([string]$TaskName) {
     }
     return $false
 }
+
+# Returns $null when the task does not exist or cannot be queried.
+function Get-ScheduledTaskXml([string]$TaskName) {
+    $q = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Query', '/TN', $TaskName, '/XML')
+    if ($q.ExitCode -ne 0 -or -not $q.Stdout) { return $null }
+    return $q.Stdout
+}
+
+#region AutoHealTaskTarget
+# Self-contained (no script globals): tests/test-asar-patcher.mjs extracts this region and runs it on fake task XML.
+# Returns the -File script of the task's Exec action, or $null when the XML cannot be read.
+function Get-AutoHealTaskScriptPath {
+    param([string]$TaskXml)
+    if (-not $TaskXml) { return $null }
+    $doc = New-Object System.Xml.XmlDocument
+    $doc.XmlResolver = $null
+    try {
+        $doc.LoadXml((($TaskXml.TrimStart([char]0xFEFF)) -replace '^\s*<\?xml[^>]*\?>', ''))
+    } catch {
+        return $null
+    }
+    foreach ($exec in @($doc.GetElementsByTagName('Exec'))) {
+        foreach ($child in @($exec.ChildNodes)) {
+            if ($child.LocalName -ne 'Arguments') { continue }
+            $m = [regex]::Match([string]$child.InnerText, '(?i)(?:^|\s)-File\s+(?:"([^"]+)"|(\S+))')
+            if ($m.Success) {
+                if ($m.Groups[1].Success) { return $m.Groups[1].Value }
+                return $m.Groups[2].Value
+            }
+        }
+    }
+    return $null
+}
+
+# True only when the task runs exactly the engine's install.ps1 (Windows paths compare case-insensitively).
+function Test-AutoHealTaskTargetsEngine {
+    param([string]$TaskXml, [string]$EngineScript)
+    $target = Get-AutoHealTaskScriptPath -TaskXml $TaskXml
+    if (-not $target -or -not $EngineScript) { return $false }
+    try {
+        $actual = [System.IO.Path]::GetFullPath($target)
+        $expected = [System.IO.Path]::GetFullPath($EngineScript)
+    } catch {
+        return $false
+    }
+    return [string]::Equals($actual, $expected, [System.StringComparison]::OrdinalIgnoreCase)
+}
+#endregion AutoHealTaskTarget
 
 if (-not (Test-Path -LiteralPath $ManifestPath)) {
     Die "缺少清单文件 manifest.json —— 请在完整的主题包目录内运行本脚本。"
@@ -418,51 +536,185 @@ if ($locations.Count -eq 0) {
 }
 $ResDir           = $locations[0]
 $AsarPath         = Join-Path $ResDir 'app.asar'
-$UserDataDir      = if ($env:AG_USER_DATA_DIR) { $env:AG_USER_DATA_DIR } else { Join-Path $env:APPDATA 'Antigravity' }
 $BackupDir        = if ($env:AG_BACKUP_DIR) { $env:AG_BACKUP_DIR } else { Join-Path $UserDataDir 'custom-theme-backup' }
 $BackupPath       = Join-Path $BackupDir 'app.asar.stock'
 $BackupMetaPath   = "$BackupPath.json"
 $LegacyBackupPath = Join-Path $ResDir 'app.asar.stock-backup'
-$AutoHealLog      = Join-Path $UserDataDir 'custom-theme-autoheal.log'
 $ThemeDirs        = @(
     (Join-Path $ResDir 'custom-theme'),
     (Join-Path $UserDataDir 'custom-theme')
 )
 $IsSandbox = Test-IsSandboxPath $ResDir
+# Sandbox clients (%TEMP%) leave the real engine dir alone unless a test redirects it with AG_ENGINE_DIR;
+# real scheduled tasks are never touched from a sandbox.
+$EngineOpsAllowed = (-not $IsSandbox) -or [bool]$env:AG_ENGINE_DIR
 
-function Write-AutoHealLog([string]$Message) {
+# ---------- Auto-heal engine dir (sibling temp dir -> verify -> swap) ----------
+function Test-EngineDirIsOurs {
+    if (-not (Test-Path -LiteralPath $EngineDir -PathType Container)) { return $false }
+    $item = Get-Item -LiteralPath $EngineDir -Force
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $false }
+    if (Test-Path -LiteralPath (Join-Path $EngineDir $EngineMarker) -PathType Leaf) { return $true }
+    return (@(Get-ChildItem -LiteralPath $EngineDir -Force).Count -eq 0)
+}
+
+# Skipped when this script already runs from the engine dir; throws on failure and keeps the old engine dir.
+function Sync-EngineDir {
+    $engineFull = [System.IO.Path]::GetFullPath($EngineDir).TrimEnd('\')
+    $scriptFull = [System.IO.Path]::GetFullPath($ScriptDir).TrimEnd('\')
+    if ([string]::Equals($engineFull, $scriptFull, [System.StringComparison]::OrdinalIgnoreCase)) { return }
+    if ((Test-Path -LiteralPath $engineFull) -and -not (Test-EngineDirIsOurs)) {
+        throw "引擎目录已存在且不是本主题创建的：$engineFull"
+    }
+    $parent = Split-Path -Parent $engineFull
+    $leaf = Split-Path -Leaf $engineFull
+    $suffix = [System.Guid]::NewGuid().ToString('N').Substring(0, 8)
+    $tmp = Join-Path $parent ".$leaf.tmp-$suffix"
+    $old = Join-Path $parent ".$leaf.old-$suffix"
+    if (-not (Test-Path -LiteralPath $parent)) { [void][System.IO.Directory]::CreateDirectory($parent) }
     try {
-        if (-not (Test-Path -LiteralPath $UserDataDir)) {
-            New-Item -ItemType Directory -Path $UserDataDir -Force | Out-Null
+        [void][System.IO.Directory]::CreateDirectory((Join-Path $tmp 'core'))
+        [void][System.IO.Directory]::CreateDirectory((Join-Path $tmp 'dist\runtime'))
+        foreach ($rel in $EngineFiles) {
+            Copy-Item -LiteralPath (Join-Path $ScriptDir $rel) -Destination (Join-Path $tmp $rel) -Force
         }
-        if (Test-Path -LiteralPath $AutoHealLog) {
-            $item = Get-Item -LiteralPath $AutoHealLog -ErrorAction SilentlyContinue
-            if ($item -and $item.Length -gt 262144) {
-                $tail = @(Get-Content -LiteralPath $AutoHealLog -Tail 200 -Encoding UTF8 -ErrorAction SilentlyContinue)
-                Set-Content -LiteralPath $AutoHealLog -Value $tail -Encoding UTF8 -ErrorAction SilentlyContinue
-            }
+        foreach ($f in $Payloads) {
+            $src = Resolve-PayloadFile $f
+            if (-not $src) { throw "缺少主题文件 $f" }
+            Copy-Item -LiteralPath $src -Destination (Join-Path $tmp (Join-Path 'dist\runtime' $f)) -Force
         }
-        $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
-        Add-Content -LiteralPath $AutoHealLog -Value "[$ts] $Message" -Encoding UTF8 -ErrorAction SilentlyContinue
-    } catch { }
+        $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
+        [System.IO.File]::WriteAllText((Join-Path $tmp $EngineMarker), "$CurrentVersion`n", $utf8NoBom)
+        $expected = @($EngineFiles) + @($Payloads | ForEach-Object { Join-Path 'dist\runtime' $_ })
+        foreach ($rel in $expected) {
+            if (-not (Test-Path -LiteralPath (Join-Path $tmp $rel) -PathType Leaf)) { throw "引擎目录副本缺少 $rel" }
+        }
+        $hadOld = Test-Path -LiteralPath $engineFull
+        if ($hadOld) { [System.IO.Directory]::Move($engineFull, $old) }
+        try {
+            [System.IO.Directory]::Move($tmp, $engineFull)
+        } catch {
+            if ($hadOld) { try { [System.IO.Directory]::Move($old, $engineFull) } catch { } }
+            throw
+        }
+        if ($hadOld) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    Ok "已同步自动修复引擎目录 -> $engineFull"
+}
+
+function Remove-EngineDir {
+    if (-not (Test-Path -LiteralPath $EngineDir)) { return $false }
+    if (-not (Test-EngineDirIsOurs)) {
+        Warn "引擎目录不是本主题创建的，已跳过删除：$EngineDir"
+        return $false
+    }
+    try {
+        Remove-Item -LiteralPath $EngineDir -Recurse -Force
+    } catch {
+        Warn "删除自动修复引擎目录失败（$($_.Exception.Message)）：$EngineDir"
+        return $false
+    }
+    if (-not $env:AG_ENGINE_DIR) {
+        $engineParent = Split-Path -Parent $EngineDir
+        if ((Test-Path -LiteralPath $engineParent) -and (@(Get-ChildItem -LiteralPath $engineParent -Force).Count -eq 0)) {
+            Remove-Item -LiteralPath $engineParent -Force -ErrorAction SilentlyContinue
+        }
+    }
+    return $true
+}
+
+# ---------- Auto-heal scheduled tasks: the command always runs the engine's install.ps1 ----------
+function Register-AutoHealTasks {
+    $taskCmd = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$EngineScript`" -AutoHeal"
+    if ($AppPath) {
+        # Drop trailing slashes: in "C:\dir\" the \" would be parsed as an escaped quote.
+        $cleanAppPath = $AppPath.Trim().Trim('"').TrimEnd('\', '/')
+        $taskCmd += " -AppPath `"$cleanAppPath`""
+    }
+    $crt = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Create', '/F', '/SC', 'ONLOGON', '/TN', $AutoHealTaskName, '/TR', $taskCmd)
+    if ($crt.ExitCode -ne 0) {
+        throw "创建计划任务失败：$($crt.Stderr) $($crt.Stdout)"
+    }
+    $crtPeriodic = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Create', '/F', '/SC', 'HOURLY', '/MO', '4', '/TN', $AutoHealPeriodicTask, '/TR', $taskCmd)
+    if ($crtPeriodic.ExitCode -ne 0) {
+        Warn "每 4 小时定时自愈任务创建失败（已保留登录触发任务）：$($crtPeriodic.Stderr) $($crtPeriodic.Stdout)"
+    }
+}
+
+# Every install repoints tasks that do not run the engine copy and drops the legacy task name;
+# it never creates tasks nobody enabled.
+function Update-AutoHealTasks {
+    $needRegister = $false
+    foreach ($name in @($AutoHealTaskName, $AutoHealPeriodicTask)) {
+        $xml = Get-ScheduledTaskXml $name
+        if ($xml -and -not (Test-AutoHealTaskTargetsEngine -TaskXml $xml -EngineScript $EngineScript)) { $needRegister = $true }
+    }
+    $hasLegacy = ($null -ne (Get-ScheduledTaskXml $LegacyAutoHealTask))
+    if (-not $needRegister -and -not $hasLegacy) { return }
+    try {
+        Register-AutoHealTasks
+        Ok "自动修复计划任务已改为运行引擎目录中的脚本 ($EngineScript)"
+    } catch {
+        Warn "改写自动修复计划任务失败（$($_.Exception.Message)），请运行 install.ps1 -EnableAutoHeal 重试。"
+        return
+    }
+    if ($hasLegacy -and (Remove-ScheduledTaskIfExists $LegacyAutoHealTask)) {
+        Ok "已清理旧版计划任务 ($LegacyAutoHealTask)"
+    }
+}
+
+# After a successful install and after -Update: sync the engine dir, then fix the tasks (never from a sandbox).
+function Update-EngineAndTasks {
+    if (-not $EngineOpsAllowed) { return }
+    try {
+        Sync-EngineDir
+    } catch {
+        Warn "同步自动修复引擎目录失败（$($_.Exception.Message)），已保留原有引擎目录与计划任务。"
+        return
+    }
+    if (-not $IsSandbox) { Update-AutoHealTasks }
+}
+
+# ---------- Read-only doctor report: tasks, their target script, last result, last 5 log lines ----------
+function Write-AutoHealDoctorReport {
+    Write-Host '--- Auto-Heal Status ---'
+    $engineState = if (Test-Path -LiteralPath $EngineScript -PathType Leaf) { 'install.ps1 present' } else { 'install.ps1 missing' }
+    Write-Host ("{0,-15}: {1} ({2})" -f 'Engine Dir', $EngineDir, $engineState)
+    foreach ($name in @($AutoHealTaskName, $AutoHealPeriodicTask, $LegacyAutoHealTask)) {
+        $xml = Get-ScheduledTaskXml $name
+        if (-not $xml) {
+            Write-Host ("{0,-15}: {1} (not installed)" -f 'Task', $name)
+            continue
+        }
+        Write-Host ("{0,-15}: {1} (installed)" -f 'Task', $name)
+        $target = Get-AutoHealTaskScriptPath -TaskXml $xml
+        if ($target) {
+            $targetState = if (Test-Path -LiteralPath $target -PathType Leaf) { 'exists' } else { 'missing' }
+            Write-Host ("{0,-15}: {1} ({2})" -f '  Script', $target, $targetState)
+        } else {
+            Write-Host ("{0,-15}: <unreadable task action>" -f '  Script')
+        }
+        $lastResult = 'unavailable'
+        try {
+            $taskInfo = Get-ScheduledTaskInfo -TaskName $name -ErrorAction Stop
+            $lastResult = '{0} (0x{0:X8})' -f [int64]$taskInfo.LastTaskResult
+        } catch { }
+        Write-Host ("{0,-15}: {1}" -f '  Last Result', $lastResult)
+    }
+    if (Test-Path -LiteralPath $AutoHealLog -PathType Leaf) {
+        Write-Host ("{0,-15}: {1} (last 5 lines)" -f 'Auto-Heal Log', $AutoHealLog)
+        foreach ($line in @(Get-Content -LiteralPath $AutoHealLog -Tail 5 -Encoding UTF8)) {
+            Write-Host "    $line"
+        }
+    } else {
+        Write-Host ("{0,-15}: {1} (not found)" -f 'Auto-Heal Log', $AutoHealLog)
+    }
+    Write-Host '------------------------'
 }
 
 # ---------- 原厂备份元数据 (app.asar.stock.json) 与卸载判定辅助函数 ----------
-# 只接受由 [0-9A-Za-z.+-] 组成的版本号，其他值记为 unknown（写入 JSON 时无需转义）
-function ConvertTo-SafeVersionToken([string]$Value) {
-    if ($Value -cmatch '^[0-9A-Za-z.+-]+\z') { return $Value }
-    return 'unknown'
-}
-
-function Get-HostVersion {
-    $appExe = Join-Path (Split-Path -Parent $ResDir) 'Antigravity.exe'
-    $ver = ''
-    if (Test-Path -LiteralPath $appExe -PathType Leaf) {
-        try { $ver = [string]((Get-Item -LiteralPath $appExe).VersionInfo.ProductVersion) } catch { $ver = '' }
-    }
-    return (ConvertTo-SafeVersionToken ($ver.Trim()))
-}
-
 function Write-StockBackupMetadata {
     $tmpMeta = "$BackupMetaPath.tmp"
     try {
@@ -580,30 +832,37 @@ if ($Doctor) {
     $res = Invoke-AsarEngine -Runtime $Runtime -Action 'doctor' -TargetAsar $AsarPath
     if ($res.Stdout) { Write-Host $res.Stdout }
     if ($res.Stderr) { Write-Host $res.Stderr -ForegroundColor Yellow }
+    # The exit code still comes from the engine doctor alone.
+    try { Write-AutoHealDoctorReport } catch { Warn "自动修复状态读取失败：$($_.Exception.Message)" }
     exit $res.ExitCode
 }
 
 # ---------- 启用宿主升级自动恢复 (-EnableAutoHeal) ----------
 if ($EnableAutoHeal) {
+    if ($EngineOpsAllowed) {
+        try {
+            Sync-EngineDir
+        } catch {
+            Die "同步自动修复引擎目录失败：$($_.Exception.Message)"
+        }
+    }
     if ($IsSandbox) {
         Ok "沙盒测试模式：跳过真实计划任务创建。"
         exit 0
     }
-    $scriptPath = $MyInvocation.MyCommand.Path
-    $taskCmd = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$scriptPath`" -AutoHeal"
-    if ($AppPath) { $taskCmd += " -AppPath `"$AppPath`"" }
-    $crt = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Create', '/F', '/SC', 'ONLOGON', '/TN', $AutoHealTaskName, '/TR', $taskCmd)
-    if ($crt.ExitCode -ne 0) {
-        Die "创建计划任务失败：$($crt.Stderr) $($crt.Stdout)"
+    if (-not (Test-Path -LiteralPath $EngineScript -PathType Leaf)) {
+        Die "引擎目录中缺少 install.ps1 ($EngineScript)，已取消启用自动修复。"
     }
-    $crtPeriodic = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Create', '/F', '/SC', 'HOURLY', '/MO', '4', '/TN', $AutoHealPeriodicTask, '/TR', $taskCmd)
-    if ($crtPeriodic.ExitCode -ne 0) {
-        Warn "每 4 小时定时自愈任务创建失败（已保留登录触发任务）：$($crtPeriodic.Stderr) $($crtPeriodic.Stdout)"
+    try {
+        Register-AutoHealTasks
+    } catch {
+        Die $_.Exception.Message
     }
     if (Remove-ScheduledTaskIfExists $LegacyAutoHealTask) {
         Ok "已清理旧版计划任务 ($LegacyAutoHealTask)"
     }
     Ok "已启用宿主升级自动恢复计划任务 ($AutoHealTaskName 登录触发 + $AutoHealPeriodicTask 每 4 小时巡检)"
+    Write-Host "    引擎脚本：$EngineScript" -ForegroundColor Gray
     Write-Host "    停用命令：powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -DisableAutoHeal" -ForegroundColor Gray
     exit 0
 }
@@ -611,26 +870,51 @@ if ($EnableAutoHeal) {
 # ---------- 静默自愈模式 (-AutoHeal) ----------
 if ($AutoHeal) {
     $NonInteractive = $true
-    $ahCheck = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
+    # A host update may still be writing app.asar: inspect up to 3 times before concluding.
+    $retryDelay = 10
+    if ($env:AG_AUTOHEAL_RETRY_DELAY -match '^\d+$') { $retryDelay = [int]$env:AG_AUTOHEAL_RETRY_DELAY }
+    $ahCheck = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $ahCheck = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
+        if ($ahCheck.ExitCode -eq 0) { break }
+        $reason = if ($ahCheck.ExitCode -eq 2) { '未找到注入锚点' } else { '无法解析 app.asar' }
+        if ($attempt -lt 3) {
+            Warn "$reason (inspect $attempt/3)，宿主可能仍在写入 app.asar，$retryDelay 秒后重试..."
+            Start-Sleep -Seconds $retryDelay
+        } else {
+            Warn "$reason (inspect $attempt/3)，已停止重试。"
+        }
+    }
     if ($ahCheck.ExitCode -eq 0 -and $ahCheck.Stdout -eq $ExpectedPatchState) {
+        Write-AutoHealLog -Result 'OK'
         exit 0
     }
     if ($ahCheck.ExitCode -eq 2) {
-        Write-AutoHealLog "ANCHOR_MISSING: Antigravity upgraded and anchor changed; run install.ps1 -Update"
+        Write-AutoHealLog -Result 'ANCHOR_MISSING'
         Warn "检测到 Antigravity 已升级且注入锚点发生变化，已安全跳过自动恢复。请运行 install.ps1 -Update 更新主题包。"
         exit 2
     }
     if ($ahCheck.ExitCode -ne 0) {
-        Write-AutoHealLog "ERROR: inspect failed: $($ahCheck.Stderr)"
         Die "自愈检测异常：$($ahCheck.Stderr)"
     }
     $runningAh = @(Get-RunningClientProcesses -ResourcesDir $ResDir)
     if ($runningAh.Count -gt 0 -or (-not (Wait-FileUnlocked -FilePath $AsarPath -TimeoutMs 1500))) {
-        Write-AutoHealLog "DEFERRED: Antigravity running or app.asar locked ($($ahCheck.Stdout)); waiting for next logon/idle cycle"
+        Write-AutoHealLog -Result 'DEFERRED' -Detail "Antigravity 正在运行或 app.asar 被占用 ($($ahCheck.Stdout))，等待下次登录或定时巡检"
         Info "检测到 Antigravity 正在运行，已记录日志并延后至下次登录或空闲周期自动恢复。"
         exit 0
     }
-    Write-AutoHealLog "HEALING: restoring theme injection ($($ahCheck.Stdout))"
+    # Probe with a real file before writing the app dir: permission bits do not reveal a denied write.
+    $probePath = Join-Path $ResDir (".agt-write-probe-$PID.tmp")
+    try {
+        [System.IO.File]::WriteAllBytes($probePath, [byte[]]@())
+        Remove-Item -LiteralPath $probePath -Force
+    } catch {
+        $probeError = $_.Exception.Message
+        if (Test-Path -LiteralPath $probePath) { Remove-Item -LiteralPath $probePath -Force -ErrorAction SilentlyContinue }
+        Write-AutoHealLog -Result 'PERMISSION_DENIED' -Detail "无法写入 $ResDir（$probeError），请以管理员身份运行 install.bat 重新安装"
+        Warn "自动恢复无法写入 $ResDir，已保持 app.asar 不变。请右键 install.bat 选择「以管理员身份运行」重新安装。"
+        exit 3
+    }
     Info "检测到宿主升级覆盖了 app.asar ($($ahCheck.Stdout))，正在静默恢复主题注入..."
 }
 
@@ -679,6 +963,8 @@ if ($Update) {
             if ($ap.ExitCode -ne 0) {
                 Die "热更新文件同步失败：$($ap.Stderr)"
             }
+            # The update lands next to this script first; syncing the engine makes auto-heal use it too.
+            Update-EngineAndTasks
             Ok "热更新完成：$CurrentVersion -> $($dlObj.remoteTag)！在 Antigravity 窗口按 Ctrl + R 即可秒级生效。"
             exit 0
         } else {
@@ -888,6 +1174,10 @@ if ($Uninstall) {
             Ok "已清理旧版计划任务 ($LegacyAutoHealTask)"
         }
     }
+    # Delete the engine dir only after the tasks, so no task is left pointing at a missing script.
+    if ($EngineOpsAllowed -and (Remove-EngineDir)) {
+        Ok "已删除自动修复引擎目录 $EngineDir"
+    }
     Write-Host "`n卸载完成。重启 Antigravity 即恢复原版外观。"
     exit 0
 }
@@ -962,12 +1252,6 @@ foreach ($d in $ThemeDirs) {
 }
 Ok ("主题文件已安装到 {0} 个位置" -f $ThemeDirs.Count)
 
-if (-not $IsSandbox) {
-    if (Remove-ScheduledTaskIfExists $LegacyAutoHealTask) {
-        Ok "已清理旧版计划任务 ($LegacyAutoHealTask)"
-    }
-}
-
 # ---------- 安装流程：4) 注入跨平台 Hook ----------
 $TmpPath = "$AsarPath.tmp"
 if (Test-Path -LiteralPath $TmpPath) { Remove-Item -LiteralPath $TmpPath -Force }
@@ -1015,6 +1299,13 @@ if ($finalVerify.ExitCode -ne 0) {
     Die "自检失败：$($finalVerify.Stderr)（已尝试回滚，可运行 uninstall.bat 后重试）"
 }
 Ok "自检通过：钩子已注入且整包与分块 integrity 一致"
+
+# ---------- Install step 6: refresh the engine dir and repoint auto-heal tasks at it ----------
+# Auto-heal itself never syncs: it may run from an old extracted folder and would downgrade the engine.
+if (-not $AutoHealMode) {
+    Update-EngineAndTasks
+}
+Write-AutoHealLog -Result 'HEALED'
 
 Write-Host ""
 Write-Host "================ 安装完成 ================" -ForegroundColor Cyan
