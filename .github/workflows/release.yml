@@ -529,6 +529,7 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      attestations: write
     steps:
       - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -536,9 +537,52 @@ jobs:
           name: release-artifacts
           path: artifacts
 
+      - name: Check out only the zero-dependency signer and the release manifest
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: signer
+          persist-credentials: false
+          ref: ${{ (github.event_name == 'workflow_dispatch' && inputs.replay_version != '') && format('refs/tags/v{0}', inputs.replay_version) || '' }}
+          sparse-checkout: |
+            scripts/sign-release.mjs
+            manifest.json
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Node.js 24.22.3 (signing; bundles npm 11.19.1 for npm trusted publishing)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+
       - name: Verify artifact checksums
         working-directory: artifacts/release
         run: sha256sum -c SHA256SUMS.txt
+
+      - name: Check that the desktop bundles ship the release commit's manifest.json
+        # The build job runs dependency code. Without this check it could add its own key to
+        # releaseSigningKeys inside a bundle, and that bundle would then be signed below.
+        run: |
+          for zip in artifacts/release/*-macos.zip artifacts/release/*-windows.zip; do
+            if ! unzip -p "$zip" manifest.json | cmp -s - signer/manifest.json; then
+              echo "::error::manifest.json in $(basename "$zip") differs from the release commit's manifest.json"
+              exit 1
+            fi
+            echo "$(basename "$zip"): manifest.json matches the release commit"
+          done
+
+      - name: Sign SHA256SUMS.txt (Ed25519, self-checked against releaseSigningKeys)
+        if: ${{ (github.event_name == 'push' && needs.prepare.outputs.needs_github_release == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'github')) }}
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          node signer/scripts/sign-release.mjs sign artifacts/release/SHA256SUMS.txt --manifest signer/manifest.json
+          node signer/scripts/sign-release.mjs verify artifacts/release/SHA256SUMS.txt --manifest signer/manifest.json
+
+      - name: Attest build provenance for release archives and the npm tarball
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            artifacts/release/*.zip
+            artifacts/npm-pack/*.tgz
 
       - name: Create GitHub Release as a draft, upload assets, then publish
         if: ${{ (github.event_name == 'push' && needs.prepare.outputs.needs_github_release == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'github')) }}
@@ -564,12 +608,6 @@ jobs:
             gh release upload "$TAG" artifacts/release/*
           fi
           gh release edit "$TAG" --draft=false --title "Antigravity Theme ${TAG}" --notes-file "$NOTES"
-
-      - name: Setup Node.js 24.22.3 (bundles npm 11.19.1 for npm trusted publishing)
-        if: ${{ (github.event_name == 'push' && needs.prepare.outputs.needs_npm_publish == 'true' && vars.NPM_PUBLISH_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'npm')) }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24.22.3
 
       - name: Publish npm package with provenance (OIDC trusted publishing, pinned npm)
         if: ${{ (github.event_name == 'push' && needs.prepare.outputs.needs_npm_publish == 'true' && vars.NPM_PUBLISH_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'npm')) }}

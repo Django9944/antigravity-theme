@@ -99,6 +99,26 @@ Try every variant, toggle Aurora mesh backdrops, test `#FFFFFF` / `#000000` wors
 | `antigravity-theme-v<ver>-macos.zip` | macOS desktop users | `install.sh`, `*.command`, `manifest.json`, `core/{package.json,asar-patcher.js,updater.js}`, `dist/runtime/` |
 | `antigravity-theme-v<ver>-windows.zip` | Windows desktop users | `install.ps1`, `*.bat`, `manifest.json`, `core/{package.json,asar-patcher.js,updater.js}`, `dist/runtime/` |
 | `SHA256SUMS.txt` | All users & updater | Unified SHA-256 checksums covering all three release archives |
+| `SHA256SUMS.txt.sig` | Anyone verifying a download | Ed25519 signature over the exact bytes of `SHA256SUMS.txt` (one line of base64) |
+
+### Verifying a Download
+
+Signed releases ship `SHA256SUMS.txt.sig`, and every ZIP and the npm tarball has a GitHub build provenance attestation. The public keys are listed in [`SECURITY.md`](./SECURITY.md#release-signing-keys) and in `releaseSigningKeys` of the repository's [`manifest.json`](./manifest.json). Take the key from the repository, not from the archive you are checking. Run these in the folder with the downloaded files:
+
+```bash
+# 1) Signature (Node.js 18+); replace <publicKey> with the base64 key from SECURITY.md
+node -e 'const c=require("crypto"),f=require("fs");const k=c.createPublicKey({key:Buffer.from(process.argv[1],"base64"),format:"der",type:"spki"});const s=Buffer.from(f.readFileSync("SHA256SUMS.txt.sig","utf8").trim(),"base64");const ok=c.verify(null,f.readFileSync("SHA256SUMS.txt"),k,s);console.log(ok?"OK":"BAD");if(!ok)process.exitCode=1' '<publicKey>'
+
+# 2) Checksums of the archives you downloaded
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing    # Linux: sha256sum -c SHA256SUMS.txt --ignore-missing
+
+# 3) Build provenance (GitHub CLI)
+gh attestation verify antigravity-theme-v<ver>-macos.zip --repo Django9944/antigravity-theme
+```
+
+OpenSSL 3 works too (macOS ships LibreSSL, which lacks Ed25519; use `brew install openssl@3`). Save the PEM key from `SECURITY.md` as `release-signing.pub.pem`, then run `base64 -d < SHA256SUMS.txt.sig > sig.bin && openssl pkeyutl -verify -pubin -inkey release-signing.pub.pem -rawin -in SHA256SUMS.txt -sigfile sig.bin`.
+
+The updater checks `SHA256SUMS.txt` but does not require the signature yet; see [`SECURITY.md`](./SECURITY.md#release-signing-keys).
 
 - **NPM Package**: [`@django9944/antigravity-theme`](https://www.npmjs.com/package/@django9944/antigravity-theme) (`pnpm add @django9944/antigravity-theme`)
 - **NPM Manifest Index**: [`dist/manifest.json`](./dist/manifest.json) (`@django9944/antigravity-theme/manifest.json`)

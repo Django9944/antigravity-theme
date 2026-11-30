@@ -99,6 +99,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 | `antigravity-theme-v<ver>-macos.zip` | macOS 桌面用户 | `install.sh`、`*.command`、`manifest.json`、`core/{package.json,asar-patcher.js,updater.js}`、`dist/runtime/` |
 | `antigravity-theme-v<ver>-windows.zip` | Windows 桌面用户 | `install.ps1`、`*.bat`、`manifest.json`、`core/{package.json,asar-patcher.js,updater.js}`、`dist/runtime/` |
 | `SHA256SUMS.txt` | 全局完整性校验 | 统一收录以上 3 个 ZIP 压缩包的 SHA-256 哈希值 |
+| `SHA256SUMS.txt.sig` | 需要核验下载的用户 | 对 `SHA256SUMS.txt` 原始字节的 Ed25519 签名（一行 base64） |
+
+### 核验下载文件
+
+带签名的版本会附带 `SHA256SUMS.txt.sig`，每个 ZIP 和 npm 包还有 GitHub 构建来源证明。公钥列在 [`SECURITY.md`](./SECURITY.md#release-signing-keys) 和仓库 [`manifest.json`](./manifest.json) 的 `releaseSigningKeys` 中。请从仓库获取公钥，不要用待核验压缩包里的公钥。在下载文件所在的目录运行：
+
+```bash
+# 1) 验证签名（Node.js 18+），把 <publicKey> 换成 SECURITY.md 中的 base64 公钥
+node -e 'const c=require("crypto"),f=require("fs");const k=c.createPublicKey({key:Buffer.from(process.argv[1],"base64"),format:"der",type:"spki"});const s=Buffer.from(f.readFileSync("SHA256SUMS.txt.sig","utf8").trim(),"base64");const ok=c.verify(null,f.readFileSync("SHA256SUMS.txt"),k,s);console.log(ok?"OK":"BAD");if(!ok)process.exitCode=1' '<publicKey>'
+
+# 2) 核对已下载压缩包的校验和
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing    # Linux：sha256sum -c SHA256SUMS.txt --ignore-missing
+
+# 3) 查看构建来源证明（GitHub CLI）
+gh attestation verify antigravity-theme-v<ver>-macos.zip --repo Django9944/antigravity-theme
+```
+
+也可以用 OpenSSL 3（macOS 自带的是 LibreSSL，不支持 Ed25519，可用 `brew install openssl@3` 安装）。把 `SECURITY.md` 中的 PEM 公钥保存为 `release-signing.pub.pem`，然后运行 `base64 -d < SHA256SUMS.txt.sig > sig.bin && openssl pkeyutl -verify -pubin -inkey release-signing.pub.pem -rawin -in SHA256SUMS.txt -sigfile sig.bin`。
+
+更新器目前会核对 `SHA256SUMS.txt`，但还不强制要求签名，详见 [`SECURITY.md`](./SECURITY.md#release-signing-keys)。
 
 - **NPM 包主页**：[`@django9944/antigravity-theme`](https://www.npmjs.com/package/@django9944/antigravity-theme)（`pnpm add @django9944/antigravity-theme`）
 - **NPM 索引清单**：[`dist/manifest.json`](./dist/manifest.json)（`@django9944/antigravity-theme/manifest.json`）

@@ -15,6 +15,13 @@
     "current.css",
     "current.js"
   ],
+  "releaseSigningKeys": [
+    {
+      "algorithm": "ed25519",
+      "id": "2026-11",
+      "publicKey": "MCowBQYDK2VwAyEA7GpP1ZNjErQcT1ZeEXgtIuM4YzqjnwAPZHqMnm88IS4="
+    }
+  ],
   "repo": "Django9944/antigravity-theme",
   "verifiedHostVersion": "2.36.0",
   "version": "v0.2.6"

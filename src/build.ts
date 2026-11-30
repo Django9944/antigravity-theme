@@ -8,6 +8,7 @@ import { emitMermaidTheme } from './adapters/mermaid.js';
 import { emitDesktopRuntimeBundle } from './adapters/runtime-bundle.js';
 import { serializeDeterministicJson } from './core/json.js';
 import type { SemanticIR } from './core/types.js';
+import { RELEASE_SIGNING_KEYS } from './release-signing-keys.js';
 import { resolveSemanticIR } from './tokens/semantic.js';
 import { THEME_FAMILIES, VARIANTS } from './variants.js';
 
@@ -148,6 +149,7 @@ export function buildAllThemes(): void {
         'void\\s+(?:loadHubWindowUrl\\s*\\(\\s*win\\s*,[^;]*|win\\.loadURL\\s*\\([^;]*)\\)\\s*;',
       payloadDir: 'dist/runtime',
       payloads: ['current.css', 'current.js'],
+      releaseSigningKeys: RELEASE_SIGNING_KEYS,
     };
     writeFileSync(rootManifestPath, serializeDeterministicJson(rootDesktopManifest), 'utf8');
 
