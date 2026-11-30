@@ -1,17 +1,22 @@
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyUpstreamBaselineUpdate,
   diffUpstreamState,
@@ -19,7 +24,7 @@ import {
   extractHostCssVariables,
   type UpstreamBaseline,
 } from '../scripts/check-upstream-app.js';
-import { packRelease } from '../scripts/pack-release.js';
+import { packRelease, resolveSourceDateEpoch } from '../scripts/pack-release.js';
 import { createPreviewServer, parsePort } from '../scripts/serve-preview.js';
 import {
   generateReleaseNotes,
@@ -40,6 +45,8 @@ function makeTempDir(prefix: string): string {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     rmSync(dir, { recursive: true, force: true });
@@ -208,7 +215,114 @@ describe('Release Notes & README Iteration Sync', () => {
   });
 });
 
+const ZIP_AVAILABLE = !spawnSync('zip', ['-v'], { stdio: 'ignore' }).error;
+/** 2026-01-01T00:00:00Z: an even second, so the 2-second MS-DOS clock in ZIP stores it exactly. */
+const FIXED_SOURCE_DATE_EPOCH = 1767225600;
+const DESKTOP_SHARED_ENTRIES = [
+  'manifest.json',
+  'core/package.json',
+  'core/asar-patcher.js',
+  'core/updater.js',
+  'dist/runtime/current.css',
+  'dist/runtime/current.js',
+  'LICENSE',
+  'README.md',
+  'README.zh-CN.md',
+];
+const MACOS_ARCHIVE_ENTRIES = [
+  ...DESKTOP_SHARED_ENTRIES,
+  'install.sh',
+  'install.command',
+  'uninstall.command',
+  '检查更新.command',
+];
+const WINDOWS_ARCHIVE_ENTRIES = [
+  ...DESKTOP_SHARED_ENTRIES,
+  'install.ps1',
+  'install.bat',
+  'uninstall.bat',
+  '检查更新.bat',
+];
+
+function byCodeUnit(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function listFilesPosix(dir: string, prefix = ''): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory()
+      ? listFilesPosix(join(dir, entry.name), `${prefix}${entry.name}/`)
+      : [`${prefix}${entry.name}`],
+  );
+}
+
+interface ZipCentralEntry {
+  readonly name: string;
+  readonly flags: number;
+  readonly dosDate: number;
+  readonly dosTime: number;
+  readonly extraLength: number;
+  readonly mode: number;
+}
+
+/** Reads the ZIP central directory directly, so the checks do not depend on the local unzip build. */
+function readZipEntries(zipPath: string): ZipCentralEntry[] {
+  const buf = readFileSync(zipPath);
+  let eocd = buf.length - 22;
+  while (eocd >= 0 && buf.readUInt32LE(eocd) !== 0x06054b50) eocd--;
+  if (eocd < 0) throw new Error(`No end of central directory record in ${zipPath}`);
+  const entries: ZipCentralEntry[] = [];
+  let offset = buf.readUInt32LE(eocd + 16);
+  for (let remaining = buf.readUInt16LE(eocd + 10); remaining > 0; remaining--) {
+    if (buf.readUInt32LE(offset) !== 0x02014b50) {
+      throw new Error(`Bad central directory header at ${offset} in ${zipPath}`);
+    }
+    const nameLength = buf.readUInt16LE(offset + 28);
+    const extraLength = buf.readUInt16LE(offset + 30);
+    const commentLength = buf.readUInt16LE(offset + 32);
+    entries.push({
+      name: buf.toString('utf8', offset + 46, offset + 46 + nameLength),
+      flags: buf.readUInt16LE(offset + 8),
+      dosTime: buf.readUInt16LE(offset + 12),
+      dosDate: buf.readUInt16LE(offset + 14),
+      extraLength,
+      mode: buf.readUInt32LE(offset + 38) >>> 16,
+    });
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
+function toDosDateTime(epochSeconds: number): { dosDate: number; dosTime: number } {
+  const d = new Date(epochSeconds * 1000);
+  return {
+    dosDate: ((d.getUTCFullYear() - 1980) << 9) | ((d.getUTCMonth() + 1) << 5) | d.getUTCDate(),
+    dosTime: (d.getUTCHours() << 11) | (d.getUTCMinutes() << 5) | (d.getUTCSeconds() >> 1),
+  };
+}
+
+/** Environment for fixture git commands: drops inherited GIT_* variables so they never touch another repo. */
+function gitFixtureEnv(commitTime: number): NodeJS.ProcessEnv {
+  const inherited = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
+  );
+  return {
+    ...inherited,
+    GIT_AUTHOR_NAME: 'Fixture',
+    GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Fixture',
+    GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+    GIT_AUTHOR_DATE: `${commitTime} +0000`,
+    GIT_COMMITTER_DATE: `${commitTime} +0000`,
+  };
+}
+
 describe('packRelease Purity & Version Enforcement', () => {
+  beforeEach(() => {
+    // Staged workspaces are not git checkouts, so pin the archive timestamp explicitly.
+    vi.stubEnv('SOURCE_DATE_EPOCH', String(FIXED_SOURCE_DATE_EPOCH));
+  });
+
   function stageValidWorkspace(): string {
     const dir = makeTempDir('agy-pack-');
     cpSync(resolve(ROOT_DIR, 'dist'), resolve(dir, 'dist'), { recursive: true });
@@ -268,7 +382,7 @@ describe('packRelease Purity & Version Enforcement', () => {
     expect(() => packRelease(dir)).toThrow(/Stale dist\/manifest\.json version/i);
   });
 
-  it('packs standard, macOS, and Windows archives with matching unified SHA256SUMS.txt', () => {
+  it.skipIf(!ZIP_AVAILABLE)('packs standard, macOS, and Windows archives with matching unified SHA256SUMS.txt', () => {
     const dir = stageValidWorkspace();
     const res = packRelease(dir);
     expect(res.archives.length).toBe(3);
@@ -279,7 +393,7 @@ describe('packRelease Purity & Version Enforcement', () => {
     for (const entry of res.archives) {
       expect(existsSync(entry.archivePath)).toBe(true);
       expect(entry.checksum).toMatch(/^[0-9a-f]{64}$/);
-      const stageBase = entry.name.replace(/\.(zip|tar\.gz)$/, '');
+      const stageBase = entry.name.replace(/\.zip$/, '');
       expect(existsSync(resolve(dir, 'release', stageBase))).toBe(false);
       expect(existsSync(resolve(dir, 'release', `.stage-${stageBase}`))).toBe(false);
     }
@@ -290,9 +404,127 @@ describe('packRelease Purity & Version Enforcement', () => {
     const pkgVer = (JSON.parse(readFileSync(resolve(ROOT_DIR, 'package.json'), 'utf8')) as { version: string })
       .version;
     const escapedVer = pkgVer.replace(/\./g, '\\.');
-    expect(basename(res.archives[0]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}\\.(zip|tar\\.gz)$`));
-    expect(basename(res.archives[1]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}-macos\\.(zip|tar\\.gz)$`));
-    expect(basename(res.archives[2]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}-windows\\.(zip|tar\\.gz)$`));
+    expect(basename(res.archives[0]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}\\.zip$`));
+    expect(basename(res.archives[1]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}-macos\\.zip$`));
+    expect(basename(res.archives[2]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}-windows\\.zip$`));
+  });
+
+  it.skipIf(!ZIP_AVAILABLE)(
+    'packs byte-identical ZIP archives twice for one SOURCE_DATE_EPOCH despite different source mtimes and modes',
+    () => {
+      const dir = stageValidWorkspace();
+      const first = packRelease(dir);
+      const firstSums = readFileSync(first.checksumsPath, 'utf8');
+      const firstListings = first.archives.map((archive) =>
+        readZipEntries(archive.archivePath).map((entry) => entry.name),
+      );
+
+      // The second run sees newer source mtimes and different source modes.
+      const later = Math.floor(Date.now() / 1000) + 3600;
+      for (const file of [
+        'install.sh',
+        '检查更新.command',
+        'README.md',
+        'core/updater.js',
+        'dist/runtime/current.js',
+        'dist/antigravity-dark/theme.json',
+      ]) {
+        utimesSync(resolve(dir, file), later, later);
+      }
+      chmodSync(resolve(dir, 'install.sh'), 0o700);
+      chmodSync(resolve(dir, 'README.md'), 0o600);
+
+      const second = packRelease(dir);
+      expect(readFileSync(second.checksumsPath, 'utf8')).toBe(firstSums);
+      expect(
+        second.archives.map((archive) => readZipEntries(archive.archivePath).map((entry) => entry.name)),
+      ).toEqual(firstListings);
+
+      // Only the three ZIP archives and their checksums: no .tar.gz alternative, no staging leftovers.
+      const bundle = basename(second.archivePath, '.zip');
+      expect(readdirSync(resolve(dir, 'release')).sort(byCodeUnit)).toEqual(
+        ['SHA256SUMS.txt', `${bundle}-macos.zip`, `${bundle}-windows.zip`, `${bundle}.zip`].sort(byCodeUnit),
+      );
+      expect(firstSums.trimEnd().split('\n').map((line) => line.split('  ')[1])).toEqual([
+        `${bundle}.zip`,
+        `${bundle}-macos.zip`,
+        `${bundle}-windows.zip`,
+      ]);
+
+      // Same files and top-level layout as before; entries sorted, no directory entries,
+      // no uid/gid or extended-timestamp extra fields, fixed timestamps and modes.
+      const expectedNames = [
+        [...listFilesPosix(resolve(dir, 'dist'), 'dist/'), 'CHANGELOG.md', 'LICENSE', 'README.md', 'README.zh-CN.md'].map(
+          (file) => `${bundle}/${file}`,
+        ),
+        MACOS_ARCHIVE_ENTRIES,
+        WINDOWS_ARCHIVE_ENTRIES,
+      ];
+      const { dosDate, dosTime } = toDosDateTime(FIXED_SOURCE_DATE_EPOCH);
+      second.archives.forEach((archive, index) => {
+        const entries = readZipEntries(archive.archivePath);
+        expect(entries.map((entry) => entry.name)).toEqual([...expectedNames[index]!].sort(byCodeUnit));
+        for (const entry of entries) {
+          expect(entry.extraLength, entry.name).toBe(0);
+          expect([entry.dosDate, entry.dosTime], entry.name).toEqual([dosDate, dosTime]);
+          expect(entry.mode, entry.name).toBe(/\.(sh|command)$/.test(entry.name) ? 0o100755 : 0o100644);
+          // Bit 11 marks UTF-8 names; without it Expand-Archive decodes 检查更新.bat in the OEM code page.
+          expect(entry.flags & 0x0800, entry.name).toBe(/[^\x00-\x7f]/.test(entry.name) ? 0x0800 : 0);
+        }
+      });
+    },
+  );
+
+  it('fails with an install hint instead of writing a .tar.gz when zip is unavailable', () => {
+    const dir = stageValidWorkspace();
+    const binDir = makeTempDir('agy-no-zip-bin-');
+    // A tar stand-in, so a tar.gz fallback would succeed if one still existed.
+    writeFileSync(join(binDir, 'tar'), '#!/bin/sh\n: > "$2"\n', { mode: 0o755 });
+    vi.stubEnv('PATH', binDir);
+
+    expect(() => packRelease(dir)).toThrow(/install .*zip/i);
+    expect(readdirSync(resolve(dir, 'release')).filter((name) => /\.(zip|tar\.gz)$/.test(name))).toEqual([]);
+  });
+
+  it('takes SOURCE_DATE_EPOCH when it is a non-negative integer, clamped to the ZIP date range', () => {
+    const notRepo = makeTempDir('agy-epoch-env-');
+    for (const [raw, expected] of [
+      ['1767225600', 1767225600],
+      ['0', 315532800],
+      ['315532799', 315532800],
+      ['99999999999', 4354819198],
+    ] as const) {
+      vi.stubEnv('SOURCE_DATE_EPOCH', raw);
+      expect(resolveSourceDateEpoch(notRepo), raw).toBe(expected);
+    }
+  });
+
+  it('defaults to the HEAD commit time and fails clearly when git cannot provide it', () => {
+    const repo = makeTempDir('agy-epoch-git-');
+    const fixtureEnv = gitFixtureEnv(1700000123);
+    execFileSync('git', ['init', '-q'], { cwd: repo, env: fixtureEnv });
+    execFileSync(
+      'git',
+      ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '--no-verify', '-m', 'fixture'],
+      { cwd: repo, env: fixtureEnv },
+    );
+    vi.stubEnv('GIT_DIR', undefined);
+    vi.stubEnv('GIT_WORK_TREE', undefined);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const raw of [undefined, '', '-1', '1.5', 'later']) {
+      vi.stubEnv('SOURCE_DATE_EPOCH', raw);
+      expect(resolveSourceDateEpoch(repo), String(raw)).toBe(1700000123);
+    }
+    expect(warn).toHaveBeenCalledTimes(3);
+
+    vi.stubEnv('SOURCE_DATE_EPOCH', undefined);
+    const notRepo = makeTempDir('agy-epoch-nogit-');
+    vi.stubEnv('GIT_CEILING_DIRECTORIES', dirname(notRepo));
+    expect(() => resolveSourceDateEpoch(notRepo)).toThrow(/Cannot determine SOURCE_DATE_EPOCH/);
+
+    vi.stubEnv('PATH', makeTempDir('agy-epoch-no-git-bin-'));
+    expect(() => resolveSourceDateEpoch(repo)).toThrow(/Cannot determine SOURCE_DATE_EPOCH.*git .*PATH/s);
   });
 });
 

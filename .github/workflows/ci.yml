@@ -69,6 +69,12 @@ jobs:
             exit 1
           fi
           pnpm pack:release
+          cp release/SHA256SUMS.txt "$RUNNER_TEMP/SHA256SUMS.first.txt"
+          pnpm pack:release
+          if ! diff -u "$RUNNER_TEMP/SHA256SUMS.first.txt" release/SHA256SUMS.txt; then
+            echo "Release archives are not reproducible: two packs of the same commit produced different checksums."
+            exit 1
+          fi
           rm -rf release
 
       - name: Upload preview workbench & compiled dist artifact
