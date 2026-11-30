@@ -30,7 +30,7 @@
 
 ### 三步一键启用
 
-1. **下载安装包**：前往 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 下载对应系统的 **`antigravity-theme-v0.2.5-macos.zip`** 或 **`antigravity-theme-v0.2.5-windows.zip`** 并解压。
+1. **下载安装包**：前往 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 下载对应系统的 **`antigravity-theme-v0.2.6-macos.zip`** 或 **`antigravity-theme-v0.2.6-windows.zip`** 并解压。
 2. **双击脚本一键操作**：
 
 | 操作 | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -107,7 +107,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 
 ## 当前项目状态与本地开发
 
-- **当前版本**：`v0.2.5`
+- **当前版本**：`v0.2.6`
 - **发布渠道**：[GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 与 [npm（`@django9944/antigravity-theme`）](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **开源协议**：[MIT License](./LICENSE)
 
@@ -130,7 +130,12 @@ pnpm preview          # 在 http://127.0.0.1:4173/preview/ 启动三栏交互仿
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.2.5](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.5) （当前最新版本 / Latest）
+### [v0.2.6](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.6) （当前最新版本 / Latest）
+
+- e9ab75a: Auto-heal now runs from a stable engine directory (`~/Library/Application Support/antigravity-theme/engine` on macOS, `%LOCALAPPDATA%\antigravity-theme\engine` on Windows) that every install refreshes, and existing LaunchAgents and scheduled tasks, including legacy ones, are repointed at it. This fixes macOS auto-heal failing silently with `Operation not permitted` and stale tasks restoring old theme files after a reinstall. Each run logs one timestamped result, a missing anchor is retried, and `--doctor` reports the auto-heal status.
+- a2cda43: Uninstall no longer restores a stale `app.asar.stock` over an updated Antigravity host: it strips the hook from the current `app.asar`, uses the backup only when `app.asar.stock.json` confirms the same host version and SHA-256, and otherwise leaves `app.asar` untouched.
+
+### [v0.2.5](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.5)
 
 - 自动补丁发版：fix(scripts): normalize CHANGELOG preamble after changeset version (`d9df3ed`); test(scripts): add preview server security tests, parity gates, and align bilingual docs (`4c0005c`); perf(core): stream-parse ASAR headers, unify Windows backup path, and smooth auto-heal (`9791674`); fix(runtime): add WAI-ARIA menu keyboard nav, reduced-motion rules, and strict Stock scoping (`9dd3c65`); fix(installer): add Fuse guard to Python fallback, protect PS1 BOM, and unify check-update (`b127009`); fix(core): harden updater HTTPS redirect allowlist, payload caps, and staging tree checks (`a46698d`)
 
