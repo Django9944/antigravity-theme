@@ -519,7 +519,7 @@ function main() {
     const [action, targetAsar, outputAsar] = process.argv.slice(2);
 
     if (!action) {
-        console.error('用法: asar-patcher.js <inspect|verify-patched|verify-clean|inject|strip|doctor|meta> [args...]');
+        console.error('用法: asar-patcher.js <inspect [--json]|verify-patched|verify-clean|inject|strip|doctor|meta> [args...]');
         process.exit(1);
     }
 
@@ -549,8 +549,20 @@ function main() {
     const hasLegacyHook = parsed.content.includes(LEGACY_MARKER);
     const matchedAnchor = findAnchor(parsed.content);
     const hasAnchor = Boolean(matchedAnchor);
+    const status = !hasAnchor
+        ? 'ANCHOR_MISSING'
+        : hasCurrentHook
+            ? CURRENT_PATCH_STATUS
+            : (hasOutdatedHook || hasLegacyHook)
+                ? 'PATCHED_LEGACY'
+                : 'CLEAN';
 
     if (action === 'inspect') {
+        if (outputAsar === '--json') {
+            // Exit 0 whenever the archive parses; callers decide from the hook markers, not the anchor.
+            console.log(JSON.stringify({ status, hasCurrentHook, hasOutdatedHook, hasLegacyHook, hasAnchor }));
+            process.exit(0);
+        }
         if (!hasAnchor) {
             console.error('ANCHOR_MISSING');
             process.exit(2);
@@ -569,13 +581,6 @@ function main() {
         const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
         const boundsOk = verifyAllBounds(parsed, parsed.tree);
         const fuses = inspectHostFuses(targetAsar, parsed);
-        const status = !hasAnchor
-            ? 'ANCHOR_MISSING'
-            : hasCurrentHook
-                ? CURRENT_PATCH_STATUS
-                : (hasOutdatedHook || hasLegacyHook)
-                    ? 'PATCHED_LEGACY'
-                    : 'CLEAN';
         const report = {
             manifestVersion: MANIFEST.version,
             repo: MANIFEST.repo,
