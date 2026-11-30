@@ -165,6 +165,12 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# MODE is rewritten to "install" once auto-heal decides to heal, so remember the original intent.
+AUTO_HEAL_RUN=0
+if [ "$MODE" = "auto-heal" ]; then
+    AUTO_HEAL_RUN=1
+fi
+
 # ---------- 解析真实用户 HOME 目录 (兼容 sudo 提权场景) ----------
 resolve_user_home() {
     if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
@@ -183,6 +189,26 @@ USER_DATA_DIR="${AG_USER_DATA_DIR:-${USER_HOME}/Library/Application Support/Anti
 BACKUP_DIR="${AG_BACKUP_DIR:-${USER_DATA_DIR}/custom-theme-backup}"
 BACKUP_PATH="${BACKUP_DIR}/app.asar.stock"
 BACKUP_META_PATH="${BACKUP_PATH}.json"
+# Auto-heal only ever runs this stable copy: launchd-spawned bash cannot read Documents/Downloads/Desktop (TCC),
+# and an extracted folder can be moved, deleted or hold an older release.
+ENGINE_DIR="${AG_ENGINE_DIR:-${USER_HOME}/Library/Application Support/antigravity-theme/engine}"
+while [ "${#ENGINE_DIR}" -gt 1 ] && [ "${ENGINE_DIR%/}" != "$ENGINE_DIR" ]; do
+    ENGINE_DIR="${ENGINE_DIR%/}"
+done
+ENGINE_SCRIPT="${ENGINE_DIR}/install.sh"
+# Only directories carrying this marker (or empty ones) are ever replaced or deleted, so a mistaken
+# AG_ENGINE_DIR can never take a repository or a home directory with it.
+ENGINE_MARKER=".antigravity-theme-engine"
+ENGINE_FILES=("install.sh" "manifest.json" "core/asar-patcher.js" "core/updater.js" "core/package.json")
+LAUNCH_AGENTS_DIR="${AG_LAUNCH_AGENTS_DIR:-${USER_HOME}/Library/LaunchAgents}"
+LAUNCH_AGENT_PLIST="${LAUNCH_AGENTS_DIR}/${LAUNCH_AGENT_LABEL}.plist"
+LEGACY_LAUNCH_AGENT_PLIST="${LAUNCH_AGENTS_DIR}/${LEGACY_LAUNCH_AGENT_LABEL}.plist"
+LAUNCHCTL="${AG_LAUNCHCTL_BIN:-launchctl}"
+AUTOHEAL_LOG="${USER_DATA_DIR}/custom-theme-autoheal.log"
+AUTOHEAL_STATE="${USER_DATA_DIR}/custom-theme-autoheal.state"
+AUTOHEAL_RESULT=""
+APP_PATH=""
+ASAR_PATH=""
 
 fix_user_ownership() {
     local target="$1"
@@ -191,53 +217,409 @@ fix_user_ownership() {
     fi
 }
 
-cleanup_legacy_launch_agent() {
-    local legacy_plist="${USER_HOME}/Library/LaunchAgents/${LEGACY_LAUNCH_AGENT_LABEL}.plist"
-    if [ -f "$legacy_plist" ]; then
-        launchctl unload "$legacy_plist" >/dev/null 2>&1 || true
-        rm -f "$legacy_plist"
-        return 0
+first_missing_ancestor() {
+    local p="$1" missing=""
+    while [ -n "$p" ] && [ ! -e "$p" ] && [ ! -L "$p" ]; do
+        missing="$p"
+        p="$(dirname "$p")"
+    done
+    printf '%s\n' "$missing"
+}
+
+# mkdir -p that hands every directory it creates back to the invoking user under sudo.
+ensure_user_dir() {
+    local created
+    created="$(first_missing_ancestor "$1")"
+    mkdir -p "$1" || return 1
+    if [ -n "$created" ]; then
+        fix_user_ownership "$created"
     fi
+}
+
+# 只接受由 [0-9A-Za-z.+-] 组成的版本号，其他值记为 unknown（写入 JSON 时无需转义）
+version_token_or_unknown() {
+    local token_re='^[0-9A-Za-z.+-]+$'
+    if [[ $1 =~ $token_re ]]; then
+        printf '%s\n' "$1"
+    else
+        printf 'unknown\n'
+    fi
+}
+
+read_host_version() {
+    local plist="${APP_PATH}/Contents/Info.plist"
+    local ver=""
+    if [ -n "$APP_PATH" ] && [ -f "$plist" ] && command -v plutil >/dev/null 2>&1; then
+        # raw + -o - 只输出到 stdout，绝不回写 Info.plist
+        ver="$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null || true)"
+    fi
+    version_token_or_unknown "$ver"
+}
+
+# Sandbox apps (/tmp, /var/folders) never touch the real engine dir or LaunchAgents unless a test redirects
+# them with AG_ENGINE_DIR / AG_LAUNCH_AGENTS_DIR.
+is_sandbox_app_path() {
+    case "$APP_PATH" in
+        /tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) return 0 ;;
+    esac
     return 1
 }
 
-write_launch_agent_plist() {
-    local launch_dir="${USER_HOME}/Library/LaunchAgents"
-    local plist_file="${launch_dir}/${LAUNCH_AGENT_LABEL}.plist"
-    local log_file="${USER_DATA_DIR}/custom-theme-autoheal.log"
-    mkdir -p "$launch_dir" "$USER_DATA_DIR"
-    cat > "$plist_file" <<PLIST_EOF
+engine_ops_allowed() {
+    [ -n "${AG_ENGINE_DIR:-}" ] || ! is_sandbox_app_path
+}
+
+agent_ops_allowed() {
+    [ -n "${AG_LAUNCH_AGENTS_DIR:-}" ] || ! is_sandbox_app_path
+}
+
+# ---------- Auto-heal engine dir (sibling temp dir -> verify -> swap) ----------
+same_dir() {
+    local a b
+    a="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
+    b="$(cd "$2" 2>/dev/null && pwd -P)" || return 1
+    [ "$a" = "$b" ]
+}
+
+engine_dir_is_ours() {
+    if [ ! -d "$ENGINE_DIR" ] || [ -L "$ENGINE_DIR" ]; then
+        return 1
+    fi
+    [ -f "${ENGINE_DIR}/${ENGINE_MARKER}" ] || [ -z "$(ls -A "$ENGINE_DIR" 2>/dev/null)" ]
+}
+
+copy_engine_files() {
+    local dest="$1" rel f src
+    mkdir -p "${dest}/core" "${dest}/dist/runtime" || return 1
+    for rel in "${ENGINE_FILES[@]}"; do
+        cp -f "${SCRIPT_DIR}/${rel}" "${dest}/${rel}" || return 1
+    done
+    for f in "${PAYLOADS[@]}"; do
+        src="$(resolve_payload_file "$f")" || return 1
+        cp -f "$src" "${dest}/dist/runtime/${f}" || return 1
+    done
+    chmod 755 "${dest}/install.sh" || return 1
+    printf '%s\n' "$CURRENT_VERSION" > "${dest}/${ENGINE_MARKER}" || return 1
+    for rel in "${ENGINE_FILES[@]}"; do
+        [ -f "${dest}/${rel}" ] || return 1
+    done
+    for f in "${PAYLOADS[@]}"; do
+        [ -f "${dest}/dist/runtime/${f}" ] || return 1
+    done
+    "${BASH:-bash}" -n "${dest}/install.sh"
+}
+
+sync_engine_dir() {
+    if same_dir "$SCRIPT_DIR" "$ENGINE_DIR"; then
+        return 0
+    fi
+    if { [ -e "$ENGINE_DIR" ] || [ -L "$ENGINE_DIR" ]; } && ! engine_dir_is_ours; then
+        warn "引擎目录已存在且不是本主题创建的，已跳过同步：${ENGINE_DIR}"
+        return 1
+    fi
+    local parent leaf tmp old=""
+    parent="$(dirname "$ENGINE_DIR")"
+    leaf="$(basename "$ENGINE_DIR")"
+    if ! ensure_user_dir "$parent" || ! tmp="$(mktemp -d "${parent}/.${leaf}.tmp.XXXXXX")"; then
+        warn "无法在 ${parent} 中创建临时目录，已跳过引擎目录同步。"
+        return 1
+    fi
+    if ! copy_engine_files "$tmp"; then
+        rm -rf "$tmp"
+        warn "引擎目录副本校验失败（文件缺失或 install.sh 语法错误），已保留原有引擎目录。"
+        return 1
+    fi
+    if [ -e "$ENGINE_DIR" ]; then
+        old="${parent}/.${leaf}.old.$$"
+        rm -rf "$old"
+        if ! mv "$ENGINE_DIR" "$old"; then
+            rm -rf "$tmp"
+            warn "无法替换引擎目录 ${ENGINE_DIR}，已保留原有内容。"
+            return 1
+        fi
+    fi
+    if ! mv "$tmp" "$ENGINE_DIR"; then
+        if [ -n "$old" ]; then
+            mv "$old" "$ENGINE_DIR" || true
+        fi
+        rm -rf "$tmp"
+        warn "无法替换引擎目录 ${ENGINE_DIR}，已恢复原有内容。"
+        return 1
+    fi
+    if [ -n "$old" ]; then
+        rm -rf "$old"
+    fi
+    fix_user_ownership "$ENGINE_DIR"
+    ok "已同步自动恢复引擎目录 -> ${ENGINE_DIR}"
+}
+
+remove_engine_dir() {
+    if [ ! -e "$ENGINE_DIR" ] && [ ! -L "$ENGINE_DIR" ]; then
+        return 1
+    fi
+    if ! engine_dir_is_ours; then
+        warn "引擎目录不是本主题创建的，已跳过删除：${ENGINE_DIR}"
+        return 1
+    fi
+    rm -rf "$ENGINE_DIR"
+    if [ -z "${AG_ENGINE_DIR:-}" ]; then
+        rmdir "$(dirname "$ENGINE_DIR")" 2>/dev/null || true
+    fi
+}
+
+# ---------- Auto-heal LaunchAgent (XML-escaped plist, bootstrapped into gui/<uid>) ----------
+# Under sudo the agent still belongs to the invoking user's gui domain, never root's.
+launchd_uid() {
+    local uid_re='^[0-9]+$'
+    if [ -n "${SUDO_UID:-}" ] && [[ $SUDO_UID =~ $uid_re ]]; then
+        printf '%s\n' "$SUDO_UID"
+    else
+        id -u
+    fi
+}
+
+xml_escape() {
+    printf '%s' "$1" | LC_ALL=C sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&apos;/g"
+}
+
+xml_unescape() {
+    printf '%s' "$1" | LC_ALL=C sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&amp;/\&/g'
+}
+
+# ProgramArguments[<index>] of a plist: plutil when available, otherwise sed over the
+# one-<string>-per-line XML that this script (and earlier releases) write.
+plist_program_argument() {
+    local plist="$1" index="$2" raw
+    [ -f "$plist" ] || return 1
+    if command -v plutil >/dev/null 2>&1; then
+        plutil -extract "ProgramArguments.${index}" raw -o - "$plist" 2>/dev/null
+        return
+    fi
+    raw="$(sed -n '/<key>ProgramArguments<\/key>/,/<\/array>/p' "$plist" 2>/dev/null \
+        | sed -n 's/.*<string>\(.*\)<\/string>.*/\1/p' \
+        | sed -n "$((index + 1))p")" || return 1
+    [ -n "$raw" ] || return 1
+    xml_unescape "$raw"
+}
+
+agent_targets_engine() {
+    local target
+    target="$(plist_program_argument "$LAUNCH_AGENT_PLIST" 1)" || return 1
+    [ "$target" = "$ENGINE_SCRIPT" ]
+}
+
+render_launch_agent_plist() {
+    local label script app asar log
+    label="$(xml_escape "$LAUNCH_AGENT_LABEL")"
+    script="$(xml_escape "$ENGINE_SCRIPT")"
+    app="$(xml_escape "$APP_PATH")"
+    asar="$(xml_escape "$ASAR_PATH")"
+    log="$(xml_escape "$AUTOHEAL_LOG")"
+    cat <<PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>${LAUNCH_AGENT_LABEL}</string>
+    <string>${label}</string>
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
-        <string>${SCRIPT_DIR}/install.sh</string>
+        <string>${script}</string>
         <string>--auto-heal</string>
         <string>--app-path</string>
-        <string>${APP_PATH}</string>
+        <string>${app}</string>
     </array>
     <key>WatchPaths</key>
     <array>
-        <string>${ASAR_PATH}</string>
+        <string>${asar}</string>
     </array>
     <key>ThrottleInterval</key>
     <integer>10</integer>
     <key>StandardOutPath</key>
-    <string>${log_file}</string>
+    <string>${log}</string>
     <key>StandardErrorPath</key>
-    <string>${log_file}</string>
+    <string>${log}</string>
 </dict>
 </plist>
 PLIST_EOF
-    fix_user_ownership "$plist_file"
-    launchctl unload "$plist_file" >/dev/null 2>&1 || true
-    launchctl load -w "$plist_file" >/dev/null 2>&1 || true
 }
+
+# Temp file -> plutil -lint (skipped where plutil is missing, e.g. Linux CI) -> mv into place.
+write_launch_agent_plist() {
+    local tmp
+    if ! ensure_user_dir "$LAUNCH_AGENTS_DIR" || ! ensure_user_dir "$USER_DATA_DIR"; then
+        return 1
+    fi
+    tmp="$(mktemp "${LAUNCH_AGENTS_DIR}/.${LAUNCH_AGENT_LABEL}.plist.XXXXXX")" || return 1
+    if ! render_launch_agent_plist > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    if command -v plutil >/dev/null 2>&1 && ! plutil -lint "$tmp" >/dev/null 2>&1; then
+        rm -f "$tmp"
+        warn "生成的 LaunchAgent plist 未通过 plutil -lint 校验，已保留原有配置。"
+        return 1
+    fi
+    if ! chmod 644 "$tmp" || ! mv -f "$tmp" "$LAUNCH_AGENT_PLIST"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    fix_user_ownership "$LAUNCH_AGENT_PLIST"
+}
+
+load_launch_agent() {
+    local uid out="" attempt
+    uid="$(launchd_uid)"
+    "$LAUNCHCTL" bootout "gui/${uid}/${LAUNCH_AGENT_LABEL}" >/dev/null 2>&1 || true
+    "$LAUNCHCTL" enable "gui/${uid}/${LAUNCH_AGENT_LABEL}" >/dev/null 2>&1 || true
+    # The service can still be shutting down right after bootout, so retry bootstrap briefly.
+    for attempt in 1 2 3; do
+        if out="$("$LAUNCHCTL" bootstrap "gui/${uid}" "$LAUNCH_AGENT_PLIST" 2>&1)"; then
+            return 0
+        fi
+        if [ "$attempt" -lt 3 ]; then
+            sleep 1
+        fi
+    done
+    warn "launchctl bootstrap gui/${uid} 失败（${out:-无输出}），LaunchAgent 将在下次登录时生效。"
+    return 1
+}
+
+unload_launch_agent() {
+    "$LAUNCHCTL" bootout "gui/$(launchd_uid)/$1" >/dev/null 2>&1 || true
+}
+
+install_launch_agent() {
+    write_launch_agent_plist || return 1
+    load_launch_agent || true
+}
+
+cleanup_legacy_launch_agent() {
+    if [ -f "$LEGACY_LAUNCH_AGENT_PLIST" ]; then
+        unload_launch_agent "$LEGACY_LAUNCH_AGENT_LABEL"
+        rm -f "$LEGACY_LAUNCH_AGENT_PLIST"
+        return 0
+    fi
+    return 1
+}
+
+# Boots out and deletes both labels; returns 0 when a plist was removed.
+remove_launch_agents() {
+    local removed=1
+    unload_launch_agent "$LAUNCH_AGENT_LABEL"
+    if [ -f "$LAUNCH_AGENT_PLIST" ]; then
+        rm -f "$LAUNCH_AGENT_PLIST"
+        ok "已停用并移除宿主升级自动恢复监听 (${LAUNCH_AGENT_PLIST})"
+        removed=0
+    fi
+    if cleanup_legacy_launch_agent; then
+        ok "已同时清理旧版 LaunchAgent (${LEGACY_LAUNCH_AGENT_LABEL})"
+        removed=0
+    fi
+    return "$removed"
+}
+
+# Repoints agents (including the legacy label) that do not run the engine copy; never creates one nobody enabled.
+migrate_launch_agents() {
+    if [ ! -f "$LAUNCH_AGENT_PLIST" ] && [ ! -f "$LEGACY_LAUNCH_AGENT_PLIST" ]; then
+        return 0
+    fi
+    if [ ! -f "$LEGACY_LAUNCH_AGENT_PLIST" ] && agent_targets_engine; then
+        return 0
+    fi
+    if install_launch_agent; then
+        cleanup_legacy_launch_agent || true
+        ok "自动恢复 LaunchAgent 已改为运行引擎目录中的脚本 (${ENGINE_SCRIPT})"
+    else
+        warn "改写自动恢复 LaunchAgent 失败，请运行 ./install.sh --enable-auto-heal 重试。"
+    fi
+}
+
+refresh_engine_and_agents() {
+    engine_ops_allowed || return 0
+    sync_engine_dir || return 0
+    if agent_ops_allowed; then
+        migrate_launch_agents
+    fi
+}
+
+# ---------- Auto-heal result log: exactly one line per run, including die and unexpected exits ----------
+autoheal_timestamp() {
+    local raw
+    raw="$(date '+%Y-%m-%dT%H:%M:%S%z')"
+    printf '%s:%s\n' "${raw%??}" "${raw#"${raw%??}"}"
+}
+
+rotate_autoheal_log() {
+    if [ -f "$AUTOHEAL_LOG" ]; then
+        local sz
+        sz="$(wc -c < "$AUTOHEAL_LOG" 2>/dev/null | tr -d ' ' || echo 0)"
+        if [ "${sz:-0}" -gt 262144 ]; then
+            local tmp_log="${AUTOHEAL_LOG}.tmp"
+            tail -n 200 "$AUTOHEAL_LOG" > "$tmp_log" 2>/dev/null && mv -f "$tmp_log" "$AUTOHEAL_LOG" || rm -f "$tmp_log"
+        fi
+    fi
+}
+
+# Notify once per distinct "<RESULT> host=<version>" pair; the last notified pair lives in custom-theme-autoheal.state.
+notify_autoheal_failure() {
+    local result="$1" host="$2" pair msg
+    pair="${result} host=${host}"
+    if [ -f "$AUTOHEAL_STATE" ] && [ "$(cat "$AUTOHEAL_STATE" 2>/dev/null)" = "$pair" ]; then
+        return 0
+    fi
+    case "$result" in
+        ANCHOR_MISSING) msg="Antigravity ${host} 的注入锚点已变化，已跳过自动恢复。请运行 检查更新.command 或 install.sh --update 更新主题包" ;;
+        PERMISSION_DENIED) msg="自动恢复无法写入 Antigravity.app（「App 管理」权限或只读卷），请双击 install.command 重新安装主题" ;;
+        *) msg="自动恢复主题失败，请运行 install.sh --doctor 查看诊断信息" ;;
+    esac
+    if [ "${AG_NO_NOTIFY:-}" != "1" ] && command -v osascript >/dev/null 2>&1; then
+        osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Antigravity Theme"' -e 'end run' "$msg" >/dev/null 2>&1 || true
+    fi
+    if printf '%s\n' "$pair" > "${AUTOHEAL_STATE}.tmp" 2>/dev/null && mv -f "${AUTOHEAL_STATE}.tmp" "$AUTOHEAL_STATE" 2>/dev/null; then
+        fix_user_ownership "$AUTOHEAL_STATE"
+    else
+        rm -f "${AUTOHEAL_STATE}.tmp" 2>/dev/null || true
+    fi
+}
+
+# <ISO-8601 local time with offset> <RESULT> host=<host version> hook=<hookVersion> theme=<theme version>
+record_autoheal_result() {
+    local result="$1" host line
+    host="$(read_host_version)"
+    line="$(autoheal_timestamp) ${result} host=${host} hook=$(version_token_or_unknown "$HOOK_VERSION") theme=$(version_token_or_unknown "$CURRENT_VERSION")"
+    if ensure_user_dir "$USER_DATA_DIR" 2>/dev/null; then
+        rotate_autoheal_log
+        printf '%s\n' "$line" >> "$AUTOHEAL_LOG" 2>/dev/null || true
+        fix_user_ownership "$AUTOHEAL_LOG"
+    fi
+    case "$result" in
+        ANCHOR_MISSING|PERMISSION_DENIED|ERROR) notify_autoheal_failure "$result" "$host" ;;
+        OK|HEALED) rm -f "$AUTOHEAL_STATE" 2>/dev/null || true ;;
+    esac
+}
+
+# Exits without an explicit result (die, set -e aborts, ...) are recorded as ERROR.
+autoheal_on_exit() {
+    local rc=$?
+    set +eu
+    local result="$AUTOHEAL_RESULT"
+    if [ "$rc" -ne 0 ]; then
+        case "$result" in
+            ANCHOR_MISSING|PERMISSION_DENIED) ;;
+            *) result="ERROR" ;;
+        esac
+    elif [ -z "$result" ]; then
+        result="ERROR"
+    fi
+    record_autoheal_result "$result"
+    exit "$rc"
+}
+
+if [ "$AUTO_HEAL_RUN" -eq 1 ]; then
+    trap autoheal_on_exit EXIT
+fi
 
 # ---------- 检查更新分支 ----------
 probe_optional_js_runtime() {
@@ -924,26 +1306,6 @@ file_sha256() {
     fi
 }
 
-# 只接受由 [0-9A-Za-z.+-] 组成的版本号，其他值记为 unknown（写入 JSON 时无需转义）
-version_token_or_unknown() {
-    local token_re='^[0-9A-Za-z.+-]+$'
-    if [[ $1 =~ $token_re ]]; then
-        printf '%s\n' "$1"
-    else
-        printf 'unknown\n'
-    fi
-}
-
-read_host_version() {
-    local plist="${APP_PATH}/Contents/Info.plist"
-    local ver=""
-    if [ -f "$plist" ] && command -v plutil >/dev/null 2>&1; then
-        # raw + -o - 只输出到 stdout，绝不回写 Info.plist
-        ver="$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null || true)"
-    fi
-    version_token_or_unknown "$ver"
-}
-
 # 读取本脚本写出的 JSON（每行一个键）中的字符串字段；重复或格式异常的值会在调用方校验时被拒绝
 read_json_string_field() {
     sed -n -E "s/^[[:space:]]*\"$2\"[[:space:]]*:[[:space:]]*\"([^\"]*)\"[[:space:]]*,?[[:space:]]*\$/\1/p" "$1" 2>/dev/null || true
@@ -1036,23 +1398,64 @@ replace_asar_atomically() {
 
 # ---------- 停用宿主升级自动恢复 (--disable-auto-heal) ----------
 if [ "$MODE" = "disable-auto-heal" ]; then
-    PLIST_FILE="${USER_HOME}/Library/LaunchAgents/${LAUNCH_AGENT_LABEL}.plist"
-    REMOVED_ANY=0
-    if [ -f "$PLIST_FILE" ]; then
-        launchctl unload "$PLIST_FILE" >/dev/null 2>&1 || true
-        rm -f "$PLIST_FILE"
-        ok "已停用并移除宿主升级自动恢复监听 (${PLIST_FILE})"
-        REMOVED_ANY=1
+    if ! agent_ops_allowed; then
+        ok "沙盒测试模式：跳过真实 LaunchAgent 停用。"
+        exit 0
     fi
-    if cleanup_legacy_launch_agent; then
-        ok "已同时清理旧版 LaunchAgent (${LEGACY_LAUNCH_AGENT_LABEL})"
-        REMOVED_ANY=1
-    fi
-    if [ "$REMOVED_ANY" -eq 0 ]; then
+    if ! remove_launch_agents; then
         ok "当前未启用宿主升级自动恢复监听。"
     fi
     exit 0
 fi
+
+# ---------- Read-only doctor report: agents, their target script, last exit code, last 5 log lines ----------
+launchd_last_exit_code() {
+    local code
+    code="$("$LAUNCHCTL" print "gui/$(launchd_uid)/$1" 2>/dev/null \
+        | sed -n -E 's/^[[:space:]]*last exit code = (.*)$/\1/p' | head -n 1)" || code=""
+    printf '%s\n' "${code:-unavailable}"
+}
+
+print_agent_status() {
+    local title="$1" script_title="$2" exit_title="$3" label="$4" plist="$5" target
+    if [ ! -f "$plist" ]; then
+        printf '%-15s: %s (not installed)\n' "$title" "$label"
+    else
+        printf '%-15s: %s (%s)\n' "$title" "$label" "$plist"
+        if target="$(plist_program_argument "$plist" 1)" && [ -n "$target" ]; then
+            if [ -f "$target" ]; then
+                printf '%-15s: %s (exists)\n' "$script_title" "$target"
+            else
+                printf '%-15s: %s (missing)\n' "$script_title" "$target"
+            fi
+        else
+            printf '%-15s: <unreadable ProgramArguments>\n' "$script_title"
+        fi
+    fi
+    printf '%-15s: %s\n' "$exit_title" "$(launchd_last_exit_code "$label")"
+}
+
+print_autoheal_report() {
+    echo "--- Auto-Heal Status ---"
+    if [ -f "$ENGINE_SCRIPT" ]; then
+        printf '%-15s: %s (install.sh present)\n' "Engine Dir" "$ENGINE_DIR"
+    else
+        printf '%-15s: %s (install.sh missing)\n' "Engine Dir" "$ENGINE_DIR"
+    fi
+    print_agent_status "LaunchAgent" "Agent Script" "Last Exit Code" "$LAUNCH_AGENT_LABEL" "$LAUNCH_AGENT_PLIST"
+    if [ -f "$LEGACY_LAUNCH_AGENT_PLIST" ]; then
+        print_agent_status "Legacy Agent" "Legacy Script" "Legacy Exit" "$LEGACY_LAUNCH_AGENT_LABEL" "$LEGACY_LAUNCH_AGENT_PLIST"
+    else
+        printf '%-15s: %s (not installed)\n' "Legacy Agent" "$LEGACY_LAUNCH_AGENT_LABEL"
+    fi
+    if [ -f "$AUTOHEAL_LOG" ]; then
+        printf '%-15s: %s (last 5 lines)\n' "Auto-Heal Log" "$AUTOHEAL_LOG"
+        tail -n 5 "$AUTOHEAL_LOG" 2>/dev/null | sed 's/^/    /'
+    else
+        printf '%-15s: %s (not found)\n' "Auto-Heal Log" "$AUTOHEAL_LOG"
+    fi
+    echo "------------------------"
+}
 
 # ---------- 只读诊断模式 (--doctor) ----------
 if [ "$MODE" = "doctor" ]; then
@@ -1062,47 +1465,85 @@ if [ "$MODE" = "doctor" ]; then
         APP_VER="$(defaults read "$PLIST_PATH" CFBundleShortVersionString 2>/dev/null || echo "unknown")"
     fi
     info "Antigravity Version: ${APP_VER} | Runtime: ${NODE_BIN}"
-    run_asar_engine doctor "$ASAR_PATH"
-    exit $?
+    DOCTOR_RC=0
+    run_asar_engine doctor "$ASAR_PATH" || DOCTOR_RC=$?
+    # The exit code still comes from the engine doctor alone.
+    print_autoheal_report || true
+    exit "$DOCTOR_RC"
 fi
 
 # ---------- 启用宿主升级自动恢复 (--enable-auto-heal) ----------
 if [ "$MODE" = "enable-auto-heal" ]; then
+    if engine_ops_allowed; then
+        sync_engine_dir || die "同步自动恢复引擎目录失败，已取消启用自动恢复。"
+    fi
+    if ! agent_ops_allowed; then
+        ok "沙盒测试模式：跳过真实 LaunchAgent 创建。"
+        exit 0
+    fi
+    [ -f "$ENGINE_SCRIPT" ] || die "引擎目录中缺少 install.sh (${ENGINE_SCRIPT})，已取消启用自动恢复。"
+    install_launch_agent || die "写入 LaunchAgent 失败 (${LAUNCH_AGENT_PLIST})，已取消启用自动恢复。"
     if cleanup_legacy_launch_agent; then
         ok "已迁移并移除旧版 LaunchAgent (${LEGACY_LAUNCH_AGENT_LABEL})"
     fi
-    write_launch_agent_plist
     ok "已启用宿主升级自动恢复监听 (LaunchAgent: ${LAUNCH_AGENT_LABEL})"
     printf "${C_GRAY}    监听目标: %s${C_RESET}\n" "$ASAR_PATH"
+    printf "${C_GRAY}    引擎脚本: %s${C_RESET}\n" "$ENGINE_SCRIPT"
     printf "${C_GRAY}    停用命令: ./install.sh --disable-auto-heal${C_RESET}\n"
     exit 0
 fi
 
 # ---------- 静默自愈模式 (--auto-heal，宿主更新覆盖 app.asar 后自动恢复) ----------
-rotate_autoheal_log() {
-    local log_file="${USER_DATA_DIR}/custom-theme-autoheal.log"
-    if [ -f "$log_file" ]; then
-        local sz
-        sz="$(wc -c < "$log_file" 2>/dev/null | tr -d ' ' || echo 0)"
-        if [ "${sz:-0}" -gt 262144 ]; then
-            local tmp_log="${log_file}.tmp"
-            tail -n 200 "$log_file" > "$tmp_log" 2>/dev/null && mv -f "$tmp_log" "$log_file" || rm -f "$tmp_log"
-        fi
+autoheal_retry_delay() {
+    local delay_re='^[0-9]+$'
+    if [[ ${AG_AUTOHEAL_RETRY_DELAY:-} =~ $delay_re ]]; then
+        printf '%s\n' "$AG_AUTOHEAL_RETRY_DELAY"
+    else
+        printf '10\n'
     fi
 }
 
+# test -w only checks permission bits; macOS App Management (TCC) denies the write itself, so create and delete a real file.
+probe_dir_writable() {
+    local probe
+    probe="$(mktemp "$1/.agt-write-probe.XXXXXX" 2>/dev/null)" || return 1
+    rm -f "$probe"
+}
+
 if [ "$MODE" = "auto-heal" ]; then
-    rotate_autoheal_log
-    ASAR_STATE="$(run_asar_engine inspect "$ASAR_PATH" 2>/dev/null || echo "ANCHOR_MISSING")"
-    if [ "$ASAR_STATE" = "$EXPECTED_PATCH_STATE" ]; then
+    # A host update may still be writing app.asar: inspect up to 3 times before concluding.
+    RETRY_DELAY="$(autoheal_retry_delay)"
+    INSPECT_RC=0
+    ASAR_STATE=""
+    for INSPECT_ATTEMPT in 1 2 3; do
+        INSPECT_RC=0
+        ASAR_STATE="$(run_asar_engine inspect "$ASAR_PATH" 2>/dev/null)" || INSPECT_RC=$?
+        if [ "$INSPECT_RC" -eq 0 ]; then
+            break
+        fi
+        if [ "$INSPECT_RC" -eq 2 ]; then
+            INSPECT_REASON="未找到注入锚点"
+        else
+            INSPECT_REASON="无法解析 app.asar"
+        fi
+        if [ "$INSPECT_ATTEMPT" -lt 3 ]; then
+            warn "${INSPECT_REASON} (inspect ${INSPECT_ATTEMPT}/3)，宿主可能仍在写入 app.asar，${RETRY_DELAY} 秒后重试..."
+            sleep "$RETRY_DELAY"
+        else
+            warn "${INSPECT_REASON} (inspect ${INSPECT_ATTEMPT}/3)，已停止重试。"
+        fi
+    done
+    if [ "$INSPECT_RC" -eq 0 ] && [ "$ASAR_STATE" = "$EXPECTED_PATCH_STATE" ]; then
+        AUTOHEAL_RESULT="OK"
         exit 0
     fi
-    if [ "$ASAR_STATE" = "ANCHOR_MISSING" ]; then
+    if [ "$INSPECT_RC" -eq 2 ]; then
+        AUTOHEAL_RESULT="ANCHOR_MISSING"
         warn "检测到 Antigravity 已升级且注入锚点发生变化，已安全跳过自动恢复。请运行 ./install.sh --update 更新主题包。"
-        if command -v osascript >/dev/null 2>&1; then
-            osascript -e 'display notification "Antigravity 锚点已变化，请运行 ./install.sh --update 更新主题包" with title "Antigravity Theme"' >/dev/null 2>&1 || true
-        fi
         exit 2
+    fi
+    if [ "$INSPECT_RC" -ne 0 ]; then
+        die "无法解析当前 app.asar，已跳过自动恢复。请运行 ./install.sh --doctor 查看诊断信息。"
     fi
     info "检测到宿主升级覆盖了 app.asar (${ASAR_STATE})，正在静默恢复主题注入..."
     MODE="install"
@@ -1145,6 +1586,8 @@ if [ "$MODE" = "update" ]; then
         info "Hook 无需变动，执行零中断热更新..."
         env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" apply "$STAGING_DIR" "$SCRIPT_DIR" "$APP_THEME_DIR" "$USER_THEME_DIR" >/dev/null
         fix_user_ownership "$USER_DATA_DIR"
+        # The update lands next to this script first; syncing the engine makes auto-heal use it too.
+        refresh_engine_and_agents
         ok "热更新完成：${CURRENT_VERSION} -> ${REMOTE_TAG}！在 Antigravity 窗口按 Cmd + R 即可秒级生效。"
         exit 0
     else
@@ -1161,6 +1604,12 @@ if [ "$MODE" = "update" ]; then
 fi
 
 # ---------- 目录写权限检查与按需 sudo 提权 ----------
+# Auto-heal cannot prompt for sudo: a failed write probe is PERMISSION_DENIED (exit 3) and app.asar stays untouched.
+if [ "$AUTO_HEAL_RUN" -eq 1 ] && { ! probe_dir_writable "$RES_DIR" || [ ! -w "$ASAR_PATH" ]; }; then
+    AUTOHEAL_RESULT="PERMISSION_DENIED"
+    warn "自动恢复无法写入 ${RES_DIR}（macOS「App 管理」权限或只读卷），已保持 app.asar 不变。请双击 install.command 或在终端运行 ./install.sh --install 重新安装。"
+    exit 3
+fi
 if [ ! -w "$RES_DIR" ] || [ ! -w "$ASAR_PATH" ]; then
     if [ "${EUID:-$(id -u)}" -ne 0 ]; then
         if [ "$NON_INTERACTIVE" -eq 1 ]; then
@@ -1271,26 +1720,18 @@ if [ "$MODE" = "uninstall" ]; then
         ok "已删除 ${APP_THEME_DIR}"
     fi
 
-    # 若操作的是真实应用目录（非 /tmp 沙盒），同步清理用户目录与 LaunchAgent
-    case "$APP_PATH" in
-        /tmp/*|/var/folders/*)
-            ;;
-        *)
-            if [ -d "$USER_THEME_DIR" ]; then
-                rm -rf "$USER_THEME_DIR"
-                ok "已删除 ${USER_THEME_DIR}"
-            fi
-            NEW_PLIST="${USER_HOME}/Library/LaunchAgents/${LAUNCH_AGENT_LABEL}.plist"
-            if [ -f "$NEW_PLIST" ]; then
-                launchctl unload "$NEW_PLIST" >/dev/null 2>&1 || true
-                rm -f "$NEW_PLIST"
-                ok "已停用并移除 LaunchAgent (${LAUNCH_AGENT_LABEL})"
-            fi
-            if cleanup_legacy_launch_agent; then
-                ok "已同时清理旧版 LaunchAgent (${LEGACY_LAUNCH_AGENT_LABEL})"
-            fi
-            ;;
-    esac
+    # Real (non-sandbox) apps also lose the user theme dir. Agents are booted out before the engine
+    # dir is deleted, so none is left pointing at a missing script.
+    if ! is_sandbox_app_path && [ -d "$USER_THEME_DIR" ]; then
+        rm -rf "$USER_THEME_DIR"
+        ok "已删除 ${USER_THEME_DIR}"
+    fi
+    if agent_ops_allowed; then
+        remove_launch_agents || true
+    fi
+    if engine_ops_allowed && remove_engine_dir; then
+        ok "已删除自动恢复引擎目录 ${ENGINE_DIR}"
+    fi
 
     echo ""
     ok "卸载完成。重启 Antigravity 即恢复原版外观。"
@@ -1388,17 +1829,12 @@ else
     die "最终自检未通过，已回滚修改。"
 fi
 
-# ---------- 安装流程：6) 平滑迁移旧版 LaunchAgent ----------
-case "$APP_PATH" in
-    /tmp/*|/var/folders/*)
-        ;;
-    *)
-        if cleanup_legacy_launch_agent; then
-            write_launch_agent_plist
-            ok "已将旧版 LaunchAgent 平滑迁移为 ${LAUNCH_AGENT_LABEL}"
-        fi
-        ;;
-esac
+# ---------- Install step 6: refresh the engine dir and repoint auto-heal agents at it ----------
+# Auto-heal itself never syncs: it may run from an old extracted folder and would downgrade the engine.
+if [ "$AUTO_HEAL_RUN" -eq 0 ]; then
+    refresh_engine_and_agents
+fi
+AUTOHEAL_RESULT="HEALED"
 
 echo ""
 printf "${C_CYAN}================ 安装完成 ================${C_RESET}\n"

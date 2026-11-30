@@ -171,6 +171,134 @@ function assertStockBackupMetadata(metaPath, stockBuf, expectedHostVersion) {
     assert.equal(meta.hookVersion, INS01_MANIFEST.hookVersion);
 }
 
+// HEAL-01..04 / WIN-03 fixtures: the stable engine directory, auto-heal agents and the result log.
+const LAUNCH_AGENT_LABEL = 'com.django9944.antigravity-theme.autoheal';
+const LEGACY_LAUNCH_AGENT_LABEL = 'com.django9944.antigravity-custom-themes.autoheal';
+const ENGINE_SHARED_FILES = ['manifest.json', 'core/asar-patcher.js', 'core/updater.js', 'core/package.json', 'dist/runtime/current.css', 'dist/runtime/current.js'];
+const AUTOHEAL_RESULT_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}([+-]\d{2}:\d{2})) (OK|HEALED|DEFERRED|ANCHOR_MISSING|PERMISSION_DENIED|ERROR) host=(\S+) hook=(\S+) theme=(\S+)$/;
+const INSPECT_ATTEMPT_RE = /inspect [1-3]\/3/g;
+
+function localUtcOffset() {
+    const minutes = -new Date().getTimezoneOffset();
+    const abs = Math.abs(minutes);
+    return `${minutes >= 0 ? '+' : '-'}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+}
+
+/**
+ * Every timestamped line in the auto-heal log must be a well-formed result line; `expected` lists
+ * "<RESULT> host=<version>" pairs in order, so a run that writes zero or two lines fails the comparison.
+ */
+function assertAutoHealResults(logPath, expected) {
+    const lines = fs.existsSync(logPath)
+        ? fs.readFileSync(logPath, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => /^\d{4}-\d{2}-\d{2}T/.test(l))
+        : [];
+    const pairs = lines.map((l) => {
+        const m = l.match(AUTOHEAL_RESULT_RE);
+        return m ? `${m[3]} host=${m[4]}` : `<malformed result line: ${l}>`;
+    });
+    assert.deepEqual(pairs, expected, `auto-heal result lines in ${logPath}`);
+    for (const line of lines) {
+        const m = line.match(AUTOHEAL_RESULT_RE);
+        assert.equal(m[2], localUtcOffset(), `result timestamp must carry the local UTC offset: ${line}`);
+        assert.ok(Math.abs(Date.parse(m[1]) - Date.now()) < 10 * 60 * 1000, `result timestamp must be the current time: ${line}`);
+        assert.equal(m[5], INS01_MANIFEST.hookVersion, `hook= must be the manifest hookVersion: ${line}`);
+        assert.equal(m[6], INS01_MANIFEST.version, `theme= must be the manifest version: ${line}`);
+    }
+}
+
+/** The engine dir holds byte-identical copies of the running bundle and the swap leaves no temp siblings. */
+function assertEngineDir(engineDir, installScript) {
+    for (const rel of [installScript, ...ENGINE_SHARED_FILES]) {
+        const copy = path.join(engineDir, ...rel.split('/'));
+        assert.ok(fs.existsSync(copy), `engine dir must contain ${rel}`);
+        assert.equal(sha256(fs.readFileSync(copy)), sha256(fs.readFileSync(path.join(ROOT, ...rel.split('/')))), `engine copy of ${rel} must match the bundle`);
+    }
+    assert.deepEqual(fs.readdirSync(path.dirname(engineDir)), [path.basename(engineDir)], 'engine sync must not leave temp or backup directories behind');
+}
+
+const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const xmlUnescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+
+/** launchctl test double: appends its argv (tab-separated) to a log and answers `print` like launchd. */
+function writeLaunchctlStub(dir) {
+    fs.mkdirSync(dir, { recursive: true });
+    const logPath = path.join(dir, 'launchctl-calls.log');
+    const stubPath = path.join(dir, 'launchctl-stub.sh');
+    fs.writeFileSync(
+        stubPath,
+        [
+            '#!/bin/sh',
+            `printf '%s\\t' "$@" >> ${shQuote(logPath)}`,
+            `printf '\\n' >> ${shQuote(logPath)}`,
+            'if [ "$1" = "print" ]; then',
+            `    printf '%s = {\\n\\tstate = not running\\n\\truns = 3\\n\\tlast exit code = 126\\n}\\n' "$2"`,
+            'fi',
+            'exit 0',
+            ''
+        ].join('\n'),
+        { mode: 0o755 }
+    );
+    const calls = () => (fs.existsSync(logPath)
+        ? fs.readFileSync(logPath, 'utf8').split('\n').filter(Boolean).map((l) => l.replace(/\t$/, '').split('\t'))
+        : []);
+    return { stubPath, logPath, calls };
+}
+
+/** Seed an agent plist the way pre-engine releases wrote it (script inside the extracted folder). */
+function writeAgentPlist(plistPath, label, scriptPath, appPath) {
+    fs.mkdirSync(path.dirname(plistPath), { recursive: true });
+    fs.writeFileSync(
+        plistPath,
+        [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+            '<plist version="1.0">',
+            '<dict>',
+            '    <key>Label</key>',
+            `    <string>${label}</string>`,
+            '    <key>ProgramArguments</key>',
+            '    <array>',
+            '        <string>/bin/bash</string>',
+            `        <string>${scriptPath}</string>`,
+            '        <string>--auto-heal</string>',
+            '        <string>--app-path</string>',
+            `        <string>${appPath}</string>`,
+            '    </array>',
+            '</dict>',
+            '</plist>',
+            ''
+        ].join('\n'),
+        'utf8'
+    );
+}
+
+/** Read a top-level plist string, integer or string array; plutil on macOS, a strict XML reader elsewhere. */
+function readPlistValue(plistPath, key) {
+    if (process.platform === 'darwin') {
+        const r = spawnSync('plutil', ['-convert', 'json', '-o', '-', plistPath], { encoding: 'utf8' });
+        assert.equal(r.status, 0, `plutil -convert json failed for ${plistPath}: ${r.stderr}`);
+        const dict = JSON.parse(r.stdout);
+        assert.ok(Object.hasOwn(dict, key), `plist ${plistPath} must define ${key}`);
+        return dict[key];
+    }
+    const xml = fs.readFileSync(plistPath, 'utf8');
+    const m = xml.match(new RegExp(`<key>${key}</key>\\s*(<string>[^<]*</string>|<integer>\\d+</integer>|<array>[\\s\\S]*?</array>)`));
+    assert.ok(m, `plist ${plistPath} must define ${key}`);
+    if (m[1].startsWith('<integer>')) return Number(m[1].replace(/<\/?integer>/g, ''));
+    if (m[1].startsWith('<string>')) return xmlUnescape(m[1].replace(/<\/?string>/g, ''));
+    return [...m[1].matchAll(/<string>([^<]*)<\/string>/g)].map((s) => xmlUnescape(s[1]));
+}
+
+/** Fake Electron Framework whose EnableEmbeddedAsarIntegrityValidation fuse is on: inject refuses to run. */
+function writeFuseBlockedFramework(appDir) {
+    const fwDir = path.join(appDir, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A');
+    fs.mkdirSync(fwDir, { recursive: true });
+    fs.writeFileSync(
+        path.join(fwDir, 'Electron Framework'),
+        Buffer.concat([Buffer.from('pad-'), Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii'), Buffer.from([1, 9]), Buffer.from('101110011', 'ascii'), Buffer.from('-end')])
+    );
+}
+
 let passed = 0;
 function test(name, fn) {
     try {
@@ -827,7 +955,7 @@ try {
             const psExe = 'powershell.exe';
             const psBase = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1'), '-AppPath', fakeApp, '-NonInteractive'];
             const fakeUserData = path.join(tmpDir, 'WinUserData');
-            const winEnv = { ...process.env, AG_USER_DATA_DIR: fakeUserData };
+            const winEnv = { ...process.env, AG_USER_DATA_DIR: fakeUserData, AG_AUTOHEAL_RETRY_DELAY: '0' };
 
             let r = spawnSync(psExe, psBase, { encoding: 'utf8', env: winEnv });
             assert.equal(r.status, 0, `install.ps1 failed:\n${r.stdout}\n${r.stderr}`);
@@ -917,6 +1045,104 @@ try {
             assert.equal(sha256(fs.readFileSync(fakeAsar)), sha256(brokenBuf), 'app.asar must stay untouched');
             assert.ok(fs.existsSync(backup), 'backup must be kept when uninstall refuses');
         });
+
+        test('Windows install.ps1 syncs the engine dir, logs one timestamped auto-heal result per run and writes ERROR from Die (HEAL-02, WIN-03)', () => {
+            const fakeApp = path.join(tmpDir, 'FakeAntigravityHeal');
+            const fakeRes = path.join(fakeApp, 'resources');
+            fs.mkdirSync(fakeRes, { recursive: true });
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const fakeAsar = path.join(fakeRes, 'app.asar');
+            fs.writeFileSync(fakeAsar, stockBuf);
+
+            const psExe = 'powershell.exe';
+            const psScript = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1')];
+            const psBase = [...psScript, '-AppPath', fakeApp, '-NonInteractive'];
+            const fakeUserData = path.join(tmpDir, 'WinUserDataHeal');
+            const engineDir = path.join(tmpDir, 'WinEngineHeal', 'engine');
+            const log = path.join(fakeUserData, 'custom-theme-autoheal.log');
+            const winEnv = { ...process.env, AG_USER_DATA_DIR: fakeUserData, AG_ENGINE_DIR: engineDir, AG_AUTOHEAL_RETRY_DELAY: '0', AG_NO_NOTIFY: '1' };
+            const runPs = (args) => spawnSync(psExe, args, { encoding: 'utf8', env: winEnv });
+            const winOutput = (res) => `${res.stdout}\n${res.stderr}`;
+
+            // Install copies the running bundle into the engine dir (AG_ENGINE_DIR enables it inside the sandbox).
+            let r = runPs(psBase);
+            assert.equal(r.status, 0, `install.ps1 failed:\n${winOutput(r)}`);
+            assertEngineDir(engineDir, 'install.ps1');
+
+            r = runPs([...psBase, '-AutoHeal']);
+            assert.equal(r.status, 0, `install.ps1 -AutoHeal (patched) failed:\n${winOutput(r)}`);
+            fs.writeFileSync(fakeAsar, stockBuf);
+            r = runPs([...psBase, '-AutoHeal']);
+            assert.equal(r.status, 0, `install.ps1 -AutoHeal (CLEAN) failed:\n${winOutput(r)}`);
+            assert.equal(runPatcher(['inspect', fakeAsar]).stdout.trim(), `PATCHED_${INS01_MANIFEST.hookVersion.toUpperCase()}`);
+
+            const anchorlessBuf = createSyntheticAsar(INS01_ANCHORLESS_UTILS);
+            fs.writeFileSync(fakeAsar, anchorlessBuf);
+            r = runPs([...psBase, '-AutoHeal']);
+            assert.equal(r.status, 2, `install.ps1 -AutoHeal (anchor-less) must exit 2:\n${winOutput(r)}`);
+            assert.equal((winOutput(r).match(INSPECT_ATTEMPT_RE) || []).length, 3, `a missing anchor must be inspected 3 times:\n${winOutput(r)}`);
+            assert.equal(sha256(fs.readFileSync(fakeAsar)), sha256(anchorlessBuf));
+
+            // Doctor keeps its exit code (2 for a missing anchor) and appends the auto-heal status and log tail.
+            r = runPs([...psBase, '-Doctor']);
+            assert.equal(r.status, 2, `install.ps1 -Doctor must keep the engine exit code:\n${winOutput(r)}`);
+            assert.match(r.stdout, /Auto-Heal Log/, 'doctor must print the auto-heal log tail');
+            assert.match(r.stdout, /ANCHOR_MISSING host=unknown/, 'doctor must show the latest result lines');
+
+            // Die before the client is even located still ends with exactly one ERROR line.
+            r = runPs([...psScript, '-AppPath', path.join(tmpDir, 'MissingAntigravityHeal'), '-NonInteractive', '-AutoHeal']);
+            assert.equal(r.status, 1, `install.ps1 -AutoHeal with a missing client must exit 1:\n${winOutput(r)}`);
+            // The sandbox has no Antigravity.exe, so the host version is always "unknown".
+            assertAutoHealResults(log, ['OK host=unknown', 'HEALED host=unknown', 'ANCHOR_MISSING host=unknown', 'ERROR host=unknown']);
+
+            // The task-target decision runs on the XML that `schtasks /Query /XML` prints.
+            const ps1Text = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+            const region = ps1Text.match(/#region AutoHealTaskTarget\r?\n([\s\S]*?)\r?\n#endregion AutoHealTaskTarget/);
+            assert.ok(region, 'install.ps1 must keep the self-contained AutoHealTaskTarget region');
+            const enginePs1 = 'C:\\Users\\Example User\\AppData\\Local\\antigravity-theme\\engine\\install.ps1';
+            const taskXml = (args) => [
+                '<?xml version="1.0" encoding="UTF-16"?>',
+                '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+                '  <Actions Context="Author">',
+                '    <Exec>',
+                '      <Command>powershell.exe</Command>',
+                `      <Arguments>${args}</Arguments>`,
+                '    </Exec>',
+                '  </Actions>',
+                '</Task>'
+            ].join('\r\n');
+            const cases = [
+                { xml: taskXml(`-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${enginePs1}" -AutoHeal`), expected: 'True' },
+                { xml: taskXml(`-NoProfile -File &quot;${enginePs1.toUpperCase()}&quot; -AutoHeal -AppPath &quot;C:\\Apps\\Antigravity&quot;`), expected: 'True' },
+                { xml: taskXml(`-NoProfile -File "${enginePs1.replace(/\\/g, '/')}" -AutoHeal`), expected: 'True' },
+                { xml: taskXml('-NoProfile -File "C:\\Users\\Example User\\Downloads\\antigravity-theme-v0.2.5-windows\\install.ps1" -AutoHeal'), expected: 'False' },
+                { xml: taskXml(`-NoProfile -File "${enginePs1}.bak" -AutoHeal`), expected: 'False' },
+                { xml: taskXml('-NoProfile -Command "Write-Host hi"'), expected: 'False' },
+                { xml: 'ERROR: The system cannot find the file specified.', expected: 'False' },
+                { xml: '', expected: 'False' }
+            ];
+            const casesPath = path.join(tmpDir, 'task-xml-cases.json');
+            fs.writeFileSync(casesPath, JSON.stringify(cases.map(({ xml }) => ({ xml, engine: enginePs1 }))), 'utf8');
+            const harness = path.join(tmpDir, 'task-xml-harness.ps1');
+            fs.writeFileSync(
+                harness,
+                [
+                    '\uFEFF$ErrorActionPreference = \'Stop\'',
+                    region[1],
+                    `$cases = Get-Content -LiteralPath '${casesPath}' -Raw -Encoding UTF8 | ConvertFrom-Json`,
+                    'foreach ($c in $cases) { Write-Output ([string](Test-AutoHealTaskTargetsEngine -TaskXml ([string]$c.xml) -EngineScript ([string]$c.engine))) }',
+                    ''
+                ].join('\r\n'),
+                'utf8'
+            );
+            const h = spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', harness], { encoding: 'utf8' });
+            assert.equal(h.status, 0, `task XML harness failed:\n${h.stdout}\n${h.stderr}`);
+            assert.deepEqual(h.stdout.trim().split(/\r?\n/).map((s) => s.trim()), cases.map((c) => c.expected), 'Test-AutoHealTaskTargetsEngine decisions');
+
+            r = runPs([...psBase, '-Uninstall']);
+            assert.equal(r.status, 0, `install.ps1 -Uninstall failed:\n${winOutput(r)}`);
+            assert.ok(!fs.existsSync(engineDir), 'uninstall must remove the engine dir');
+        });
     }
 
     if (process.platform === 'darwin' || process.platform === 'linux') {
@@ -929,7 +1155,18 @@ try {
             const fakeAsar = path.join(fakeRes, 'app.asar');
             fs.writeFileSync(fakeAsar, stockBuf);
 
-            const env = { ...process.env, AG_USER_DATA_DIR: fakeUserData };
+            // Sandbox HOME + launchctl stub keep doctor/auto-heal away from the real LaunchAgents and launchd;
+            // no retry delay and no osascript notification for the anchor-less auto-heal run below.
+            const fakeHome = path.join(tmpDir, 'E2EHome');
+            fs.mkdirSync(fakeHome, { recursive: true });
+            const env = {
+                ...process.env,
+                HOME: fakeHome,
+                AG_USER_DATA_DIR: fakeUserData,
+                AG_LAUNCHCTL_BIN: writeLaunchctlStub(path.join(tmpDir, 'E2ELaunchctl')).stubPath,
+                AG_AUTOHEAL_RETRY_DELAY: '0',
+                AG_NO_NOTIFY: '1'
+            };
             const baseArgs = [path.join(ROOT, 'install.sh'), '--app-path', fakeApp, '--non-interactive'];
 
             let r = spawnSync('bash', [...baseArgs, '--install'], { encoding: 'utf8', env });
@@ -1166,6 +1403,282 @@ try {
             assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(garbage), 'app.asar must stay untouched');
             assert.ok(fs.existsSync(sb.backup), 'backup must be kept');
             assert.ok(fs.existsSync(path.join(sb.fakeRes, 'custom-theme')), 'no further cleanup after an unparseable app.asar');
+        });
+
+        // HEAL-01..04 / CP-9: every path below is a sandbox; AG_LAUNCH_AGENTS_DIR + AG_LAUNCHCTL_BIN opt the
+        // sandbox into agent handling against a launchctl stub, AG_ENGINE_DIR redirects the engine directory.
+        const makeAutoHealSandbox = (name, asarBuf, { appParent = 'Applications', engineParent = 'Application Support' } = {}) => {
+            const base = path.join(tmpDir, name);
+            const fakeApp = path.join(base, appParent, 'Antigravity.app');
+            const fakeRes = path.join(fakeApp, 'Contents', 'Resources');
+            const fakeHome = path.join(base, 'Home');
+            const userData = path.join(base, 'UserData');
+            const engineDir = path.join(base, engineParent, 'antigravity-theme', 'engine');
+            const launchAgentsDir = path.join(fakeHome, 'Library', 'LaunchAgents');
+            fs.mkdirSync(fakeRes, { recursive: true });
+            fs.mkdirSync(fakeHome, { recursive: true });
+            writeFakeInfoPlist(fakeApp, '2.36.0');
+            const fakeAsar = path.join(fakeRes, 'app.asar');
+            fs.writeFileSync(fakeAsar, asarBuf);
+            const stub = writeLaunchctlStub(path.join(base, 'launchctl'));
+            const env = {
+                ...process.env,
+                HOME: fakeHome,
+                AG_USER_DATA_DIR: userData,
+                AG_ENGINE_DIR: engineDir,
+                AG_LAUNCH_AGENTS_DIR: launchAgentsDir,
+                AG_LAUNCHCTL_BIN: stub.stubPath,
+                AG_AUTOHEAL_RETRY_DELAY: '0',
+                AG_NO_NOTIFY: '1'
+            };
+            delete env.SUDO_UID;
+            delete env.SUDO_USER;
+            const run = (extraEnv, args) => spawnSync('bash', [path.join(ROOT, 'install.sh'), '--app-path', fakeApp, '--non-interactive', ...args], { encoding: 'utf8', env: { ...env, ...extraEnv } });
+            return {
+                base,
+                fakeApp,
+                fakeRes,
+                fakeAsar,
+                userData,
+                engineDir,
+                agentPlist: path.join(launchAgentsDir, `${LAUNCH_AGENT_LABEL}.plist`),
+                legacyPlist: path.join(launchAgentsDir, `${LEGACY_LAUNCH_AGENT_LABEL}.plist`),
+                log: path.join(userData, 'custom-theme-autoheal.log'),
+                state: path.join(userData, 'custom-theme-autoheal.state'),
+                host: plistHostVersion('2.36.0'),
+                stubLog: stub.logPath,
+                launchctlCalls: stub.calls,
+                run: (...args) => run({}, args),
+                runWith: (extraEnv, ...args) => run(extraEnv, args)
+            };
+        };
+        const uid = String(process.getuid());
+        const engineArgs = (sb) => ['/bin/bash', path.join(sb.engineDir, 'install.sh'), '--auto-heal', '--app-path', sb.fakeApp];
+        const assertAgentLoadedViaBootstrap = (calls, sb, label) => {
+            const bootout = calls.findIndex((c) => c[0] === 'bootout' && c[1] === `gui/${uid}/${LAUNCH_AGENT_LABEL}`);
+            const enable = calls.findIndex((c, i) => i > bootout && c[0] === 'enable' && c[1] === `gui/${uid}/${LAUNCH_AGENT_LABEL}`);
+            const bootstrap = calls.findIndex((c, i) => i > enable && c[0] === 'bootstrap' && c[1] === `gui/${uid}` && c[2] === sb.agentPlist);
+            assert.ok(bootout >= 0 && enable > bootout && bootstrap > enable, `${label}: launchctl must run bootout -> enable -> bootstrap in gui/${uid}:\n${JSON.stringify(calls)}`);
+            assert.ok(!calls.some((c) => c[0] === 'load' || c[0] === 'unload'), `${label}: deprecated launchctl load/unload must not be used`);
+        };
+
+        test('install.sh --install syncs the engine dir and repoints stale and legacy LaunchAgents at it; uninstall removes both (HEAL-01, HEAL-02, CP-9)', () => {
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const sb = makeAutoHealSandbox('HealMigrate', stockBuf);
+            // Agents left behind by earlier releases point into an extracted folder under ~/Documents.
+            const oldScript = path.join(sb.base, 'Documents', 'antigravity-theme', 'install.sh');
+            writeAgentPlist(sb.agentPlist, LAUNCH_AGENT_LABEL, oldScript, sb.fakeApp);
+            writeAgentPlist(sb.legacyPlist, LEGACY_LAUNCH_AGENT_LABEL, oldScript, sb.fakeApp);
+
+            let r = sb.run('--install');
+            assert.equal(r.status, 0, `install.sh --install failed:\n${output(r)}`);
+            assertEngineDir(sb.engineDir, 'install.sh');
+            assert.deepEqual(readPlistValue(sb.agentPlist, 'ProgramArguments'), engineArgs(sb), 'the current-label agent must run the engine copy of install.sh');
+            assert.deepEqual(readPlistValue(sb.agentPlist, 'WatchPaths'), [sb.fakeAsar]);
+            assert.equal(readPlistValue(sb.agentPlist, 'ThrottleInterval'), 10);
+            assert.equal(readPlistValue(sb.agentPlist, 'StandardOutPath'), sb.log);
+            assert.equal(readPlistValue(sb.agentPlist, 'StandardErrorPath'), sb.log);
+            assert.ok(!fs.existsSync(sb.legacyPlist), 'the legacy-label agent must be removed');
+            const calls = sb.launchctlCalls();
+            assertAgentLoadedViaBootstrap(calls, sb, 'migration');
+            assert.ok(calls.some((c) => c[0] === 'bootout' && c[1] === `gui/${uid}/${LEGACY_LAUNCH_AGENT_LABEL}`), 'the legacy agent must be booted out');
+
+            // An agent that already points at the engine is left alone.
+            r = sb.run('--install');
+            assert.equal(r.status, 0, `install.sh reinstall failed:\n${output(r)}`);
+            assert.deepEqual(sb.launchctlCalls(), calls, 'reinstall must not reload an agent that already targets the engine');
+            assertEngineDir(sb.engineDir, 'install.sh');
+
+            r = sb.run('--uninstall');
+            assert.equal(r.status, 0, `install.sh --uninstall failed:\n${output(r)}`);
+            assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(stockBuf));
+            assert.ok(!fs.existsSync(sb.engineDir), 'uninstall must remove the engine dir');
+            assert.ok(!fs.existsSync(sb.agentPlist), 'uninstall must remove the agent plist');
+            const uninstallCalls = sb.launchctlCalls().slice(calls.length);
+            assert.ok(uninstallCalls.some((c) => c[0] === 'bootout' && c[1] === `gui/${uid}/${LAUNCH_AGENT_LABEL}`), `uninstall must boot out the agent:\n${JSON.stringify(uninstallCalls)}`);
+            assert.ok(!uninstallCalls.some((c) => c[0] === 'load' || c[0] === 'unload'), 'uninstall must not use launchctl unload');
+        });
+
+        test('install.sh --enable-auto-heal XML-escapes the plist, doctor reports the agent read-only, and disable boots it out (HEAL-03, HEAL-01)', () => {
+            const sb = makeAutoHealSandbox('HealEscape', createSyntheticAsar(INS01_STOCK_UTILS), {
+                appParent: 'Apps & <Test> Dir',
+                engineParent: 'Support & <Engine> Dir'
+            });
+            let r = sb.run('--enable-auto-heal');
+            assert.equal(r.status, 0, `install.sh --enable-auto-heal failed:\n${output(r)}`);
+            assertEngineDir(sb.engineDir, 'install.sh');
+            const raw = fs.readFileSync(sb.agentPlist, 'utf8');
+            assert.ok(raw.includes('Apps &amp; &lt;Test&gt; Dir') && raw.includes('Support &amp; &lt;Engine&gt; Dir'), `plist values must be XML-escaped:\n${raw}`);
+            assert.ok(!raw.includes('<Test>') && !raw.includes('<Engine>'), 'raw < must never reach the plist');
+            if (process.platform === 'darwin') {
+                const lint = spawnSync('plutil', ['-lint', sb.agentPlist], { encoding: 'utf8' });
+                assert.equal(lint.status, 0, `plutil -lint must accept the plist:\n${lint.stdout}${lint.stderr}`);
+                // `plutil -extract ... raw` ends its output with one newline.
+                const extract = (keyPath) => {
+                    const res = spawnSync('plutil', ['-extract', keyPath, 'raw', '-o', '-', sb.agentPlist], { encoding: 'utf8' });
+                    assert.equal(res.status, 0, `plutil -extract ${keyPath} failed: ${res.stderr}`);
+                    return res.stdout.replace(/\n$/, '');
+                };
+                assert.equal(extract('ProgramArguments.1'), path.join(sb.engineDir, 'install.sh'));
+                assert.equal(extract('ProgramArguments.4'), sb.fakeApp);
+                assert.equal(extract('WatchPaths.0'), sb.fakeAsar);
+            }
+            assert.deepEqual(readPlistValue(sb.agentPlist, 'ProgramArguments'), engineArgs(sb));
+            assertAgentLoadedViaBootstrap(sb.launchctlCalls(), sb, 'enable');
+
+            // Under sudo the agent still goes into the invoking user's gui/<SUDO_UID> domain, never root's.
+            const callsBeforeSudo = sb.launchctlCalls().length;
+            r = sb.runWith({ SUDO_UID: '4242' }, '--enable-auto-heal');
+            assert.equal(r.status, 0, `install.sh --enable-auto-heal (SUDO_UID) failed:\n${output(r)}`);
+            const sudoCalls = sb.launchctlCalls().slice(callsBeforeSudo);
+            assert.ok(sudoCalls.some((c) => c[0] === 'bootstrap' && c[1] === 'gui/4242' && c[2] === sb.agentPlist), `bootstrap must target gui/$SUDO_UID:\n${JSON.stringify(sudoCalls)}`);
+            assert.ok(!sudoCalls.some((c) => c.some((arg) => arg === `gui/${uid}` || arg.startsWith(`gui/${uid}/`))), 'no launchctl call may target the effective uid under sudo');
+
+            // doctor: agent target + existence, last exit code via `launchctl print`, last 5 log lines; writes nothing.
+            fs.mkdirSync(sb.userData, { recursive: true });
+            fs.writeFileSync(sb.log, Array.from({ length: 7 }, (_, i) => `doctor-tail-line-${i + 1}`).join('\n') + '\n');
+            const snapshot = () => {
+                const entries = [];
+                const walk = (dir) => {
+                    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                        const p = path.join(dir, entry.name);
+                        if (p === sb.stubLog) continue;
+                        if (entry.isDirectory()) walk(p);
+                        else entries.push(`${p}:${sha256(fs.readFileSync(p))}:${fs.statSync(p).mtimeMs}`);
+                    }
+                };
+                walk(sb.base);
+                return entries.sort();
+            };
+            const before = snapshot();
+            const callsBefore = sb.launchctlCalls().length;
+            r = sb.run('--doctor');
+            assert.equal(r.status, 0, `install.sh --doctor failed:\n${output(r)}`);
+            assert.deepEqual(snapshot(), before, 'doctor must not write anything');
+            assert.ok(sb.launchctlCalls().slice(callsBefore).every((c) => c[0] === 'print'), 'doctor may only run launchctl print');
+            const scriptLine = r.stdout.match(/Agent Script\s*:\s*(.*) \((exists|missing)\)/);
+            assert.ok(scriptLine, `doctor must print the agent script path:\n${r.stdout}`);
+            assert.equal(scriptLine[1], path.join(sb.engineDir, 'install.sh'));
+            assert.equal(scriptLine[2], 'exists');
+            assert.match(r.stdout, /Last Exit Code\s*:\s*126/, 'doctor must parse "last exit code" from launchctl print');
+            for (let i = 3; i <= 7; i++) assert.ok(r.stdout.includes(`doctor-tail-line-${i}`), `doctor must print log line ${i}`);
+            for (const i of [1, 2]) assert.doesNotMatch(r.stdout, new RegExp(`doctor-tail-line-${i}(?!\\d)`), `doctor must print only the last 5 log lines (saw line ${i})`);
+
+            const callsBeforeDisable = sb.launchctlCalls().length;
+            r = sb.run('--disable-auto-heal');
+            assert.equal(r.status, 0, `install.sh --disable-auto-heal failed:\n${output(r)}`);
+            assert.ok(!fs.existsSync(sb.agentPlist), 'disable must remove the plist');
+            const disableCalls = sb.launchctlCalls().slice(callsBeforeDisable);
+            assert.ok(disableCalls.some((c) => c[0] === 'bootout' && c[1] === `gui/${uid}/${LAUNCH_AGENT_LABEL}`), `disable must boot out the agent:\n${JSON.stringify(disableCalls)}`);
+            assert.ok(!disableCalls.some((c) => c[0] === 'load' || c[0] === 'unload'), 'disable must not use launchctl unload');
+        });
+
+        test('install.sh --auto-heal retries a missing anchor 3 times, logs one timestamped ANCHOR_MISSING line per run and notifies once per result and host (HEAL-03, WIN-03)', () => {
+            const anchorlessBuf = createSyntheticAsar(INS01_ANCHORLESS_UTILS);
+            const sb = makeAutoHealSandbox('HealAnchor', anchorlessBuf);
+            const pair = `ANCHOR_MISSING host=${sb.host}`;
+
+            let r = sb.run('--auto-heal');
+            assert.equal(r.status, 2, `anchor-less auto-heal must exit 2:\n${output(r)}`);
+            assert.equal((output(r).match(INSPECT_ATTEMPT_RE) || []).length, 3, `a missing anchor must be inspected 3 times:\n${output(r)}`);
+            assertAutoHealResults(sb.log, [pair]);
+            assert.equal(fs.readFileSync(sb.state, 'utf8'), `${pair}\n`, 'the first failure must be notified and recorded');
+
+            // Same result and host version: a new log line, but no second notification (state file untouched).
+            const past = new Date('2001-01-01T00:00:00Z');
+            fs.utimesSync(sb.state, past, past);
+            r = sb.run('--auto-heal');
+            assert.equal(r.status, 2, `repeated anchor-less auto-heal must exit 2:\n${output(r)}`);
+            assertAutoHealResults(sb.log, [pair, pair]);
+            assert.equal(fs.statSync(sb.state).mtimeMs, past.getTime(), 'an identical failure must not notify again');
+            assert.equal(fs.readFileSync(sb.state, 'utf8'), `${pair}\n`);
+
+            if (process.platform === 'darwin') {
+                // A new host version is a new failure and is notified again.
+                writeFakeInfoPlist(sb.fakeApp, '2.37.0');
+                r = sb.run('--auto-heal');
+                assert.equal(r.status, 2);
+                assertAutoHealResults(sb.log, [pair, pair, 'ANCHOR_MISSING host=2.37.0']);
+                assert.equal(fs.readFileSync(sb.state, 'utf8'), 'ANCHOR_MISSING host=2.37.0\n');
+            }
+            assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(anchorlessBuf), 'auto-heal must never write an anchor-less app.asar');
+
+            // doctor keeps its exit code (2 for a missing anchor) and still reports the auto-heal state.
+            r = sb.run('--doctor');
+            assert.equal(r.status, 2, `doctor must keep the engine exit code:\n${output(r)}`);
+            assert.match(r.stdout, /Auto-Heal Log/, 'doctor must print the auto-heal log tail');
+            assert.match(r.stdout, /LaunchAgent\s*:.*not installed/, 'doctor must report a missing agent');
+        });
+
+        test('install.sh --auto-heal writes exactly one OK, HEALED, PERMISSION_DENIED or ERROR line per run (HEAL-01, CP-9)', () => {
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const sb = makeAutoHealSandbox('HealResults', stockBuf);
+            const currentState = `PATCHED_${INS01_MANIFEST.hookVersion.toUpperCase()}`;
+
+            // A plain install refreshes the engine but never creates an agent nobody asked for.
+            let r = sb.run('--install');
+            assert.equal(r.status, 0, `install.sh --install failed:\n${output(r)}`);
+            assertEngineDir(sb.engineDir, 'install.sh');
+            assert.ok(!fs.existsSync(sb.agentPlist) && !fs.existsSync(sb.legacyPlist), 'install must not create an agent when none existed');
+            assert.deepEqual(sb.launchctlCalls(), [], 'install must not touch launchd when no agent exists');
+
+            r = sb.run('--auto-heal');
+            assert.equal(r.status, 0, `auto-heal (already patched) failed:\n${output(r)}`);
+            assertAutoHealResults(sb.log, [`OK host=${sb.host}`]);
+
+            fs.writeFileSync(sb.fakeAsar, stockBuf);
+            r = sb.run('--auto-heal');
+            assert.equal(r.status, 0, `auto-heal (CLEAN) failed:\n${output(r)}`);
+            assert.equal(runPatcher(['inspect', sb.fakeAsar]).stdout.trim(), currentState, 'auto-heal must re-inject the hook');
+            assertAutoHealResults(sb.log, [`OK host=${sb.host}`, `HEALED host=${sb.host}`]);
+            assert.ok(!fs.existsSync(sb.state), 'successful runs must not leave a notification state behind');
+            const expected = [`OK host=${sb.host}`, `HEALED host=${sb.host}`];
+
+            if (process.getuid() !== 0) {
+                // A real write probe catches what `test -w` misses (e.g. macOS App Management denials).
+                fs.writeFileSync(sb.fakeAsar, stockBuf);
+                fs.chmodSync(sb.fakeRes, 0o555);
+                try {
+                    r = sb.run('--auto-heal');
+                } finally {
+                    fs.chmodSync(sb.fakeRes, 0o755);
+                }
+                assert.equal(r.status, 3, `auto-heal on a read-only Resources dir must exit 3:\n${output(r)}`);
+                assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(stockBuf), 'PERMISSION_DENIED must leave app.asar untouched');
+                assert.deepEqual(fs.readdirSync(sb.fakeRes).sort(), ['app.asar', 'custom-theme'], 'the write probe must clean up after itself');
+                expected.push(`PERMISSION_DENIED host=${sb.host}`);
+                assertAutoHealResults(sb.log, expected);
+                assert.equal(fs.readFileSync(sb.state, 'utf8'), `PERMISSION_DENIED host=${sb.host}\n`);
+            } else {
+                console.log('[SKIP] running as root: a read-only Resources dir cannot deny writes');
+            }
+
+            // die() deep inside the heal (inject refused by the integrity fuse) still writes exactly one ERROR line.
+            fs.writeFileSync(sb.fakeAsar, stockBuf);
+            writeFuseBlockedFramework(sb.fakeApp);
+            r = sb.run('--auto-heal');
+            assert.equal(r.status, 1, `auto-heal must exit 1 when inject dies:\n${output(r)}`);
+            assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(stockBuf), 'a failed heal must leave app.asar untouched');
+            expected.push(`ERROR host=${sb.host}`);
+            assertAutoHealResults(sb.log, expected);
+            assert.equal(fs.readFileSync(sb.state, 'utf8'), `ERROR host=${sb.host}\n`);
+        });
+
+        test('install.sh never replaces or deletes an engine dir it did not create (HEAL-02)', () => {
+            const sb = makeAutoHealSandbox('HealForeignEngine', createSyntheticAsar(INS01_STOCK_UTILS));
+            fs.mkdirSync(sb.engineDir, { recursive: true });
+            fs.writeFileSync(path.join(sb.engineDir, 'unrelated.txt'), 'not an engine copy');
+            writeAgentPlist(sb.agentPlist, LAUNCH_AGENT_LABEL, path.join(sb.base, 'Downloads', 'install.sh'), sb.fakeApp);
+
+            let r = sb.run('--install');
+            assert.equal(r.status, 0, `install.sh --install must still install the theme:\n${output(r)}`);
+            assert.deepEqual(fs.readdirSync(sb.engineDir), ['unrelated.txt'], 'a foreign directory must never be replaced');
+            assert.equal(readPlistValue(sb.agentPlist, 'ProgramArguments')[1], path.join(sb.base, 'Downloads', 'install.sh'), 'agents must not be pointed at an engine that was not synced');
+            assert.deepEqual(sb.launchctlCalls(), []);
+
+            r = sb.run('--uninstall');
+            assert.equal(r.status, 0, `install.sh --uninstall failed:\n${output(r)}`);
+            assert.deepEqual(fs.readdirSync(sb.engineDir), ['unrelated.txt'], 'a foreign directory must never be deleted');
         });
     }
 
