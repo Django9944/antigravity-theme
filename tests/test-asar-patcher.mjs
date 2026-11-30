@@ -457,7 +457,10 @@ try {
         const cleanStage = path.join(tmpDir, 'upd-clean-stage');
         const cleanRuntime = path.join(cleanStage, 'dist', 'runtime');
         fs.mkdirSync(cleanRuntime, { recursive: true });
-        fs.writeFileSync(path.join(cleanStage, 'manifest.json'), JSON.stringify({ payloadDir: 'dist/runtime', payloads: ['current.css', 'current.js'] }));
+        fs.writeFileSync(
+            path.join(cleanStage, 'manifest.json'),
+            JSON.stringify({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['current.css', 'current.js'] })
+        );
         fs.writeFileSync(path.join(cleanRuntime, 'current.css'), '/* css */');
         fs.writeFileSync(path.join(cleanRuntime, 'current.js'), '/* js */');
         updater.assertSafeStagingTree(cleanStage);
@@ -1895,6 +1898,357 @@ try {
             'https://github.com/big-stream': { statusCode: 200, headers: {}, chunks: ['x'.repeat(600), 'y'.repeat(600)] }
         });
         await assert.rejects(() => updater.httpGetBuffer('https://github.com/big-stream', 5, 5000, 1024, streamOverflowMock));
+
+        // Exhausted redirects, timeout, and non-2xx responses
+        const loopMock = makeMockRequest({
+            'https://github.com/r1': { statusCode: 302, headers: { location: 'https://github.com/r2' } },
+            'https://github.com/r2': { statusCode: 302, headers: { location: 'https://github.com/r1' } }
+        });
+        await assert.rejects(() => updater.httpGetBuffer('https://github.com/r1', 1, 5000, 1024, loopMock), /重定向/);
+
+        const notFoundMock = makeMockRequest({
+            'https://github.com/missing': { statusCode: 404, chunks: [] }
+        });
+        await assert.rejects(() => updater.httpGetBuffer('https://github.com/missing', 5, 5000, 1024, notFoundMock), /HTTP 404/);
+
+        const timeoutMock = (_targetUrl, _opts, _onResponse) => {
+            const req = new EventEmitter();
+            req.destroy = (err) => {
+                if (err) queueMicrotask(() => req.emit('error', err));
+            };
+            queueMicrotask(() => req.emit('timeout'));
+            return req;
+        };
+        await assert.rejects(() => updater.httpGetBuffer('https://github.com/slow', 5, 50, 1024, timeoutMock), /超时/);
+    });
+
+    await testAsync('core/updater.js enforces Ed25519 signature, exact asset names, manifest schema, allowlists, and fail-closed cleanup', async () => {
+        const updater = require(UPDATER);
+
+        const buildStoreZip = (entries) => {
+            const crcTable = (() => {
+                const tbl = new Uint32Array(256);
+                for (let n = 0; n < 256; n++) {
+                    let c = n;
+                    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+                    tbl[n] = c >>> 0;
+                }
+                return tbl;
+            })();
+            const crc32 = (buf) => {
+                let c = 0xffffffff;
+                for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+                return (c ^ 0xffffffff) >>> 0;
+            };
+            const localParts = [];
+            const centralParts = [];
+            let offset = 0;
+            for (const entry of entries) {
+                const nameBuf = Buffer.from(entry.name, 'utf8');
+                const dataBuf = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data || '', 'utf8');
+                const crc = crc32(dataBuf);
+                const extAttr = entry.externalAttributes ?? (0o100644 << 16);
+
+                const local = Buffer.alloc(30 + nameBuf.length);
+                local.writeUInt32LE(0x04034b50, 0);
+                local.writeUInt16LE(20, 4);
+                local.writeUInt16LE(0x0800, 6);
+                local.writeUInt16LE(0, 8);
+                local.writeUInt32LE(crc, 14);
+                local.writeUInt32LE(dataBuf.length, 18);
+                local.writeUInt32LE(dataBuf.length, 22);
+                local.writeUInt16LE(nameBuf.length, 26);
+                nameBuf.copy(local, 30);
+                localParts.push(local, dataBuf);
+
+                const central = Buffer.alloc(46 + nameBuf.length);
+                central.writeUInt32LE(0x02014b50, 0);
+                central.writeUInt16LE(0x031e, 4);
+                central.writeUInt16LE(20, 6);
+                central.writeUInt16LE(0x0800, 8);
+                central.writeUInt16LE(0, 10);
+                central.writeUInt32LE(crc, 16);
+                central.writeUInt32LE(dataBuf.length, 20);
+                central.writeUInt32LE(dataBuf.length, 24);
+                central.writeUInt16LE(nameBuf.length, 28);
+                central.writeUInt32LE(extAttr >>> 0, 38);
+                central.writeUInt32LE(offset >>> 0, 42);
+                nameBuf.copy(central, 46);
+                centralParts.push(central);
+
+                offset += local.length + dataBuf.length;
+            }
+            const cdBuf = Buffer.concat(centralParts);
+            const eocd = Buffer.alloc(22);
+            eocd.writeUInt32LE(0x06054b50, 0);
+            eocd.writeUInt16LE(entries.length, 8);
+            eocd.writeUInt16LE(entries.length, 10);
+            eocd.writeUInt32LE(cdBuf.length, 12);
+            eocd.writeUInt32LE(offset >>> 0, 16);
+            return Buffer.concat([...localParts, cdBuf, eocd]);
+        };
+
+        const makeMockRequest = (routes) => (targetUrl, _opts, onResponse) => {
+            const req = new EventEmitter();
+            req.destroy = (err) => {
+                if (err) queueMicrotask(() => req.emit('error', err));
+            };
+            queueMicrotask(() => {
+                const handler = routes[targetUrl];
+                if (!handler) {
+                    const res = new EventEmitter();
+                    res.statusCode = 404;
+                    res.headers = {};
+                    res.resume = () => {};
+                    onResponse(res);
+                    return;
+                }
+                const res = new EventEmitter();
+                res.statusCode = handler.statusCode ?? 200;
+                res.headers = handler.headers || {};
+                res.resume = () => {};
+                onResponse(res);
+                if (handler.body !== undefined) {
+                    res.emit('data', Buffer.isBuffer(handler.body) ? handler.body : Buffer.from(handler.body));
+                    res.emit('end');
+                }
+            });
+            return req;
+        };
+
+        const kpPrimary = crypto.generateKeyPairSync('ed25519');
+        const kpBackup = crypto.generateKeyPairSync('ed25519');
+        const kpRogue = crypto.generateKeyPairSync('ed25519');
+        const spkiBase64 = (kp) => kp.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+        const signBytes = (kp, buf) => `${crypto.sign(null, buf, kp.privateKey).toString('base64')}\n`;
+
+        const localManifest = {
+            repo: 'Django9944/antigravity-theme',
+            version: 'v0.2.7',
+            hookVersion: 'v2',
+            payloadDir: 'dist/runtime',
+            payloads: ['current.css', 'current.js'],
+            releaseSigningKeys: [
+                { id: 'key-1', algorithm: 'ed25519', publicKey: spkiBase64(kpPrimary) },
+                { id: 'key-2', algorithm: 'ed25519', publicKey: spkiBase64(kpBackup) }
+            ]
+        };
+
+        // 1) Exact asset selection: rejects universal/wrong-platform/arbitrary ZIPs
+        assert.equal(
+            updater.selectReleaseAsset(
+                [
+                    { name: 'antigravity-theme-v0.2.8.zip', browser_download_url: 'https://github.com/a.zip' },
+                    { name: 'antigravity-theme-v0.2.8-universal.zip', browser_download_url: 'https://github.com/u.zip' },
+                    { name: 'antigravity-theme-v0.2.8-windows.zip', browser_download_url: 'https://github.com/w.zip' }
+                ],
+                'v0.2.8',
+                'macos'
+            ),
+            null
+        );
+        assert.equal(
+            updater.selectReleaseAsset(
+                [
+                    { name: 'antigravity-theme-v0.2.8-macos.zip', browser_download_url: 'https://github.com/m.zip' },
+                    { name: 'antigravity-theme-v0.2.8-windows.zip', browser_download_url: 'https://github.com/w.zip' }
+                ],
+                'v0.2.8',
+                'macos'
+            )?.name,
+            'antigravity-theme-v0.2.8-macos.zip'
+        );
+
+        const goodZipEntries = (manifestOverride = null) => [
+            {
+                name: 'manifest.json',
+                data: JSON.stringify(
+                    manifestOverride ?? {
+                        version: 'v0.2.8',
+                        hookVersion: 'v2',
+                        payloadDir: 'dist/runtime',
+                        payloads: ['current.css', 'current.js']
+                    }
+                )
+            },
+            { name: 'dist/runtime/current.css', data: '/* v0.2.8 css */' },
+            { name: 'dist/runtime/current.js', data: '/* v0.2.8 js */' },
+            { name: 'install.sh', data: '#!/usr/bin/env bash\n' }
+        ];
+
+        const makeSignedReleaseRoutes = ({
+            tag = 'v0.2.8',
+            zipName = 'antigravity-theme-v0.2.8-macos.zip',
+            zipBuf = buildStoreZip(goodZipEntries()),
+            sumsBuf = null,
+            sigText = null,
+            includeSig = true,
+            includeSums = true,
+            signingKey = kpPrimary,
+            extraAssets = []
+        } = {}) => {
+            const actualSums = sumsBuf ?? Buffer.from(`${sha256(zipBuf)}  ${zipName}\n`, 'utf8');
+            const actualSig = sigText ?? signBytes(signingKey, actualSums);
+            const zipUrl = `https://github.com/Django9944/antigravity-theme/releases/download/${tag}/${zipName}`;
+            const sumsUrl = `https://github.com/Django9944/antigravity-theme/releases/download/${tag}/SHA256SUMS.txt`;
+            const sigUrl = `https://github.com/Django9944/antigravity-theme/releases/download/${tag}/SHA256SUMS.txt.sig`;
+            const assets = [
+                { name: zipName, browser_download_url: zipUrl },
+                ...extraAssets
+            ];
+            if (includeSums) assets.push({ name: 'SHA256SUMS.txt', browser_download_url: sumsUrl });
+            if (includeSig) assets.push({ name: 'SHA256SUMS.txt.sig', browser_download_url: sigUrl });
+            return {
+                'https://api.github.com/repos/Django9944/antigravity-theme/releases/latest': {
+                    body: JSON.stringify({
+                        tag_name: tag,
+                        published_at: '2026-12-01T00:00:00Z',
+                        html_url: `https://github.com/Django9944/antigravity-theme/releases/tag/${tag}`,
+                        body: 'Release notes',
+                        assets
+                    })
+                },
+                [zipUrl]: { body: zipBuf },
+                [sumsUrl]: { body: actualSums },
+                [sigUrl]: { body: actualSig }
+            };
+        };
+
+        // 2) fetchLatestRelease exported and works with injected requestFn
+        const fetched = await updater.fetchLatestRelease(
+            'Django9944/antigravity-theme',
+            'macos',
+            makeMockRequest(makeSignedReleaseRoutes())
+        );
+        assert.equal(fetched.assetName, 'antigravity-theme-v0.2.8-macos.zip');
+        assert.ok(fetched.signatureUrl && fetched.signatureUrl.endsWith('/SHA256SUMS.txt.sig'));
+
+        // 3) Missing signature, tampered SHA256SUMS, bad signature, rogue key, missing local keys -> zero files written
+        const failBeforeWriteCases = [
+            ['missing signature', makeSignedReleaseRoutes({ includeSig: false }), localManifest],
+            ['tampered signature', makeSignedReleaseRoutes({ sigText: `${Buffer.alloc(64, 7).toString('base64')}\n` }), localManifest],
+            ['1-byte tampered SHA256SUMS', (() => {
+                const zipBuf = buildStoreZip(goodZipEntries());
+                const rawSums = Buffer.from(`${sha256(zipBuf)}  antigravity-theme-v0.2.8-macos.zip\n`, 'utf8');
+                const sig = signBytes(kpPrimary, rawSums);
+                const tampered = Buffer.concat([rawSums, Buffer.from(' ')]);
+                return makeSignedReleaseRoutes({ zipBuf, sumsBuf: tampered, sigText: sig });
+            })(), localManifest],
+            ['rogue signing key', makeSignedReleaseRoutes({ signingKey: kpRogue }), localManifest],
+            ['empty local releaseSigningKeys', makeSignedReleaseRoutes(), { ...localManifest, releaseSigningKeys: [] }]
+        ];
+        for (const [label, routes, manifestCfg] of failBeforeWriteCases) {
+            const wd = path.join(tmpDir, `upd-fail-${label.replace(/[^a-z0-9]/gi, '-')}`);
+            fs.mkdirSync(wd, { recursive: true });
+            await assert.rejects(
+                () => updater.downloadRelease({ workDir: wd, manifest: manifestCfg, platform: 'macos', requestFn: makeMockRequest(routes) }),
+                (err) => err && err.exitCode === 4,
+                label
+            );
+            assert.deepEqual(fs.readdirSync(wd), [], `no files may be written on ${label}`);
+        }
+
+        // 4) Valid signature, mismatched ZIP checksum -> fails closed AND deletes downloaded ZIP
+        {
+            const wd = path.join(tmpDir, 'upd-bad-zip-sha');
+            fs.mkdirSync(wd, { recursive: true });
+            const fakeSums = Buffer.from(`${'0'.repeat(64)}  antigravity-theme-v0.2.8-macos.zip\n`, 'utf8');
+            const routes = makeSignedReleaseRoutes({ sumsBuf: fakeSums, signingKey: kpPrimary });
+            await assert.rejects(
+                () => updater.downloadRelease({ workDir: wd, manifest: localManifest, platform: 'macos', requestFn: makeMockRequest(routes) }),
+                (err) => err && err.exitCode === 4
+            );
+            assert.deepEqual(fs.readdirSync(wd), [], 'failed download must delete ZIP from workDir');
+        }
+
+        // 5) Missing platform asset (only windows/universal exists) -> fails closed
+        {
+            const wd = path.join(tmpDir, 'upd-wrong-plat');
+            fs.mkdirSync(wd, { recursive: true });
+            const routes = makeSignedReleaseRoutes({ zipName: 'antigravity-theme-v0.2.8-windows.zip' });
+            await assert.rejects(
+                () => updater.downloadRelease({ workDir: wd, manifest: localManifest, platform: 'macos', requestFn: makeMockRequest(routes) }),
+                (err) => err && err.exitCode === 4
+            );
+            assert.deepEqual(fs.readdirSync(wd), []);
+        }
+
+        // 6) Hostile ZIPs (../ traversal & symlink) and hostile manifests / extra files -> reject & clean up
+        const hostileArchiveCases = [
+            ['zip path traversal', buildStoreZip([...goodZipEntries(), { name: '../escape.txt', data: 'pwn' }])],
+            ['zip symlink entry', buildStoreZip([...goodZipEntries(), { name: 'leak.txt', data: '/etc/passwd', externalAttributes: (0o120777 << 16) }])],
+            ['missing manifest', buildStoreZip([{ name: 'dist/runtime/current.css', data: 'x' }])],
+            ['version type error', buildStoreZip(goodZipEntries({ version: 123, hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['current.css'] }))],
+            ['version tag mismatch', buildStoreZip(goodZipEntries({ version: 'v9.9.9', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['current.css'] }))],
+            ['invalid hookVersion', buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'bad', payloadDir: 'dist/runtime', payloads: ['current.css'] }))],
+            ['evil payloadDir traversal', buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: '../outside', payloads: ['current.css'] }))],
+            ['evil payloadDir absolute', buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: '/tmp', payloads: ['current.css'] }))],
+            ['evil payloads entry', buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['../evil.js'] }))],
+            ['unauthorized payload file', buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['evil.js'] }))],
+            ['non-array payloads', buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: 'current.css' }))],
+            ['file outside platform allowlist', buildStoreZip([...goodZipEntries(), { name: 'extra.sh', data: 'echo rogue' }])]
+        ];
+        for (const [label, zipBuf] of hostileArchiveCases) {
+            const wd = path.join(tmpDir, `upd-hostile-${label.replace(/[^a-z0-9]/gi, '-')}`);
+            fs.mkdirSync(wd, { recursive: true });
+            const routes = makeSignedReleaseRoutes({ zipBuf });
+            await assert.rejects(
+                () => updater.downloadRelease({ workDir: wd, manifest: localManifest, platform: 'macos', requestFn: makeMockRequest(routes) }),
+                (err) => err && (err.exitCode === 4 || /unsafe|符号链接|越界|\.\./i.test(err.message)),
+                label
+            );
+            assert.deepEqual(fs.readdirSync(wd), [], `hostile archive (${label}) must clean up workDir`);
+        }
+
+        // 7) Key rotation & end-to-end downloadRelease + applyUpdate succeeds with 2nd key
+        {
+            const wd = path.join(tmpDir, 'upd-e2e-ok');
+            fs.mkdirSync(wd, { recursive: true });
+            const routes = makeSignedReleaseRoutes({ signingKey: kpBackup });
+            const dl = await updater.downloadRelease({ workDir: wd, manifest: localManifest, platform: 'macos', requestFn: makeMockRequest(routes) });
+            assert.equal(dl.signatureVerified, true);
+            assert.equal(dl.signingKeyId, 'key-2');
+            assert.equal(dl.checksumVerified, true);
+            assert.equal(dl.newVersion, 'v0.2.8');
+
+            const repoDst = path.join(tmpDir, 'upd-e2e-repo');
+            const themeDst = path.join(tmpDir, 'upd-e2e-theme');
+            updater.applyUpdate(dl.stagingDir, repoDst, [themeDst], { platform: 'macos' });
+            assert.equal(fs.readFileSync(path.join(themeDst, 'current.css'), 'utf8'), '/* v0.2.8 css */');
+            assert.equal(fs.readFileSync(path.join(themeDst, 'current.js'), 'utf8'), '/* v0.2.8 js */');
+
+            // Tampering staging with an unlisted file before applyUpdate must fail and not touch target
+            fs.writeFileSync(path.join(dl.stagingDir, 'sneaky.txt'), 'nope');
+            const untouchedTheme = path.join(tmpDir, 'upd-untouched-theme');
+            fs.mkdirSync(untouchedTheme, { recursive: true });
+            fs.writeFileSync(path.join(untouchedTheme, 'current.css'), 'keep-me');
+            assert.throws(
+                () => updater.applyUpdate(dl.stagingDir, path.join(tmpDir, 'upd-untouched-repo'), [untouchedTheme], { platform: 'macos' }),
+                (err) => err && err.exitCode === 4
+            );
+            assert.equal(fs.readFileSync(path.join(untouchedTheme, 'current.css'), 'utf8'), 'keep-me');
+        }
+    });
+
+    test('core/asar-patcher.js rejects truncated or corrupted ASAR headers cleanly', () => {
+        const badDir = fs.mkdtempSync(path.join(tmpDir, 'bad-asar-'));
+        const badCases = [
+            ['truncated-8b', Buffer.alloc(8, 0)],
+            ['bad-magic-u0', (() => { const b = Buffer.alloc(32, 0); b.writeUInt32LE(99, 0); return b; })()],
+            ['oversized-header', (() => { const b = Buffer.alloc(32, 0); b.writeUInt32LE(4, 0); b.writeUInt32LE(99999, 4); b.writeUInt32LE(99995, 8); b.writeUInt32LE(50, 12); return b; })()],
+            ['corrupt-json', (() => { const j = Buffer.from('{bad json'); const b = Buffer.alloc(16 + j.length); b.writeUInt32LE(4, 0); b.writeUInt32LE(8 + j.length, 4); b.writeUInt32LE(4 + j.length, 8); b.writeUInt32LE(j.length, 12); j.copy(b, 16); return b; })()],
+            ['oob-utils-entry', (() => { const j = Buffer.from(JSON.stringify({ files: { dist: { files: { 'utils.js': { size: 9999, offset: '5000' } } } } })); const b = Buffer.alloc(16 + j.length); b.writeUInt32LE(4, 0); b.writeUInt32LE(8 + j.length, 4); b.writeUInt32LE(4 + j.length, 8); b.writeUInt32LE(j.length, 12); j.copy(b, 16); return b; })()]
+        ];
+        for (const [label, buf] of badCases) {
+            const p = path.join(badDir, `${label}.asar`);
+            fs.writeFileSync(p, buf);
+            const before = sha256(buf);
+            for (const args of [['inspect', p], ['inspect', p, '--json'], ['doctor', p, '--json'], ['inject', p, path.join(badDir, `${label}.out`)], ['strip', p, path.join(badDir, `${label}.strip`)]]) {
+                const res = runPatcher(args);
+                assert.notEqual(res.status, 0, `${label} ${args[0]} must exit non-zero`);
+            }
+            assert.equal(sha256(fs.readFileSync(p)), before, `${label} must remain unmodified`);
+        }
     });
 
     const UPSTREAM_ZIP_URL = 'https://storage.googleapis.com/antigravity-public/antigravity-hub/2.36.0-5596661662220288/darwin-arm/Antigravity.zip';

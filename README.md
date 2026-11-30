@@ -118,7 +118,7 @@ gh attestation verify antigravity-theme-v<ver>-macos.zip --repo Django9944/antig
 
 OpenSSL 3 works too (macOS ships LibreSSL, which lacks Ed25519; use `brew install openssl@3`). Save the PEM key from `SECURITY.md` as `release-signing.pub.pem`, then run `base64 -d < SHA256SUMS.txt.sig > sig.bin && openssl pkeyutl -verify -pubin -inkey release-signing.pub.pem -rawin -in SHA256SUMS.txt -sigfile sig.bin`.
 
-The updater checks `SHA256SUMS.txt` but does not require the signature yet; see [`SECURITY.md`](./SECURITY.md#release-signing-keys).
+The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) against locally installed `releaseSigningKeys`, `SHA256SUMS.txt` checksums, exact platform asset names, and file allowlists; see [`SECURITY.md`](./SECURITY.md#release-signing-keys) for key rotation and the one-time `0.2.x` bootstrap window.
 
 - **NPM Package**: [`@django9944/antigravity-theme`](https://www.npmjs.com/package/@django9944/antigravity-theme) (`pnpm add @django9944/antigravity-theme`)
 - **NPM Manifest Index**: [`dist/manifest.json`](./dist/manifest.json) (`@django9944/antigravity-theme/manifest.json`)

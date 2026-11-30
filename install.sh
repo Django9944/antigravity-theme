@@ -1569,22 +1569,24 @@ if [ "$MODE" = "update" ]; then
         printf "${C_GRAY}%s${C_RESET}\n\n" "$SUMMARY_TEXT"
     fi
 
-    info "发现新版本 ${REMOTE_TAG}，正在下载并校验 SHA256SUMS.txt..."
+    info "发现新版本 ${REMOTE_TAG}，正在下载并校验签名与 SHA256SUMS.txt..."
     TMP_UPD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ag-theme-update.XXXXXX")"
     trap 'rm -rf "$TMP_UPD_DIR"' EXIT
-    DL_JSON="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" download "$TMP_UPD_DIR" --platform macos)" || die "下载或 SHA256 校验失败，已终止更新。"
+    DL_JSON="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" download "$TMP_UPD_DIR" --platform macos)" || die "下载、Ed25519 签名或 SHA256 校验失败，已终止更新。"
     STAGING_DIR="$(printf '%s' "$DL_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.stagingDir);")"
     HOOK_CHANGED="$(printf '%s' "$DL_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.hookChanged ? '1' : '0');")"
+    SIG_OK="$(printf '%s' "$DL_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.signatureVerified ? '1' : '0');")"
+    SIG_KEY_ID="$(printf '%s' "$DL_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.signingKeyId || '');")"
     CHECKSUM_OK="$(printf '%s' "$DL_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.checksumVerified ? '1' : '0');")"
-    if [ "$CHECKSUM_OK" != "1" ]; then
-        die "下载包未通过 SHA256SUMS.txt 完整性校验，已终止更新。"
+    if [ "$SIG_OK" != "1" ] || [ "$CHECKSUM_OK" != "1" ]; then
+        die "下载包未通过 Ed25519 签名或 SHA256SUMS.txt 完整性校验，已终止更新。"
     fi
-    ok "ZIP 完整性校验通过 (SHA256SUMS.txt)"
+    ok "Ed25519 签名 (key=${SIG_KEY_ID:-unknown}) 与 ZIP 完整性校验通过 (SHA256SUMS.txt)"
 
     ASAR_STATE="$(run_asar_engine inspect "$ASAR_PATH" 2>/dev/null || echo "UNKNOWN")"
     if [ "$HOOK_CHANGED" = "0" ] && [ "$ASAR_STATE" = "$EXPECTED_PATCH_STATE" ]; then
         info "Hook 无需变动，执行零中断热更新..."
-        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" apply "$STAGING_DIR" "$SCRIPT_DIR" "$APP_THEME_DIR" "$USER_THEME_DIR" >/dev/null
+        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" apply --platform macos "$STAGING_DIR" "$SCRIPT_DIR" "$APP_THEME_DIR" "$USER_THEME_DIR" >/dev/null
         fix_user_ownership "$USER_DATA_DIR"
         # The update lands next to this script first; syncing the engine makes auto-heal use it too.
         refresh_engine_and_agents
@@ -1592,7 +1594,7 @@ if [ "$MODE" = "update" ]; then
         exit 0
     else
         info "检测到需要重新注入 app.asar (hookChanged=${HOOK_CHANGED}, state=${ASAR_STATE})，正在同步文件并重新安装..."
-        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" apply "$STAGING_DIR" "$SCRIPT_DIR" >/dev/null
+        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" apply --platform macos "$STAGING_DIR" "$SCRIPT_DIR" >/dev/null
         rm -rf "$TMP_UPD_DIR"
         trap - EXIT
         if [ "$NON_INTERACTIVE" -eq 1 ]; then
