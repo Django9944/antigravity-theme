@@ -12,21 +12,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # check-upstream runs dependency code (pnpm install, tsx) with a read-only
+  # token; only open-sync-pr, which installs nothing, sees the push token.
   check-upstream:
-    name: Inspect Antigravity App Changelog & Auto-Open Sync PR
+    name: Inspect Antigravity App Changelog (no credentials)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      actions: write
-      contents: write
-      issues: write
-      pull-requests: write
+      contents: read
+    outputs:
+      has_changes: ${{ steps.monitor.outputs.has_changes }}
+      latest: ${{ steps.monitor.outputs.latest }}
+      added_entries: ${{ steps.monitor.outputs.added_entries }}
+      added_host_vars: ${{ steps.monitor.outputs.added_host_vars }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -47,6 +50,7 @@ jobs:
           set -euo pipefail
           REPORT=$(pnpm --silent check:upstream -- --apply)
           echo "$REPORT"
+          # shellcheck disable=SC2016 # the single-quoted JS uses template literals
           node -e '
             const fs = require("node:fs");
             const crypto = require("node:crypto");
@@ -67,28 +71,81 @@ jobs:
             writeMultiline("added_host_vars", JSON.stringify(report.addedHostVariables ?? []));
           ' <<< "$REPORT"
 
-      - name: Commit & push updated .upstream-baseline.json to sync branch
+      - name: Export updated baseline as a patch artifact
         if: steps.monitor.outputs.has_changes == 'true'
         env:
-          LATEST_HEADING: ${{ steps.monitor.outputs.latest }}
+          BOT_CHANGE_DIR: ${{ runner.temp }}/bot-change
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          SYNC_BRANCH="chore/upstream-antigravity-sync"
-          git checkout -B "$SYNC_BRANCH"
-          git add .upstream-baseline.json
-          if [ -n "$(git status --porcelain .upstream-baseline.json)" ]; then
-            git commit -m "chore(upstream): sync Antigravity App baseline (${LATEST_HEADING})"
-            git push origin "$SYNC_BRANCH" --force
+          mkdir -p "$BOT_CHANGE_DIR"
+          git add -A -- .upstream-baseline.json
+          git diff --cached --binary > "$BOT_CHANGE_DIR/changes.patch"
+          git diff --cached --name-only > "$BOT_CHANGE_DIR/files.txt"
+          cat "$BOT_CHANGE_DIR/files.txt"
+
+      - name: Upload updated baseline
+        if: steps.monitor.outputs.has_changes == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upstream-baseline-change
+          path: ${{ runner.temp }}/bot-change/
+          if-no-files-found: error
+          retention-days: 3
+
+  open-sync-pr:
+    name: Open or Update Upstream Sync PR & Tracking Issue
+    needs: check-upstream
+    if: needs.check-upstream.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Checkout (no persisted credentials, no dependency install)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download updated baseline
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: upstream-baseline-change
+          path: ${{ runner.temp }}/bot-change
+
+      - name: Apply baseline change and commit
+        id: commit
+        env:
+          BOT_CHANGE_DIR: ${{ runner.temp }}/bot-change
+          LATEST_HEADING: ${{ needs.check-upstream.outputs.latest }}
+        run: |
+          set +e
+          bash .github/scripts/apply-bot-change.sh "$BOT_CHANGE_DIR" '^\.upstream-baseline\.json$'
+          rc=$?
+          set -e
+          if [ "$rc" -eq 3 ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          node -e 'JSON.parse(require("node:fs").readFileSync(".upstream-baseline.json", "utf8"))'
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "chore(upstream): sync Antigravity App baseline (${LATEST_HEADING})"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Push sync branch
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          PUSH_TOKEN: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
+        run: git push --force "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/chore/upstream-antigravity-sync
 
       - name: Open or update automated Upstream Sync PR & Tracking Issue
-        if: steps.monitor.outputs.has_changes == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          LATEST_HEADING: ${{ steps.monitor.outputs.latest }}
-          ADDED_ENTRIES_JSON: ${{ steps.monitor.outputs.added_entries }}
-          ADDED_HOST_VARS_JSON: ${{ steps.monitor.outputs.added_host_vars }}
+          LATEST_HEADING: ${{ needs.check-upstream.outputs.latest }}
+          ADDED_ENTRIES_JSON: ${{ needs.check-upstream.outputs.added_entries }}
+          ADDED_HOST_VARS_JSON: ${{ needs.check-upstream.outputs.added_host_vars }}
           HAS_AUTO_PR_TOKEN: ${{ secrets.AUTO_PR_TOKEN != '' }}
         with:
           github-token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
@@ -198,11 +255,20 @@ jobs:
               body: issueBody,
             });
 
+  close-converged:
+    name: Auto-close Converged Upstream Sync Issues
+    needs: check-upstream
+    if: needs.check-upstream.outputs.has_changes == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: read
+    steps:
       - name: Auto-close converged Upstream Sync tracking Issues
-        if: steps.monitor.outputs.has_changes == 'false'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          LATEST_HEADING: ${{ steps.monitor.outputs.latest }}
+          LATEST_HEADING: ${{ needs.check-upstream.outputs.latest }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
