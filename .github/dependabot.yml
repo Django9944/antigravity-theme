@@ -12,8 +12,9 @@ updates:
       prefix: "build"
       include: "scope"
     ignore:
-      # Keep Node typings aligned with the CI/runtime baseline (Node 22) and
-      # `engines.node >= 20`; newer majors expose APIs unavailable to users.
+      # Keep Node typings aligned with the CI/runtime baseline (Node 22; local
+      # development requires Node >= 22.12) and the published `engines.node >= 20`;
+      # newer majors expose APIs unavailable to users.
       - dependency-name: "@types/node"
         update-types:
           - "version-update:semver-major"

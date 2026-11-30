@@ -40,12 +40,13 @@ Automated `pnpm preview` and unit tests do not cover every host Portal or modal 
 ## Contribution Boundaries & Rules
 
 1. **Scope Alignment**: Check the "What We Will Not Merge" list in [VISION.md](VISION.md). This project exclusively targets the **Antigravity 2.0 Agent Desktop App** (code editor ports such as Antigravity IDE or VS Code are out of scope).
-2. **Single Source of Truth**: Never hand-edit files inside `dist/`. Modify palettes, semantic tokens, or runtime templates in `src/` (or installer logic in `core/`) and re-run `pnpm build && pnpm test && pnpm test:asar`.
-3. **Accessibility & Integrity Gates**:
+2. **Development Toolchain**: Use Node.js >= 22.12 and `pnpm@10.34.9`. The dev toolchain (Vitest 5, Changesets 3) requires it, and `.npmrc` sets `engine-strict=true` so `pnpm install` fails fast on older Node.js versions. The published package itself still declares `engines.node >= 20`.
+3. **Single Source of Truth**: Never hand-edit files inside `dist/`. Modify palettes, semantic tokens, or runtime templates in `src/` (or installer logic in `core/`) and re-run `pnpm build && pnpm test && pnpm test:asar`.
+4. **Accessibility & Integrity Gates**:
    - All color changes must pass `APCA` (`L1 >= 75`, `L2 >= 60`, `L3 >= 45`) and `WCAG 2.1` checks across worst-case `#FFFFFF` / `#000000` glass compositing (`tests/contrast.test.ts`) and `@media (prefers-reduced-transparency: reduce)` opaque fallback checks (`tests/schema.test.ts`).
    - All desktop installer or `core/` changes must preserve macOS `_CodeSignature` / `Info.plist`, pass 4 MB block SHA-256 integrity checks, and pass `pnpm test:asar`.
-4. **Release & Bilingual README Sync**: Add a Changeset (`pnpm changeset`) for user-facing changes. Version bumps (`pnpm ci:version` / `pnpm sync:readme`) automatically synchronize iteration history into `CHANGELOG.md`, [README.md](README.md), and [README.zh-CN.md](README.zh-CN.md).
-5. **Allow Maintainer Edits**: Keep **Allow edits by maintainers** enabled on fork PRs so maintainers can assist with final verification.
+5. **Release & Bilingual README Sync**: Add a Changeset (`pnpm changeset`) for user-facing changes. Version bumps (`pnpm ci:version` / `pnpm sync:readme`) automatically synchronize iteration history into `CHANGELOG.md`, [README.md](README.md), and [README.zh-CN.md](README.zh-CN.md).
+6. **Allow Maintainer Edits**: Keep **Allow edits by maintainers** enabled on fork PRs so maintainers can assist with final verification.
 
 ## AI-Assisted Contributions (Human Ownership Policy)
 
