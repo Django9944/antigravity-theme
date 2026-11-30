@@ -940,25 +940,26 @@ if ($Update) {
         Write-Host ""
     }
 
-    Info "发现新版本 $($chkObj.remoteTag)，正在下载并校验 SHA256SUMS.txt..."
+    Info "发现新版本 $($chkObj.remoteTag)，正在下载并校验签名与 SHA256SUMS.txt..."
     $tmpUpdDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ag-theme-update-" + [System.Guid]::NewGuid().ToString('N').Substring(0, 8))
     try {
         $dl = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'download', $tmpUpdDir, '--platform', 'windows') -Environment $Runtime.Env
         if ($dl.ExitCode -ne 0) {
-            Die "下载或 SHA256 校验失败：$($dl.Stderr)"
+            Die "下载、Ed25519 签名或 SHA256 校验失败：$($dl.Stderr)"
         }
         $dlObj = $dl.Stdout | ConvertFrom-Json
-        if (-not $dlObj.checksumVerified) {
-            Die "下载包未通过 SHA256SUMS.txt 完整性校验，已终止更新。"
+        if ((-not $dlObj.signatureVerified) -or (-not $dlObj.checksumVerified)) {
+            Die "下载包未通过 Ed25519 签名或 SHA256SUMS.txt 完整性校验，已终止更新。"
         }
-        Ok "ZIP 完整性校验通过 (SHA256SUMS.txt)"
+        $sigKeyLabel = if ($dlObj.signingKeyId) { $dlObj.signingKeyId } else { 'unknown' }
+        Ok "Ed25519 签名 (key=$sigKeyLabel) 与 ZIP 完整性校验通过 (SHA256SUMS.txt)"
 
         $curStateRes = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
         $curState = if ($curStateRes.ExitCode -eq 0) { $curStateRes.Stdout } else { 'UNKNOWN' }
 
         if ((-not $dlObj.hookChanged) -and ($curState -eq $ExpectedPatchState)) {
             Info "Hook 无需变动，执行零中断热更新..."
-            $applyArgs = @($UpdaterScript, 'apply', [string]$dlObj.stagingDir, $ScriptDir) + $ThemeDirs
+            $applyArgs = @($UpdaterScript, 'apply', '--platform', 'windows', [string]$dlObj.stagingDir, $ScriptDir) + $ThemeDirs
             $ap = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments $applyArgs -Environment $Runtime.Env
             if ($ap.ExitCode -ne 0) {
                 Die "热更新文件同步失败：$($ap.Stderr)"
@@ -969,7 +970,7 @@ if ($Update) {
             exit 0
         } else {
             Info "检测到需要重新注入 app.asar (hookChanged=$($dlObj.hookChanged), state=$curState)，正在同步文件并重新安装..."
-            $ap = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'apply', [string]$dlObj.stagingDir, $ScriptDir) -Environment $Runtime.Env
+            $ap = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'apply', '--platform', 'windows', [string]$dlObj.stagingDir, $ScriptDir) -Environment $Runtime.Env
             if ($ap.ExitCode -ne 0) {
                 Die "更新文件同步失败：$($ap.Stderr)"
             }

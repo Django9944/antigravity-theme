@@ -21,7 +21,47 @@ const TRUSTED_DOWNLOAD_HOSTS = new Set([
 ]);
 const DEFAULT_MAX_META_BYTES = 2 * 1024 * 1024;
 const DEFAULT_MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
+const MAX_ZIP_ENTRIES = 10000;
 const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const TAG_VERSION_RE = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/;
+const HOOK_VERSION_RE = /^v\d+$/;
+const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+const DESKTOP_SHARED_FILES = Object.freeze([
+    'manifest.json',
+    'core/package.json',
+    'core/asar-patcher.js',
+    'core/updater.js',
+    'dist/runtime/current.css',
+    'dist/runtime/current.js',
+    'LICENSE',
+    'README.md',
+    'README.zh-CN.md'
+]);
+const MACOS_DESKTOP_FILES = Object.freeze([
+    ...DESKTOP_SHARED_FILES,
+    'install.sh',
+    'install.command',
+    'uninstall.command',
+    '检查更新.command'
+]);
+const WINDOWS_DESKTOP_FILES = Object.freeze([
+    ...DESKTOP_SHARED_FILES,
+    'install.ps1',
+    'install.bat',
+    'uninstall.bat',
+    '检查更新.bat'
+]);
+const ALLOWED_PAYLOAD_DIR = 'dist/runtime';
+const ALLOWED_PAYLOAD_FILES = Object.freeze(['current.css', 'current.js']);
+
+class VerificationError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'VerificationError';
+        this.exitCode = 4;
+    }
+}
 
 function assertTrustedHttpsUrl(rawUrl) {
     let parsed;
@@ -53,9 +93,28 @@ function sanitizeAssetFileName(rawName) {
         name.includes('\\') ||
         path.basename(name) !== name
     ) {
-        throw new Error(`远端资产文件名不安全: ${name}`);
+        throw new VerificationError(`远端资产文件名不安全: ${name}`);
     }
     return name;
+}
+
+function normalizePlatform(platformHint, { allowDefaultOnLinux = false } = {}) {
+    if (platformHint !== undefined && platformHint !== null && String(platformHint).trim() !== '') {
+        const clean = String(platformHint).trim().toLowerCase();
+        if (clean === 'macos' || clean === 'darwin') return 'macos';
+        if (clean === 'windows' || clean === 'win32') return 'windows';
+        return null;
+    }
+    if (process.platform === 'darwin') return 'macos';
+    if (process.platform === 'win32') return 'windows';
+    return allowDefaultOnLinux ? 'macos' : null;
+}
+
+function getPlatformAllowlist(platformHint, { allowDefaultOnLinux = false } = {}) {
+    const plat = normalizePlatform(platformHint, { allowDefaultOnLinux });
+    if (plat === 'macos') return MACOS_DESKTOP_FILES;
+    if (plat === 'windows') return WINDOWS_DESKTOP_FILES;
+    throw new VerificationError(`不支持的更新目标平台: ${String(platformHint || process.platform)}`);
 }
 
 function assertSafeStagingTree(rootDir) {
@@ -87,6 +146,93 @@ function assertSafeStagingTree(rootDir) {
         }
     }
     walk(rootDir);
+}
+
+function readFdExact(fd, position, length) {
+    const buf = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+        const n = fs.readSync(fd, buf, offset, length - offset, position + offset);
+        if (n <= 0) break;
+        offset += n;
+    }
+    return buf.subarray(0, offset);
+}
+
+function assertSafeZipArchive(zipPath) {
+    const fd = fs.openSync(zipPath, 'r');
+    try {
+        const fileSize = fs.fstatSync(fd).size;
+        if (fileSize < 22) {
+            throw new VerificationError('更新包不是有效的 ZIP 归档（长度不足 22 字节）');
+        }
+        const tailLen = Math.min(fileSize, 22 + 0xffff);
+        const tail = readFdExact(fd, fileSize - tailLen, tailLen);
+        let eocd = tail.length - 22;
+        while (eocd >= 0 && tail.readUInt32LE(eocd) !== 0x06054b50) {
+            eocd--;
+        }
+        if (eocd < 0) {
+            throw new VerificationError('更新包不是有效的 ZIP 归档（缺少 EOCD 记录）');
+        }
+        let entries = tail.readUInt16LE(eocd + 10);
+        let cdSize = tail.readUInt32LE(eocd + 12);
+        let cdOffset = tail.readUInt32LE(eocd + 16);
+        if (entries === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+            const locator = eocd - 20;
+            if (locator < 0 || tail.readUInt32LE(locator) !== 0x07064b50) {
+                throw new VerificationError('ZIP64 定位记录缺失');
+            }
+            const recordOffset = Number(tail.readBigUInt64LE(locator + 8));
+            const record = readFdExact(fd, recordOffset, 56);
+            if (record.length < 56 || record.readUInt32LE(0) !== 0x06064b50) {
+                throw new VerificationError('ZIP64 EOCD 记录缺失');
+            }
+            entries = Number(record.readBigUInt64LE(32));
+            cdSize = Number(record.readBigUInt64LE(40));
+            cdOffset = Number(record.readBigUInt64LE(48));
+        }
+        if (!Number.isFinite(entries) || entries > MAX_ZIP_ENTRIES) {
+            throw new VerificationError(`更新包条目数过多 (${entries} > ${MAX_ZIP_ENTRIES})`);
+        }
+        if (!Number.isFinite(cdOffset) || !Number.isFinite(cdSize) || cdOffset + cdSize > fileSize) {
+            throw new VerificationError('ZIP 中央目录越界');
+        }
+        const cd = readFdExact(fd, cdOffset, cdSize);
+        let offset = 0;
+        for (let i = 0; i < entries; i++) {
+            if (offset + 46 > cd.length || cd.readUInt32LE(offset) !== 0x02014b50) {
+                throw new VerificationError(`ZIP 中央目录记录 #${i} 无效`);
+            }
+            const nameLen = cd.readUInt16LE(offset + 28);
+            const extraLen = cd.readUInt16LE(offset + 30);
+            const commentLen = cd.readUInt16LE(offset + 32);
+            if (offset + 46 + nameLen + extraLen + commentLen > cd.length) {
+                throw new VerificationError(`ZIP 中央目录条目 #${i} 越界`);
+            }
+            const extAttr = cd.readUInt32LE(offset + 38);
+            const name = cd.toString('utf8', offset + 46, offset + 46 + nameLen);
+            if (
+                !name ||
+                name.includes('\0') ||
+                name.includes('\\') ||
+                name.startsWith('/') ||
+                /^[A-Za-z]:/.test(name)
+            ) {
+                throw new VerificationError(`拒绝不安全的 ZIP 条目路径: ${JSON.stringify(name)}`);
+            }
+            const trimmed = name.replace(/\/+$/, '');
+            if (!trimmed || trimmed.split('/').some((seg) => seg === '..' || seg === '.')) {
+                throw new VerificationError(`拒绝包含相对跳转的 ZIP 条目: ${JSON.stringify(name)}`);
+            }
+            if (((extAttr >>> 16) & 0o170000) === 0o120000) {
+                throw new VerificationError(`检测到 ZIP 符号链接条目，已拒绝解压: ${name}`);
+            }
+            offset += 46 + nameLen + extraLen + commentLen;
+        }
+    } finally {
+        fs.closeSync(fd);
+    }
 }
 
 function loadManifest(manifestPath = MANIFEST_PATH) {
@@ -150,6 +296,48 @@ function verifyFileSha256(filePath, checksumsText, expectedFileName) {
     };
 }
 
+function verifyChecksumsSignature(sumsBuffer, sigText, signingKeys) {
+    if (!Buffer.isBuffer(sumsBuffer) || sumsBuffer.length === 0) {
+        return { ok: false, keyId: null, reason: 'SHA256SUMS.txt 内容为空或格式无效' };
+    }
+    if (!Array.isArray(signingKeys) || signingKeys.length === 0) {
+        return { ok: false, keyId: null, reason: '本地 manifest.json 未配置 releaseSigningKeys 公钥' };
+    }
+    const trimmed = String(sigText || '').trim();
+    if (!trimmed || trimmed.length % 4 !== 0 || !BASE64_RE.test(trimmed)) {
+        return { ok: false, keyId: null, reason: 'SHA256SUMS.txt.sig 不是有效的 base64 签名' };
+    }
+    const sigBuf = Buffer.from(trimmed, 'base64');
+    if (sigBuf.length !== 64) {
+        return { ok: false, keyId: null, reason: `Ed25519 签名长度必须为 64 字节，实际为 ${sigBuf.length}` };
+    }
+
+    let usableKeys = 0;
+    for (const entry of signingKeys) {
+        if (!entry || typeof entry !== 'object' || entry.algorithm !== 'ed25519' || typeof entry.publicKey !== 'string') {
+            continue;
+        }
+        try {
+            const keyObj = crypto.createPublicKey({
+                key: Buffer.from(entry.publicKey, 'base64'),
+                format: 'der',
+                type: 'spki'
+            });
+            if (keyObj.asymmetricKeyType !== 'ed25519') continue;
+            usableKeys++;
+            if (crypto.verify(null, sumsBuffer, keyObj, sigBuf)) {
+                return { ok: true, keyId: String(entry.id || '<unknown>'), reason: 'OK' };
+            }
+        } catch {
+            continue;
+        }
+    }
+    if (usableKeys === 0) {
+        return { ok: false, keyId: null, reason: '本地 manifest.json 中没有可用的 Ed25519 公钥' };
+    }
+    return { ok: false, keyId: null, reason: 'Ed25519 签名验证失败（签名无效或与本地公钥不匹配）' };
+}
+
 function extractReleaseSummary(bodyText, maxLines = 8) {
     const lines = String(bodyText || '').split(/\r?\n/);
     const picked = [];
@@ -186,8 +374,25 @@ function decideUpdateMode({ oldHookVersion, newHookVersion, asarState }) {
 function assertChecksumPresent(rel) {
     if (!rel || !rel.checksumUrl) {
         const tag = rel && rel.tag ? rel.tag : '<unknown>';
-        throw new Error(`远端 Release ${tag} 缺少 SHA256SUMS.txt 校验文件，已拒绝更新`);
+        throw new VerificationError(`远端 Release ${tag} 缺少 SHA256SUMS.txt 校验文件，已拒绝更新`);
     }
+}
+
+function assertSignaturePresent(rel) {
+    if (!rel || !rel.signatureUrl) {
+        const tag = rel && rel.tag ? rel.tag : '<unknown>';
+        throw new VerificationError(`远端 Release ${tag} 缺少 SHA256SUMS.txt.sig 签名文件，已拒绝更新`);
+    }
+}
+
+function selectReleaseAsset(assets, tag, platformHint) {
+    if (!Array.isArray(assets)) return null;
+    const match = TAG_VERSION_RE.exec(String(tag || '').trim());
+    if (!match) return null;
+    const plat = normalizePlatform(platformHint);
+    if (!plat) return null;
+    const expectedName = `antigravity-theme-v${match[1]}-${plat}.zip`;
+    return assets.find((a) => a && typeof a.name === 'string' && a.name === expectedName) || null;
 }
 
 function atomicCopyFile(srcPath, dstPath, { executableOnUnix = false } = {}) {
@@ -301,56 +506,55 @@ function httpGetBuffer(
     });
 }
 
-async function fetchLatestRelease(repo, platformHint) {
+async function fetchLatestRelease(repo, platformHint, requestFn = https.get) {
     const cleanRepo = String(repo || '').trim();
     if (!REPO_SLUG_RE.test(cleanRepo)) {
         throw new Error(`无效的仓库标识: ${cleanRepo}`);
     }
     const apiUrl = `https://api.github.com/repos/${cleanRepo}/releases/latest`;
-    const buf = await httpGetBuffer(apiUrl, 5, 15000, DEFAULT_MAX_META_BYTES);
+    const buf = await httpGetBuffer(apiUrl, 5, 15000, DEFAULT_MAX_META_BYTES, requestFn);
     const data = JSON.parse(buf.toString('utf8'));
     const assets = Array.isArray(data.assets) ? data.assets : [];
+    const tag = String(data.tag_name || '').trim();
 
-    const plat = platformHint || (process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'universal');
-    const zipAsset =
-        assets.find((a) => a.name && a.name.endsWith(`-${plat}.zip`)) ||
-        assets.find((a) => a.name && a.name.endsWith('-universal.zip')) ||
-        assets.find((a) => a.name && a.name.endsWith('.zip')) ||
-        null;
-    const sumAsset = assets.find((a) => a.name === 'SHA256SUMS.txt') || null;
+    const zipAsset = selectReleaseAsset(assets, tag, platformHint);
+    const sumAsset = assets.find((a) => a && a.name === 'SHA256SUMS.txt') || null;
+    const sigAsset = assets.find((a) => a && a.name === 'SHA256SUMS.txt.sig') || null;
 
     return {
-        tag: String(data.tag_name || ''),
+        tag,
         publishedAt: data.published_at ? String(data.published_at).slice(0, 10) : '近期',
-        htmlUrl: String(data.html_url || `https://github.com/${repo}/releases/latest`),
+        htmlUrl: String(data.html_url || `https://github.com/${cleanRepo}/releases/latest`),
         body: String(data.body || ''),
         assetName: zipAsset ? zipAsset.name : null,
         assetUrl: zipAsset ? zipAsset.browser_download_url : null,
-        checksumUrl: sumAsset ? sumAsset.browser_download_url : null
+        checksumUrl: sumAsset ? sumAsset.browser_download_url : null,
+        signatureUrl: sigAsset ? sigAsset.browser_download_url : null
     };
 }
 
 function extractZip(zipPath, destDir) {
+    assertSafeZipArchive(zipPath);
     fs.mkdirSync(destDir, { recursive: true });
-    if (process.platform === 'win32') {
-        const tarRes = spawnSync('tar.exe', ['-xf', zipPath, '-C', destDir], { encoding: 'utf8' });
-        if (tarRes.status !== 0) {
-            const psRes = spawnSync(
-                'powershell.exe',
-                ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`],
-                { encoding: 'utf8' }
-            );
-            if (psRes.status !== 0) {
-                throw new Error(`解压 ZIP 失败: ${psRes.stderr || tarRes.stderr}`);
+    try {
+        if (process.platform === 'win32') {
+            const tarRes = spawnSync('tar.exe', ['-xf', zipPath, '-C', destDir], { encoding: 'utf8' });
+            if (tarRes.status !== 0) {
+                const psRes = spawnSync(
+                    'powershell.exe',
+                    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`],
+                    { encoding: 'utf8' }
+                );
+                if (psRes.status !== 0) {
+                    throw new Error(`解压 ZIP 失败: ${psRes.stderr || tarRes.stderr}`);
+                }
+            }
+        } else {
+            const res = spawnSync('unzip', ['-oq', zipPath, '-d', destDir], { encoding: 'utf8' });
+            if (res.status !== 0) {
+                throw new Error(`unzip 解压失败: ${res.stderr}`);
             }
         }
-    } else {
-        const res = spawnSync('unzip', ['-oq', zipPath, '-d', destDir], { encoding: 'utf8' });
-        if (res.status !== 0) {
-            throw new Error(`unzip 解压失败: ${res.stderr}`);
-        }
-    }
-    try {
         assertSafeStagingTree(destDir);
     } catch (err) {
         try {
@@ -360,33 +564,103 @@ function extractZip(zipPath, destDir) {
     }
 }
 
-function copyRecursive(curSrc, curDst) {
-    fs.mkdirSync(curDst, { recursive: true });
-    for (const entry of fs.readdirSync(curSrc, { withFileTypes: true })) {
-        const srcPath = path.join(curSrc, entry.name);
-        const dstPath = path.join(curDst, entry.name);
-        if (entry.isDirectory()) {
-            copyRecursive(srcPath, dstPath);
-        } else if (entry.isFile()) {
-            const isUnixExec = entry.name.endsWith('.sh') || entry.name.endsWith('.command');
-            atomicCopyFile(srcPath, dstPath, { executableOnUnix: isUnixExec });
-        }
+function validateUpdateManifest(candidate, expectedTag = null) {
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+        throw new VerificationError('新版本 manifest.json 格式无效（必须为 JSON 对象）');
     }
+    if (typeof candidate.version !== 'string' || !TAG_VERSION_RE.test(candidate.version.trim())) {
+        throw new VerificationError(`新版本 manifest.json version 字段无效: ${String(candidate.version)}`);
+    }
+    const cleanVersion = candidate.version.trim();
+    if (expectedTag !== null && expectedTag !== undefined && cleanVersion !== String(expectedTag).trim()) {
+        throw new VerificationError(`新版本 manifest.json version (${cleanVersion}) 与 Release 标签 (${String(expectedTag)}) 不一致`);
+    }
+    if (typeof candidate.hookVersion !== 'string' || !HOOK_VERSION_RE.test(candidate.hookVersion.trim())) {
+        throw new VerificationError(`新版本 manifest.json hookVersion 字段无效: ${String(candidate.hookVersion)}`);
+    }
+    if (candidate.payloadDir !== ALLOWED_PAYLOAD_DIR) {
+        throw new VerificationError(`新版本 manifest.json payloadDir 非法: ${String(candidate.payloadDir)}`);
+    }
+    if (!Array.isArray(candidate.payloads) || candidate.payloads.length === 0) {
+        throw new VerificationError('新版本 manifest.json payloads 必须为非空数组');
+    }
+    const seen = new Set();
+    for (const item of candidate.payloads) {
+        if (typeof item !== 'string' || !ALLOWED_PAYLOAD_FILES.includes(item) || seen.has(item)) {
+            throw new VerificationError(`新版本 manifest.json 包含非法或重复的 payload: ${String(item)}`);
+        }
+        seen.add(item);
+    }
+    return {
+        ...candidate,
+        version: cleanVersion,
+        hookVersion: candidate.hookVersion.trim(),
+        payloadDir: ALLOWED_PAYLOAD_DIR,
+        payloads: [...candidate.payloads]
+    };
 }
 
-function copyDirContents(srcDir, dstDir) {
+function listRelativeFiles(rootDir) {
+    const files = [];
+    function walk(curDir) {
+        for (const entry of fs.readdirSync(curDir, { withFileTypes: true })) {
+            const fullPath = path.join(curDir, entry.name);
+            if (entry.isDirectory()) {
+                walk(fullPath);
+            } else if (entry.isFile()) {
+                files.push(path.relative(rootDir, fullPath).split(path.sep).join('/'));
+            }
+        }
+    }
+    walk(rootDir);
+    return files;
+}
+
+function assertStagingAllowlist(stagingDir, platformHint, { allowDefaultOnLinux = false } = {}) {
+    assertSafeStagingTree(stagingDir);
+    const allowlist = new Set(getPlatformAllowlist(platformHint, { allowDefaultOnLinux }));
+    const relFiles = listRelativeFiles(stagingDir);
+    for (const rel of relFiles) {
+        if (!allowlist.has(rel)) {
+            throw new VerificationError(`更新包包含平台白名单之外的文件: ${rel}`);
+        }
+    }
+    return relFiles;
+}
+
+function copyDirContents(srcDir, dstDir, allowlist = null) {
     assertSafeStagingTree(srcDir);
-    copyRecursive(srcDir, dstDir);
+    const allowSet = allowlist ? new Set(allowlist) : null;
+    function walk(curSrc, curDst) {
+        fs.mkdirSync(curDst, { recursive: true });
+        for (const entry of fs.readdirSync(curSrc, { withFileTypes: true })) {
+            const srcPath = path.join(curSrc, entry.name);
+            const dstPath = path.join(curDst, entry.name);
+            if (entry.isDirectory()) {
+                walk(srcPath, dstPath);
+            } else if (entry.isFile()) {
+                const relPosix = path.relative(srcDir, srcPath).split(path.sep).join('/');
+                if (allowSet && !allowSet.has(relPosix)) {
+                    throw new VerificationError(`拒绝复制平台白名单之外的文件: ${relPosix}`);
+                }
+                const isUnixExec = entry.name.endsWith('.sh') || entry.name.endsWith('.command');
+                atomicCopyFile(srcPath, dstPath, { executableOnUnix: isUnixExec });
+            }
+        }
+    }
+    walk(srcDir, dstDir);
 }
 
 function resolvePayloadSource(repoDir, manifest, fileName) {
-    const payloadDir = manifest && typeof manifest.payloadDir === 'string' && manifest.payloadDir.trim()
-        ? manifest.payloadDir.trim()
+    if (!ALLOWED_PAYLOAD_FILES.includes(fileName)) {
+        return null;
+    }
+    const payloadDir = manifest && manifest.payloadDir === ALLOWED_PAYLOAD_DIR
+        ? ALLOWED_PAYLOAD_DIR
         : '';
     const candidates = [
         payloadDir ? path.join(repoDir, payloadDir, fileName) : '',
-        path.join(repoDir, 'dist', 'runtime', fileName),
-        path.join(repoDir, fileName)
+        path.join(repoDir, 'dist', 'runtime', fileName)
     ].filter(Boolean);
     for (const p of candidates) {
         if (fs.existsSync(p)) return p;
@@ -406,6 +680,135 @@ function resolveStagingRoot(stagingDir) {
         }
     }
     return stagingDir;
+}
+
+async function downloadRelease({ workDir, manifest, platform, requestFn = https.get }) {
+    if (!workDir) {
+        throw new Error('download 需要提供临时工作目录路径');
+    }
+    if (!manifest || !Array.isArray(manifest.releaseSigningKeys) || manifest.releaseSigningKeys.length === 0) {
+        throw new VerificationError('本地 manifest.json 缺少 releaseSigningKeys 公钥，无法验证更新签名');
+    }
+    const plat = normalizePlatform(platform);
+    if (!plat) {
+        throw new VerificationError(`不支持的更新目标平台: ${String(platform || process.platform)}`);
+    }
+
+    const rel = await fetchLatestRelease(manifest.repo, plat, requestFn);
+    if (!rel.assetUrl || !rel.assetName) {
+        throw new VerificationError(`远端 Release ${rel.tag || '<unknown>'} 缺少平台包 (antigravity-theme-v*-${plat}.zip)，已拒绝更新`);
+    }
+    assertChecksumPresent(rel);
+    assertSignaturePresent(rel);
+
+    const sumsBuf = await httpGetBuffer(rel.checksumUrl, 5, 15000, DEFAULT_MAX_META_BYTES, requestFn);
+    const sigText = (await httpGetBuffer(rel.signatureUrl, 5, 15000, DEFAULT_MAX_META_BYTES, requestFn)).toString('utf8');
+    const sigCheck = verifyChecksumsSignature(sumsBuf, sigText, manifest.releaseSigningKeys);
+    if (!sigCheck.ok) {
+        throw new VerificationError(`下载校验停止：${sigCheck.reason}`);
+    }
+
+    const sumsText = sumsBuf.toString('utf8');
+    const safeAssetName = sanitizeAssetFileName(rel.assetName);
+    const sumsMap = parseSha256Sums(sumsText);
+    if (!sumsMap[safeAssetName]) {
+        throw new VerificationError(`SHA256SUMS.txt 中未找到 ${safeAssetName}`);
+    }
+
+    fs.mkdirSync(workDir, { recursive: true });
+    const zipPath = path.join(workDir, safeAssetName);
+    const rawStagingDir = path.join(workDir, 'staging');
+    try {
+        const zipBuf = await httpGetBuffer(rel.assetUrl, 5, 30000, DEFAULT_MAX_ARCHIVE_BYTES, requestFn);
+        fs.writeFileSync(zipPath, zipBuf);
+
+        const v = verifyFileSha256(zipPath, sumsText, safeAssetName);
+        if (!v.ok) {
+            throw new VerificationError(`下载包完整性校验失败: ${v.reason}`);
+        }
+
+        extractZip(zipPath, rawStagingDir);
+        const stagingDir = resolveStagingRoot(rawStagingDir);
+        const newManifestPath = path.join(stagingDir, 'manifest.json');
+        if (!fs.existsSync(newManifestPath)) {
+            throw new VerificationError('更新包缺少 manifest.json');
+        }
+        let rawManifest;
+        try {
+            rawManifest = loadManifest(newManifestPath);
+        } catch (err) {
+            throw new VerificationError(`更新包 manifest.json 无法解析: ${err.message}`);
+        }
+        const newManifest = validateUpdateManifest(rawManifest, rel.tag);
+        assertStagingAllowlist(stagingDir, plat);
+        for (const payloadName of newManifest.payloads) {
+            const payloadPath = path.join(stagingDir, ALLOWED_PAYLOAD_DIR, payloadName);
+            if (!fs.existsSync(payloadPath)) {
+                throw new VerificationError(`更新包缺少载荷文件: ${ALLOWED_PAYLOAD_DIR}/${payloadName}`);
+            }
+        }
+
+        const oldHookVersion = manifest.hookVersion || 'v1';
+        const newHookVersion = newManifest.hookVersion;
+        return {
+            remoteTag: rel.tag,
+            oldVersion: manifest.version,
+            newVersion: newManifest.version,
+            oldHookVersion,
+            newHookVersion,
+            hookChanged: oldHookVersion !== newHookVersion,
+            signatureVerified: true,
+            signingKeyId: sigCheck.keyId,
+            checksumVerified: true,
+            zipSha256: v.actual,
+            stagingDir
+        };
+    } catch (err) {
+        try {
+            fs.rmSync(zipPath, { force: true });
+        } catch {}
+        try {
+            fs.rmSync(rawStagingDir, { recursive: true, force: true });
+        } catch {}
+        throw err;
+    }
+}
+
+function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform } = {}) {
+    assertSafeStagingTree(stagingDir);
+    const allowlist = getPlatformAllowlist(platform, { allowDefaultOnLinux: true });
+    assertStagingAllowlist(stagingDir, platform, { allowDefaultOnLinux: true });
+
+    const stagedManifestPath = path.join(stagingDir, 'manifest.json');
+    if (!fs.existsSync(stagedManifestPath)) {
+        throw new VerificationError('暂存目录缺少 manifest.json');
+    }
+    let rawManifest;
+    try {
+        rawManifest = loadManifest(stagedManifestPath);
+    } catch (err) {
+        throw new VerificationError(`暂存目录 manifest.json 无法解析: ${err.message}`);
+    }
+    const newManifest = validateUpdateManifest(rawManifest);
+    for (const payloadName of newManifest.payloads) {
+        const stagedPayload = path.join(stagingDir, ALLOWED_PAYLOAD_DIR, payloadName);
+        if (!fs.existsSync(stagedPayload)) {
+            throw new VerificationError(`暂存目录缺少载荷文件: ${ALLOWED_PAYLOAD_DIR}/${payloadName}`);
+        }
+    }
+
+    copyDirContents(stagingDir, repoDir, allowlist);
+    for (const dir of themeDirs) {
+        fs.mkdirSync(dir, { recursive: true });
+        for (const f of newManifest.payloads) {
+            const src = resolvePayloadSource(repoDir, newManifest, f);
+            if (!src) {
+                throw new VerificationError(`同步主题载荷失败，缺少文件: ${ALLOWED_PAYLOAD_DIR}/${f}`);
+            }
+            atomicCopyFile(src, path.join(dir, f));
+        }
+    }
+    return newManifest;
 }
 
 async function runCli() {
@@ -428,6 +831,7 @@ async function runCli() {
             assetName: rel.assetName,
             assetUrl: rel.assetUrl,
             checksumUrl: rel.checksumUrl,
+            signatureUrl: rel.signatureUrl,
             summary: extractReleaseSummary(rel.body, 8)
         };
         console.log(JSON.stringify(out, null, 2));
@@ -436,80 +840,31 @@ async function runCli() {
 
     if (cmd === 'download') {
         const workDir = args[1];
-        if (!workDir) throw new Error('download 需要提供临时工作目录路径');
         const platIdx = args.indexOf('--platform');
         const plat = platIdx >= 0 ? args[platIdx + 1] : undefined;
-
-        const rel = await fetchLatestRelease(manifest.repo, plat);
-        if (!rel.assetUrl || !rel.assetName) {
-            throw new Error(`远端 Release ${rel.tag} 未找到可下载的 ZIP 资产`);
-        }
-        assertChecksumPresent(rel);
-
-        fs.mkdirSync(workDir, { recursive: true });
-        const safeAssetName = sanitizeAssetFileName(rel.assetName);
-        const zipPath = path.join(workDir, safeAssetName);
-        const zipBuf = await httpGetBuffer(rel.assetUrl, 5, 30000, DEFAULT_MAX_ARCHIVE_BYTES);
-        fs.writeFileSync(zipPath, zipBuf);
-
-        const sumsText = (await httpGetBuffer(rel.checksumUrl, 5, 15000, DEFAULT_MAX_META_BYTES)).toString('utf8');
-        const v = verifyFileSha256(zipPath, sumsText, safeAssetName);
-        if (!v.ok) {
-            throw new Error(`下载包完整性校验失败: ${v.reason}`);
-        }
-        const verified = true;
-        const zipSha = v.actual;
-
-        const rawStagingDir = path.join(workDir, 'staging');
-        extractZip(zipPath, rawStagingDir);
-        const stagingDir = resolveStagingRoot(rawStagingDir);
-
-        const newManifestPath = path.join(stagingDir, 'manifest.json');
-        const newManifest = fs.existsSync(newManifestPath) ? loadManifest(newManifestPath) : {};
-        const oldHookVersion = manifest.hookVersion || 'v1';
-        const newHookVersion = newManifest.hookVersion || 'v1';
-
-        console.log(
-            JSON.stringify(
-                {
-                    remoteTag: rel.tag,
-                    oldVersion: manifest.version,
-                    newVersion: newManifest.version || rel.tag,
-                    oldHookVersion,
-                    newHookVersion,
-                    hookChanged: oldHookVersion !== newHookVersion,
-                    checksumVerified: verified,
-                    zipSha256: zipSha,
-                    stagingDir
-                },
-                null,
-                2
-            )
-        );
+        const out = await downloadRelease({ workDir, manifest, platform: plat });
+        console.log(JSON.stringify(out, null, 2));
         return;
     }
 
     if (cmd === 'apply') {
-        const stagingDir = args[1];
-        const repoDir = args[2];
-        const themeDirs = args.slice(3).filter(Boolean);
+        const platIdx = args.indexOf('--platform');
+        const plat = platIdx >= 0 ? args[platIdx + 1] : undefined;
+        const positional = [];
+        for (let i = 1; i < args.length; i++) {
+            if (args[i] === '--platform') {
+                i++;
+                continue;
+            }
+            positional.push(args[i]);
+        }
+        const stagingDir = positional[0];
+        const repoDir = positional[1];
+        const themeDirs = positional.slice(2).filter(Boolean);
         if (!stagingDir || !repoDir) {
             throw new Error('apply 需要提供 <stagingDir> <repoDir> [themeDirs...]');
         }
-        copyDirContents(stagingDir, repoDir);
-        const newManifestPath = path.join(repoDir, 'manifest.json');
-        const newManifest = fs.existsSync(newManifestPath) ? loadManifest(newManifestPath) : manifest;
-        const payloads = newManifest.payloads || ['current.css', 'current.js'];
-
-        for (const dir of themeDirs) {
-            fs.mkdirSync(dir, { recursive: true });
-            for (const f of payloads) {
-                const src = resolvePayloadSource(repoDir, newManifest, f);
-                if (src) {
-                    atomicCopyFile(src, path.join(dir, f));
-                }
-            }
-        }
+        applyUpdate(stagingDir, repoDir, themeDirs, { platform: plat });
         console.log('APPLY_OK');
         return;
     }
@@ -520,27 +875,42 @@ async function runCli() {
 if (require.main === module) {
     runCli().catch((err) => {
         console.error(err && err.message ? err.message : String(err));
-        process.exit(1);
+        process.exit(err && typeof err.exitCode === 'number' ? err.exitCode : 1);
     });
 } else {
     module.exports = {
         TRUSTED_DOWNLOAD_HOSTS,
         DEFAULT_MAX_META_BYTES,
         DEFAULT_MAX_ARCHIVE_BYTES,
+        DESKTOP_SHARED_FILES,
+        MACOS_DESKTOP_FILES,
+        WINDOWS_DESKTOP_FILES,
+        ALLOWED_PAYLOAD_DIR,
+        ALLOWED_PAYLOAD_FILES,
+        VerificationError,
         parseSemver,
         compareSemver,
         parseSha256Sums,
         verifyFileSha256,
+        verifyChecksumsSignature,
         decideUpdateMode,
         assertChecksumPresent,
+        assertSignaturePresent,
+        selectReleaseAsset,
+        fetchLatestRelease,
         assertTrustedHttpsUrl,
         sanitizeAssetFileName,
+        assertSafeZipArchive,
         assertSafeStagingTree,
+        validateUpdateManifest,
+        assertStagingAllowlist,
         httpGetBuffer,
         atomicCopyFile,
         copyDirContents,
         extractReleaseSummary,
         resolvePayloadSource,
-        resolveStagingRoot
+        resolveStagingRoot,
+        downloadRelease,
+        applyUpdate
     };
 }

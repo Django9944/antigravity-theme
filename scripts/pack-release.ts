@@ -13,37 +13,21 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { basename, dirname, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const updaterAllowlists = require('../core/updater.js') as {
+  readonly MACOS_DESKTOP_FILES: readonly string[];
+  readonly WINDOWS_DESKTOP_FILES: readonly string[];
+};
 
 const DEFAULT_ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const ALLOWLIST_ROOT_FILES = ['LICENSE', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md'] as const;
-const DESKTOP_SHARED_FILES = [
-  'manifest.json',
-  'core/package.json',
-  'core/asar-patcher.js',
-  'core/updater.js',
-  'dist/runtime/current.css',
-  'dist/runtime/current.js',
-  'LICENSE',
-  'README.md',
-  'README.zh-CN.md',
-] as const;
-const MACOS_DESKTOP_FILES = [
-  ...DESKTOP_SHARED_FILES,
-  'install.sh',
-  'install.command',
-  'uninstall.command',
-  '检查更新.command',
-] as const;
-const WINDOWS_DESKTOP_FILES = [
-  ...DESKTOP_SHARED_FILES,
-  'install.ps1',
-  'install.bat',
-  'uninstall.bat',
-  '检查更新.bat',
-] as const;
+const MACOS_DESKTOP_FILES = updaterAllowlists.MACOS_DESKTOP_FILES;
+const WINDOWS_DESKTOP_FILES = updaterAllowlists.WINDOWS_DESKTOP_FILES;
 
 const ALLOWED_DIST_EXTS = new Set(['.json', '.css']);
 const ALLOWED_RUNTIME_EXTS = new Set(['.css', '.js']);

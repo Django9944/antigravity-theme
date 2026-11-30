@@ -118,7 +118,7 @@ gh attestation verify antigravity-theme-v<ver>-macos.zip --repo Django9944/antig
 
 也可以用 OpenSSL 3（macOS 自带的是 LibreSSL，不支持 Ed25519，可用 `brew install openssl@3` 安装）。把 `SECURITY.md` 中的 PEM 公钥保存为 `release-signing.pub.pem`，然后运行 `base64 -d < SHA256SUMS.txt.sig > sig.bin && openssl pkeyutl -verify -pubin -inkey release-signing.pub.pem -rawin -in SHA256SUMS.txt -sigfile sig.bin`。
 
-更新器目前会核对 `SHA256SUMS.txt`，但还不强制要求签名，详见 [`SECURITY.md`](./SECURITY.md#release-signing-keys)。
+在线更新器已强制校验 Ed25519 签名（`SHA256SUMS.txt.sig`，基于本地已安装的 `releaseSigningKeys`）、`SHA256SUMS.txt` 校验和、精确平台包名及文件白名单；密钥轮换与从旧版 `0.2.x` 升级时的一次性自举窗口见 [`SECURITY.md`](./SECURITY.md#release-signing-keys)。
 
 - **NPM 包主页**：[`@django9944/antigravity-theme`](https://www.npmjs.com/package/@django9944/antigravity-theme)（`pnpm add @django9944/antigravity-theme`）
 - **NPM 索引清单**：[`dist/manifest.json`](./dist/manifest.json)（`@django9944/antigravity-theme/manifest.json`）

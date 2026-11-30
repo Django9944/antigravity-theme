@@ -20,7 +20,7 @@ Security updates and upstream Antigravity host compatibility patches are provide
 ### 2. Zero-Resign Desktop Runtime & ASAR Installer (`dist/runtime/` + `core/` + `install.*`)
 - **Zero Code-Signature Tampering**: `core/asar-patcher.js` (`Hook v2`) patches only the local Electron `app.asar` JSON header and deploys `dist/runtime/current.{css,js}` while recalculating per-file and 4 MB block SHA-256 integrity hashes. `Info.plist` and `_CodeSignature` are never modified, preserving macOS TCC permissions without ad-hoc re-signing.
 - **Byte-Exact Stock Backup & Rollback**: Before applying any hook, the patcher verifies and preserves an uninjected stock backup (`app.asar.stock`). Running `./install.sh --uninstall` or `install.ps1 -Uninstall` restores the host `app.asar` byte-for-byte.
-- **Checksum-Verified Self-Updates**: `core/updater.js` downloads release bundles exclusively from official GitHub Releases (`Django9944/antigravity-theme`) and verifies archive SHA-256 digests against `SHA256SUMS.txt` prior to extraction or hot-swap. Signature enforcement is not in the updater yet; see [Release Signing Keys](#release-signing-keys).
+- **Signed & Checksum-Verified Self-Updates**: `core/updater.js` downloads release bundles exclusively from official GitHub Releases (`Django9944/antigravity-theme`), verifies the Ed25519 signature (`SHA256SUMS.txt.sig`) against the locally installed `manifest.json` (`releaseSigningKeys`) before downloading the exact platform ZIP, verifies the archive SHA-256 against `SHA256SUMS.txt`, and enforces manifest schema and platform file allowlists prior to staging or hot-swap; see [Release Signing Keys](#release-signing-keys).
 - **Zero Telemetry & Untrusted Input Validation**: All processing runs locally. Host ASAR headers, environment variables, and CLI arguments are treated as untrusted data and validated at the boundary. No telemetry, credentials, or user workspace data are ever collected or transmitted.
 
 ## Release Signing Keys
@@ -41,7 +41,7 @@ MCowBQYDK2VwAyEA7GpP1ZNjErQcT1ZeEXgtIuM4YzqjnwAPZHqMnm88IS4=
 
 See [Verifying a Download](./README.md#verifying-a-download) for the commands. Rotation: release N adds a new key while still signing with the old one, release N+1 signs with the new key, and release N+2 removes the old key. This table always matches `src/release-signing-keys.ts` (enforced by a test).
 
-**Current limitation**: `core/updater.js` checks `SHA256SUMS.txt` but does not yet require the signature. Until an updater release that enforces it ships, anyone who can modify a GitHub Release could replace both the archives and `SHA256SUMS.txt`. If that matters to you, verify the signature manually before installing.
+**Bootstrap window**: Starting with `core/updater.js` in this release series, the updater fails closed if `SHA256SUMS.txt.sig` is missing, invalid, or unmatched by local `releaseSigningKeys`. When upgrading from an earlier `0.2.x` release (`<= 0.2.7`), that single upgrade step still uses the previously installed updater (which only verifies `SHA256SUMS.txt`); every subsequent update enforces Ed25519 signature verification against the locally installed public keys. If you are upgrading from `<= 0.2.7` and want cryptographic origin verification beforehand, verify the downloaded release manually using the commands in [Verifying a Download](./README.md#verifying-a-download) before running the installer.
 
 ## Reporting a Vulnerability
 
