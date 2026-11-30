@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       replay_version:
-        description: 'Existing release version to replay idempotently (e.g. 0.1.0, without v prefix)'
+        description: 'Existing release version to replay idempotently (e.g. 0.1.0, without v prefix). Leave empty for a dry run.'
         required: false
         type: string
       target:
@@ -18,6 +18,11 @@ on:
           - both
           - github
           - npm
+      dry_run:
+        description: 'Build and pack only: run every release gate but skip the GitHub Release and npm publish'
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -267,8 +272,8 @@ jobs:
               });
             }
 
-  publish_release:
-    name: Pack & Publish Theme Pack
+  build_release:
+    name: Build & Pack Release Artifacts (no credentials)
     needs: prepare
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -282,18 +287,23 @@ jobs:
       )
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: production-release
     permissions:
-      contents: write
-      id-token: write
+      contents: read
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
     steps:
-      - name: Validate dispatch replay inputs
+      - name: Validate dispatch inputs
         if: ${{ github.event_name == 'workflow_dispatch' }}
         env:
           REPLAY_VERSION: ${{ inputs.replay_version }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           if [ -z "$REPLAY_VERSION" ]; then
-            echo "replay_version is required for workflow_dispatch replay."
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Dry run: building and packing the dispatched ref without publishing."
+              exit 0
+            fi
+            echo "replay_version is required unless dry_run is enabled."
             exit 1
           fi
           if ! echo "$REPLAY_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$'; then
@@ -305,31 +315,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/v{0}', inputs.replay_version) || '' }}
+          persist-credentials: false
+          ref: ${{ (github.event_name == 'workflow_dispatch' && inputs.replay_version != '') && format('refs/tags/v{0}', inputs.replay_version) || '' }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - name: Setup Node.js 24 (OIDC Trusted Publishing ready)
+      - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 22
           cache: pnpm
 
-      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
-        run: |
-          node -e '
-            const { execSync } = require("node:child_process");
-            const ver = execSync("npm -v", { encoding: "utf8" }).trim().split(".").map(Number);
-            const ok = ver[0] > 11 || (ver[0] === 11 && (ver[1] > 5 || (ver[1] === 5 && ver[2] >= 1)));
-            if (!ok) {
-              console.log("Upgrading npm to latest for OIDC provenance support...");
-              execSync("npm install -g npm@latest", { stdio: "inherit" });
-            }
-          '
-          npm -v
-
-      - name: Install dependencies & verify clean dist/
+      - name: Install, verify & pack release artifacts
+        id: pack
         env:
           REPLAY_VERSION: ${{ inputs.replay_version }}
           EVENT_NAME: ${{ github.event_name }}
@@ -339,7 +338,8 @@ jobs:
           pnpm build
           test -z "$(git status --porcelain dist/ manifest.json)"
           pnpm test
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$REPLAY_VERSION" ]; then
+            # shellcheck disable=SC2016 # the single-quoted JS uses template literals
             node -e '
               const fs = require("node:fs");
               const expected = process.env.REPLAY_VERSION;
@@ -350,31 +350,89 @@ jobs:
               }
             '
           fi
+          pnpm pack:release
+          VERSION="$(node -p "require('./package.json').version")"
+          mkdir -p release-notes npm-pack
+          pnpm sync:readme -- --version "$VERSION" --write-notes release-notes/RELEASE_NOTES.md
+          npm pack --pack-destination npm-pack
+          ls -l release npm-pack release-notes
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
-      - name: Create or update GitHub Release with Theme Pack ZIPs & SHA256SUMS.txt
+      - name: Upload release artifacts for the protected publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-artifacts
+          path: |
+            release/
+            npm-pack/
+            release-notes/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish_release:
+    name: Publish GitHub Release & npm Package (protected)
+    # Runs no repository or dependency code: it only verifies and uploads the
+    # artifacts built above, so publishing credentials never meet `pnpm install`.
+    needs: [prepare, build_release]
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production-release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-artifacts
+          path: artifacts
+
+      - name: Verify artifact checksums
+        working-directory: artifacts/release
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Create GitHub Release as a draft, upload assets, then publish
         if: ${{ (github.event_name == 'push' && needs.prepare.outputs.needs_github_release == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'github')) }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build_release.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
-          pnpm pack:release
-          VERSION=$(node -p "require('./package.json').version")
           TAG="v${VERSION}"
-          pnpm sync:readme -- --version "$VERSION" --write-notes /tmp/RELEASE_NOTES.md
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "Antigravity Theme ${TAG}" --notes-file /tmp/RELEASE_NOTES.md
-            gh release upload "$TAG" release/* --clobber
+          NOTES="artifacts/release-notes/RELEASE_NOTES.md"
+          if IS_DRAFT="$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
+            if [ "$IS_DRAFT" != "true" ]; then
+              echo "Release ${TAG} is already published; published assets are never replaced."
+              exit 0
+            fi
+            echo "Resuming unpublished draft ${TAG}; draft assets are replaced with this build."
+            gh release upload "$TAG" artifacts/release/* --clobber
           else
-            gh release create "$TAG" release/* \
-              --target "${GITHUB_SHA}" \
+            gh release create "$TAG" --draft --target "$TARGET_SHA" \
               --title "Antigravity Theme ${TAG}" \
-              --notes-file /tmp/RELEASE_NOTES.md
+              --notes-file "$NOTES"
+            gh release upload "$TAG" artifacts/release/*
           fi
+          gh release edit "$TAG" --draft=false --title "Antigravity Theme ${TAG}" --notes-file "$NOTES"
 
-      - name: Publish to npm Registry (when NPM_TOKEN or NPM_PUBLISH_ENABLED is configured)
+      - name: Setup Node.js 24.22.3 (bundles npm 11.19.1 for npm trusted publishing)
+        if: ${{ (github.event_name == 'push' && needs.prepare.outputs.needs_npm_publish == 'true' && vars.NPM_PUBLISH_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'npm')) }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+
+      - name: Publish npm package with provenance (OIDC trusted publishing, pinned npm)
         if: ${{ (github.event_name == 'push' && needs.prepare.outputs.needs_npm_publish == 'true' && vars.NPM_PUBLISH_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'npm')) }}
         env:
-          NPM_CONFIG_PROVENANCE: 'true'
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm ci:publish
+          VERSION: ${{ needs.build_release.outputs.version }}
+        run: |
+          NPM_VER="$(npm -v)"
+          echo "npm ${NPM_VER}"
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); if (a < 11 || (a === 11 && (b < 5 || (b === 5 && c < 1)))) { console.error("npm >= 11.5.1 is required for trusted publishing"); process.exit(1); }' "$NPM_VER"
+          if npm view "@django9944/antigravity-theme@${VERSION}" version >/dev/null 2>&1; then
+            echo "@django9944/antigravity-theme@${VERSION} is already on npm; skipping."
+            exit 0
+          fi
+          npm publish "artifacts/npm-pack/django9944-antigravity-theme-${VERSION}.tgz" --provenance --access public
