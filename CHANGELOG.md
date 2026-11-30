@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.2.8
+
+### Patch Changes
+
+- 92f9937: Enforce Ed25519 release signature verification, exact platform asset matching, ZIP central-directory safety checks, manifest schema validation, and platform file allowlists in `core/updater.js` (fail closed on verification failure with exit code 4).
+
 ## 0.2.7
 
 ### Patch Changes

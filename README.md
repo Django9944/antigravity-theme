@@ -30,7 +30,7 @@
 
 ### 3-Step Desktop Onboarding
 
-1. **Download**: Grab **`antigravity-theme-v0.2.7-macos.zip`** or **`antigravity-theme-v0.2.7-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
+1. **Download**: Grab **`antigravity-theme-v0.2.8-macos.zip`** or **`antigravity-theme-v0.2.8-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
 2. **One-Click Install (Double-Click Launchers)**:
 
 | Action | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -127,7 +127,7 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 
 ## Project Status & Local Development
 
-- **Current Version**: `v0.2.7`
+- **Current Version**: `v0.2.8`
 - **Distribution**: [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) (`ZIP` bundles + `SHA256SUMS.txt`) & [npm (`@django9944/antigravity-theme`)](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **License**: [MIT License](./LICENSE)
 
@@ -150,7 +150,11 @@ pnpm preview          # Launch interactive 3-pane preview at http://127.0.0.1:41
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.2.7](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.7) (Latest Release)
+### [v0.2.8](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.8) (Latest Release)
+
+- 92f9937: Enforce Ed25519 release signature verification, exact platform asset matching, ZIP central-directory safety checks, manifest schema validation, and platform file allowlists in `core/updater.js` (fail closed on verification failure with exit code 4).
+
+### [v0.2.7](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.7)
 
 - baa06ad: GitHub releases now include `SHA256SUMS.txt.sig`, an Ed25519 signature over `SHA256SUMS.txt`, plus build provenance attestations for every ZIP and the npm tarball. The desktop `manifest.json` lists the public keys in `releaseSigningKeys`, and the README explains how to verify a download by hand. The updater does not require the signature yet.
 
