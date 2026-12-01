@@ -604,4 +604,162 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     stockItem!.click();
     expect(setOverlayCalls.length).toBeGreaterThan(afterCustomCount);
   });
+
+  it('leaves native titlebar, themeColor, and modals untouched when booting in Stock and across dark toggles, and restores once when switching to Stock (Task 25)', async () => {
+    const rafQueue: Array<() => void> = [];
+    const setOverlayCalls: Array<{ color?: string; symbolColor?: string; height?: number }> = [];
+    const setThemeColorCalls: string[] = [];
+
+    const win = createWindow((w) => {
+      (w as unknown as { electronNative: unknown }).electronNative = {
+        setTitleBarOverlay: (overlay: { color?: string; symbolColor?: string; height?: number }) => {
+          setOverlayCalls.push(overlay);
+        },
+        wcvBrowser: {
+          setThemeColor: (hex: string) => {
+            setThemeColorCalls.push(hex);
+          },
+        },
+      };
+      w.localStorage.setItem('antigravity_selected_theme', 'stock');
+      w.document.body.innerHTML = [
+        '<div id="tb1" data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>',
+        '<div id="host"></div>',
+      ].join('');
+      mockBox(w.document.getElementById('tb1')!, { left: 600, top: 0, width: 200, height: 30 });
+      Object.defineProperty(w, 'requestAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: (cb: () => void) => {
+          rafQueue.push(cb);
+          return rafQueue.length;
+        },
+      });
+    });
+
+    win.eval(RUNTIME_JS);
+    expect(setOverlayCalls.length).toBe(0);
+    expect(setThemeColorCalls.length).toBe(0);
+
+    // Toggle dark mode while staying in Stock
+    win.document.documentElement.classList.add('dark');
+    await flushMicrotasks();
+    win.document.documentElement.classList.remove('dark');
+    await flushMicrotasks();
+
+    // Insert a fake visible Settings modal while staying in Stock
+    const modalWrap = win.document.createElement('div');
+    modalWrap.id = 'settings-wrap';
+    modalWrap.setAttribute('style', 'background-color: rgba(0, 0, 0, 0.5)');
+    modalWrap.innerHTML = '<div id="settings-dialog" role="dialog" aria-label="Settings">Settings</div>';
+    win.document.getElementById('host')!.appendChild(modalWrap);
+    mockBox(modalWrap, { left: 0, top: 0, width: 1200, height: 800 });
+    mockBox(win.document.getElementById('settings-dialog')!, { left: 100, top: 100, width: 800, height: 600 });
+
+    await flushMicrotasks();
+    while (rafQueue.length > 0) rafQueue.shift()!();
+
+    expect(setOverlayCalls.length).toBe(0);
+    expect(setThemeColorCalls.length).toBe(0);
+
+    // Switch to custom theme, then back to Stock while the Settings modal is visible
+    const prismItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="prism"]') as { click(): void } | null;
+    prismItem!.click();
+    await flushMicrotasks();
+    while (rafQueue.length > 0) rafQueue.shift()!();
+    const overlayBeforeStock = setOverlayCalls.length;
+    const themeColorBeforeStock = setThemeColorCalls.length;
+    expect(overlayBeforeStock).toBeGreaterThanOrEqual(1);
+
+    const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as { click(): void } | null;
+    stockItem!.click();
+    await flushMicrotasks();
+    while (rafQueue.length > 0) rafQueue.shift()!();
+
+    // Restores native chrome once (not twice) even with a visible modal in the DOM
+    expect(setOverlayCalls.length - overlayBeforeStock).toBe(1);
+    expect(setThemeColorCalls.length - themeColorBeforeStock).toBeLessThanOrEqual(1);
+
+    const overlayAfterStock = setOverlayCalls.length;
+    const themeColorAfterStock = setThemeColorCalls.length;
+    win.document.documentElement.classList.add('dark');
+    await flushMicrotasks();
+    while (rafQueue.length > 0) rafQueue.shift()!();
+    expect(setOverlayCalls.length).toBe(overlayAfterStock);
+    expect(setThemeColorCalls.length).toBe(themeColorAfterStock);
+  });
+
+  it('parses oklch() and lab() CSS colors when restoring Stock titlebar colors (Task 25)', () => {
+    const parseOverlayChannel = (hex: string) => Number.parseInt(hex.slice(1, 3), 16);
+
+    const runWithSidebar = (sidebarValue: string) => {
+      const setOverlayCalls: Array<{ color?: string }> = [];
+      const win = createWindow((w) => {
+        (w as unknown as { electronNative: unknown }).electronNative = {
+          setTitleBarOverlay: (overlay: { color?: string }) => {
+            setOverlayCalls.push(overlay);
+          },
+        };
+        w.document.documentElement.style.setProperty('--sidebar', sidebarValue);
+        w.document.body.innerHTML =
+          '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      });
+      win.eval(RUNTIME_JS);
+      setOverlayCalls.length = 0;
+      const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as { click(): void } | null;
+      stockItem!.click();
+      return setOverlayCalls[0]?.color || '';
+    };
+
+    const oklchHex = runWithSidebar('oklch(0.2 0 0)');
+    expect(oklchHex).toMatch(/^#[0-9A-F]{6}$/);
+    expect(Math.abs(parseOverlayChannel(oklchHex) - 23)).toBeLessThanOrEqual(1);
+
+    const labHex = runWithSidebar('lab(20% 0 0)');
+    expect(labHex).toMatch(/^#[0-9A-F]{6}$/);
+    expect(Math.abs(parseOverlayChannel(labHex) - 48)).toBeLessThanOrEqual(1);
+  });
+
+  it('does not add duplicate selectors, MutationObservers, or intervals when current.js executes twice (CP-12)', () => {
+    let observerConstructCount = 0;
+    let intervalCount = 0;
+
+    const win = createWindow((w) => {
+      w.document.body.innerHTML =
+        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      const OrigMO = w.MutationObserver;
+      Object.defineProperty(w, 'MutationObserver', {
+        configurable: true,
+        writable: true,
+        value: class CountingObserver extends OrigMO {
+          constructor(cb: ConstructorParameters<typeof w.MutationObserver>[0]) {
+            observerConstructCount++;
+            super(cb);
+          }
+        },
+      });
+      const origSetInterval = w.setInterval.bind(w);
+      Object.defineProperty(w, 'setInterval', {
+        configurable: true,
+        writable: true,
+        value: (fn: Parameters<typeof w.setInterval>[0], ms?: number) => {
+          intervalCount++;
+          return origSetInterval(fn, ms);
+        },
+      });
+    });
+
+    win.eval(RUNTIME_JS);
+    const selectorsAfterFirst = win.document.querySelectorAll('#antigravity-theme-selector').length;
+    const observersAfterFirst = observerConstructCount;
+    const intervalsAfterFirst = intervalCount;
+    expect(selectorsAfterFirst).toBe(1);
+    expect(observersAfterFirst).toBeGreaterThan(0);
+    expect(intervalsAfterFirst).toBeGreaterThan(0);
+
+    win.eval(RUNTIME_JS);
+    expect(win.document.querySelectorAll('#antigravity-theme-selector').length).toBe(selectorsAfterFirst);
+    expect(observerConstructCount).toBe(observersAfterFirst);
+    expect(intervalCount).toBe(intervalsAfterFirst);
+  });
 });
