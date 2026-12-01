@@ -1207,6 +1207,8 @@ try {
         });
 
         test('Windows install.ps1 -AutoHeal rotates custom-theme-autoheal.log when over 256 KiB', () => {
+            const psExe = resolveWindowsPowerShellExe();
+            const winOutput = (res) => `${res.stdout}\n${res.stderr}`;
             const fakeApp = path.join(tmpDir, 'WinRotateApp');
             const fakeRes = path.join(fakeApp, 'resources');
             const userData = path.join(tmpDir, 'WinRotateUserData');
