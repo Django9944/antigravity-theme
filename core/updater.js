@@ -46,14 +46,16 @@ const MACOS_DESKTOP_FILES = Object.freeze([
     'install.sh',
     'install.command',
     'uninstall.command',
-    '检查更新.command'
+    '检查更新.command',
+    'check-update.command'
 ]);
 const WINDOWS_DESKTOP_FILES = Object.freeze([
     ...DESKTOP_SHARED_FILES,
     'install.ps1',
     'install.bat',
     'uninstall.bat',
-    '检查更新.bat'
+    '检查更新.bat',
+    'check-update.bat'
 ]);
 const ALLOWED_PAYLOAD_DIR = 'dist/runtime';
 const ALLOWED_PAYLOAD_FILES = Object.freeze(['current.css', 'current.js']);

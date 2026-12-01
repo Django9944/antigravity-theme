@@ -402,6 +402,7 @@ const MACOS_ARCHIVE_ENTRIES = [
   'install.command',
   'uninstall.command',
   '检查更新.command',
+  'check-update.command',
 ];
 const WINDOWS_ARCHIVE_ENTRIES = [
   ...DESKTOP_SHARED_ENTRIES,
@@ -409,6 +410,7 @@ const WINDOWS_ARCHIVE_ENTRIES = [
   'install.bat',
   'uninstall.bat',
   '检查更新.bat',
+  'check-update.bat',
 ];
 
 function byCodeUnit(a: string, b: string): number {
@@ -505,10 +507,12 @@ describe('packRelease Purity & Version Enforcement', () => {
       'install.command',
       'uninstall.command',
       '检查更新.command',
+      'check-update.command',
       'install.ps1',
       'install.bat',
       'uninstall.bat',
       '检查更新.bat',
+      'check-update.bat',
     ]) {
       cpSync(resolve(ROOT_DIR, file), resolve(dir, file));
     }
@@ -591,6 +595,7 @@ describe('packRelease Purity & Version Enforcement', () => {
       for (const file of [
         'install.sh',
         '检查更新.command',
+        'check-update.command',
         'README.md',
         'core/updater.js',
         'dist/runtime/current.js',

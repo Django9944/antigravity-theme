@@ -70,7 +70,7 @@ jobs:
           echo "${SC_SHA256}  ${SC_TAR}" | sha256sum -c -
           tar -xf "$SC_TAR" -C "$RUNNER_TEMP"
           "${RUNNER_TEMP}/shellcheck-${SC_VERSION}/shellcheck" -s bash \
-            install.sh install.command uninstall.command 检查更新.command .github/scripts/apply-bot-change.sh
+            install.sh install.command uninstall.command 检查更新.command check-update.command .github/scripts/apply-bot-change.sh
 
       - name: Smoke check upstream monitor, README release sync & release packager
         run: |
@@ -122,7 +122,7 @@ jobs:
 
       - name: Verify Unix shell script syntax
         if: runner.os != 'Windows'
-        run: bash -n install.sh install.command uninstall.command 检查更新.command
+        run: bash -n install.sh install.command uninstall.command 检查更新.command check-update.command
 
       - name: Lint Windows PowerShell script (PSScriptAnalyzer 1.24.0)
         if: runner.os == 'Windows'

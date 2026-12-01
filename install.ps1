@@ -39,6 +39,310 @@ $EngineFiles          = @('install.ps1', 'manifest.json', 'core\asar-patcher.js'
 $ResDir               = $null
 $script:AutoHealLogged = $false
 
+function Resolve-InstallerLang {
+    if (-not [string]::IsNullOrWhiteSpace($env:AGT_LANG)) {
+        if ($env:AGT_LANG.Trim() -imatch '^zh') { return 'zh' }
+        return 'en'
+    }
+    foreach ($loc in @($env:LC_ALL, $env:LC_MESSAGES, $env:LANG)) {
+        if (-not [string]::IsNullOrWhiteSpace($loc)) {
+            if ($loc.Trim() -imatch '^zh') { return 'zh' }
+            if ($loc.Trim() -imatch '^(c|posix)(\.|$)|^en') { return 'en' }
+        }
+    }
+    $uiCulture = [System.Globalization.CultureInfo]::CurrentUICulture.Name
+    if ($uiCulture -imatch '^zh') { return 'zh' }
+    return 'en'
+}
+$Script:InstallerLang = Resolve-InstallerLang
+
+#region I18nEn
+$Script:MessagesEn = @{
+    err_missing_manifest = 'Missing manifest.json -- run this script from the complete theme package directory.'
+    info_checking_update = 'Checking latest GitHub release ({0})...'
+    label_recent = 'recent'
+    ok_new_version = 'Update available: {0} (current: {1})'
+    label_published_at = '    Published: {0}'
+    label_release_notes = "`nRelease notes:"
+    prompt_update_choice = 'Download, verify, and update now? (Y=Update / B=Open browser / N=Cancel) [default Y]'
+    ok_browser_opened = 'Opened releases page in default browser.'
+    ok_up_to_date = 'Already on the latest version ({0}).'
+    warn_check_update_failed = 'Update check failed ({0}).'
+    hint_open_browser = '    You can open the releases page directly in your browser:'
+    err_missing_patcher = 'Missing shared patcher engine core\asar-patcher.js -- run from the complete theme package directory.'
+    err_custom_path_missing = 'resources\app.asar not found under specified path: {0}'
+    err_no_runtime = 'No usable Node.js runtime found (Antigravity.exe / node) to invoke core\asar-patcher.js.'
+    err_app_not_found = 'Antigravity client not found. Verify the official Antigravity is installed (default: %LOCALAPPDATA%\Programs\Antigravity).'
+    err_engine_foreign = 'Engine directory exists and was not created by this theme: {0}'
+    err_missing_payload = 'Missing theme payload {0}'
+    err_engine_copy_missing = 'Engine directory copy missing {0}'
+    ok_engine_synced = 'Synced auto-heal engine directory -> {0}'
+    warn_engine_delete_foreign = 'Engine directory was not created by this theme; skipped removal: {0}'
+    warn_engine_delete_failed = 'Failed to remove auto-heal engine directory ({0}): {1}'
+    err_create_task_failed = 'Failed to create scheduled task: {0}'
+    ok_task_migrated = 'Migrated and repointed auto-heal scheduled task to engine script ({0})'
+    warn_task_migrate_failed = 'Failed to update auto-heal scheduled task ({0}); run install.ps1 -EnableAutoHeal to retry.'
+    ok_legacy_task_removed = 'Removed legacy scheduled task ({0})'
+    warn_engine_sync_keep_existing = 'Failed to sync auto-heal engine directory ({0}); kept existing engine and tasks.'
+    warn_meta_write_failed = 'Failed to write stock backup metadata ({0}); uninstall will rely on hook stripping.'
+    warn_bak_missing = 'Stock backup not found ({0}).'
+    warn_bak_meta_missing = 'Stock backup metadata missing ({0}); cannot confirm host version match.'
+    warn_bak_ver_mismatch = 'Stock backup host version ({0}) does not match current host ({1}).'
+    warn_bak_sha_mismatch = 'Stock backup SHA-256 does not match its metadata.'
+    warn_bak_verify_clean = 'Stock backup failed verify-clean check: {0}'
+    err_tmp_bak_sha_mismatch = 'Temporary backup SHA-256 verification mismatch'
+    err_write_bak_failed = 'Failed to write stock backup (existing backup unchanged): {0}'
+    err_rollback_tmp_sha_mismatch = 'Rollback temporary file SHA-256 mismatch'
+    err_replace_asar_hash = 'Post-replace app.asar hash check failed'
+    ok_client_located = 'Located client: {0}'
+    ok_sandbox_skip_disable = 'Sandbox mode: skipped disabling real scheduled tasks.'
+    ok_tasks_removed = 'Disabled and removed scheduled tasks ({0} / {1})'
+    ok_tasks_not_enabled = 'Host-update auto-heal scheduled task is not currently enabled.'
+    warn_doctor_autoheal_failed = 'Failed to read auto-heal status: {0}'
+    err_engine_sync_failed = 'Failed to sync auto-heal engine directory: {0}'
+    ok_sandbox_skip_enable = 'Sandbox mode: skipped creating real scheduled tasks.'
+    err_engine_script_missing = 'Missing install.ps1 in engine directory ({0}); aborted enabling auto-heal.'
+    ok_autoheal_enabled = 'Enabled host-update auto-heal scheduled tasks ({0} logon + 4h periodic)'
+    label_engine_script = '    Engine script: {0}'
+    label_disable_cmd = '    Disable cmd  : powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -DisableAutoHeal'
+    reason_anchor_missing = 'Injection anchor not found'
+    reason_asar_unparseable = 'Unable to parse app.asar'
+    warn_ah_retry = '{0} (inspect {1}/3); host may still be writing app.asar, retrying in {2}s...'
+    warn_ah_retry_done = '{0} (inspect {1}/3); stopped retrying.'
+    warn_ah_anchor_skip = 'Antigravity updated with a changed anchor; safely skipped auto-heal. Run install.ps1 -Update to update the theme pack.'
+    err_ah_inspect_failed = 'Auto-heal inspect error: {0}'
+    log_ah_deferred = 'Antigravity is running or app.asar is locked ({0}); deferred until next logon or idle check'
+    info_ah_deferred = 'Detected Antigravity is running; logged and deferred auto-heal until next logon or idle window.'
+    log_ah_perm_denied = 'Cannot write {0} ({1}); right-click install.bat and Run as administrator to reinstall'
+    warn_ah_perm_denied = 'Auto-heal cannot write {0}; left app.asar untouched. Right-click install.bat -> Run as administrator to reinstall.'
+    info_ah_restoring = 'Detected host update overwrote app.asar ({0}); silently restoring theme hook...'
+    err_missing_updater = 'Missing updater engine core\updater.js -- run from the complete theme package directory.'
+    info_upd_checking = 'Checking and fetching latest release ({0})...'
+    err_upd_check_failed = 'Update check failed: {0}'
+    label_upd_notes = "`nRelease notes ({0}):"
+    err_upd_dir_readonly = '[X] Target directory is not writable; update aborted before download: {0}'
+    info_upd_downloading = 'Found new version {0}; downloading and verifying signature & SHA256SUMS.txt...'
+    err_upd_dl_failed = 'Download, Ed25519 signature, or SHA256 verification failed: {0}'
+    err_upd_sig_failed = 'Downloaded bundle failed Ed25519 signature or SHA256SUMS.txt verification; update aborted.'
+    ok_upd_verified = 'Verified Ed25519 signature (key={0}) and ZIP checksums (SHA256SUMS.txt)'
+    info_upd_hot = 'Hook unchanged; performing zero-restart hot update...'
+    err_upd_hot_apply = 'Hot update file sync failed: {0}'
+    ok_upd_hot_done = 'Hot update complete: {0} -> {1}! Press Ctrl + R in Antigravity to reload immediately.'
+    info_upd_reinject = 'app.asar re-injection required (hookChanged={0}, state={1}); syncing files and reinstalling...'
+    err_upd_apply = 'Update file sync failed: {0}'
+    err_missing_payload_build = 'Missing theme file {0} -- verify dist\runtime or package directory is complete (or run pnpm build).'
+    err_program_files_admin = 'Target client is inside protected Program Files ({0}). Right-click {1} and choose Run as administrator.'
+    err_running_noninteractive = 'Detected Antigravity running; cannot auto-close in non-interactive mode. Close the client and retry.'
+    warn_app_running = 'Detected Antigravity running in target location ({0} processes).'
+    prompt_quit_app = 'Close Antigravity automatically and continue? (Y/N)'
+    err_quit_failed = 'Failed to close Antigravity (processes still running, PID: {0}); close manually (or run as administrator) and retry.'
+    err_asar_locked = 'app.asar file handle is still locked; wait a moment or close related processes and retry.'
+    ok_app_closed = 'Closed Antigravity'
+    err_quit_manual = 'Please close Antigravity manually and rerun this script.'
+    err_uninst_unparseable = 'Unable to parse current app.asar; left untouched ({0}). Run install.ps1 -Doctor for diagnostics.'
+    warn_uninst_strip_verify = 'Stripped result failed clean verification: {0}'
+    warn_uninst_strip_failed = 'Failed to strip hook from current app.asar: {0}'
+    err_replace_asar = 'Failed to replace app.asar: {0}'
+    ok_uninst_stripped = 'Stripped theme hook from app.asar (kept current client version) and cleaned stock backup'
+    warn_uninst_checking_bak = 'Checking whether stock backup matches current host version...'
+    err_uninst_no_safe_bak = 'Cannot safely restore app.asar: strip failed and no stock backup matches current host version. Left app.asar untouched; reinstall Antigravity.'
+    err_bak_copy_verify = 'Backup copy verification failed: {0}'
+    err_bak_copy_hash = 'Copied backup hash mismatch against stock backup'
+    err_uninst_restore_failed = 'Failed to restore app.asar from stock backup: {0}. Please reinstall Antigravity.'
+    ok_uninst_restored_bak = 'Restored app.asar from matching stock backup and cleaned backup'
+    warn_uninst_no_hook_stale = 'No theme hook found in app.asar (client may have updated).'
+    warn_uninst_no_hook_detail = '    Skipped restore to prevent downgrading newer client; removed theme files and stale backup.'
+    ok_uninst_already_clean = 'Current app.asar is already clean stock'
+    ok_deleted_legacy_theme = 'Removed legacy app theme directory {0}'
+    ok_deleted_path = 'Removed {0}'
+    ok_uninst_task_removed = 'Disabled and removed scheduled task ({0})'
+    ok_uninst_periodic_removed = 'Disabled and removed periodic inspection task ({0})'
+    ok_deleted_engine = 'Removed auto-heal engine directory {0}'
+    ok_uninst_done = "`nUninstall complete. Restart Antigravity to restore native appearance."
+    err_inst_unparseable = 'Failed to parse app.asar or anchor not found (run install.ps1 -Doctor for diagnostics): {0}'
+    ok_bak_refreshed = 'Host client updated; refreshed stock backup: {0}'
+    ok_bak_verified = 'Stock backup exists and hash matches -> {0}'
+    ok_bak_created = 'Backed up stock app.asar -> {0}'
+    info_bak_healing = 'Patched app.asar found without stock backup; rebuilding clean backup via hook strip...'
+    err_bak_heal_verify = 'Rebuilt stock backup failed clean verification (existing backup unchanged): {0}'
+    err_bak_heal_replace = 'Failed to atomically store rebuilt stock backup (existing backup unchanged): {0}'
+    ok_bak_healed = 'Rebuilt clean stock backup -> {0}'
+    warn_bak_heal_skipped = 'Stock backup rebuild skipped ({0}); continuing theme update.'
+    ok_bak_ok = 'Stock backup integrity verified -> {0}'
+    err_payload_copy_missing = 'Missing theme payload {0} -- cannot copy.'
+    ok_legacy_app_theme_cleaned = 'Cleaned legacy app theme directory: {0}'
+    ok_payloads_deployed = 'Installed theme payloads to user data directory: {0}'
+    err_inject_build = 'Failed to build patched app.asar: {0}'
+    err_inject_tmp_verify = 'Temporary ASAR integrity check failed: {0}'
+    ok_injected = 'app.asar patched (+{0} bytes net, hook version {1})'
+    warn_rolled_back = 'Automatically rolled back app.asar from app.asar.stock.'
+    err_auto_rollback_failed = "[X] Auto-rollback failed: {0}. Run manually: Copy-Item -LiteralPath `"{1}`" -Destination `"{2}`" -Force"
+    err_no_backup_rollback = '[X] app.asar.stock backup not found; cannot roll back automatically. Restore app.asar manually or reinstall Antigravity.'
+    info_no_rollback_needed = 'Original app.asar was not modified; no rollback needed.'
+    note_no_rollback_needed = ' (original app.asar untouched, no rollback needed)'
+    err_write_verify_asar = 'Failed to write or verify app.asar{0}: {1}'
+    err_final_rolled_back = 'Self-check failed (rolled back to stock backup): {0}'
+    err_final_rollback_failed = 'Self-check failed and auto-rollback failed: {0}'
+    err_final_no_backup = 'Self-check failed (app.asar.stock backup not found; restore manually or reinstall Antigravity): {0}'
+    ok_final_verify = 'Self-check passed: hook active with matching whole-file & chunk integrity hashes'
+    banner_done_title = '================ Installation Complete ================'
+    banner_done_body = ' Launch Antigravity and click the top-right theme capsule to switch 14 aurora themes (7 families x Dark/Light) or Stock.'
+    banner_done_autoheal = ' Auto-heal: powershell -ExecutionPolicy Bypass -File install.ps1 -EnableAutoHeal'
+    banner_done_uninstall = ' Uninstall: powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall'
+    banner_done_doctor = ' Doctor   : powershell -ExecutionPolicy Bypass -File install.ps1 -Doctor'
+}
+#endregion I18nEn
+
+#region I18nZh
+$Script:MessagesZh = @{
+    err_missing_manifest = '缺少清单文件 manifest.json —— 请在完整的主题包目录内运行本脚本。'
+    info_checking_update = '正在检测 GitHub 最新发行版 ({0})...'
+    label_recent = '近期'
+    ok_new_version = '发现新版本：{0} （当前版本：{1}）'
+    label_published_at = '    发布时间：{0}'
+    label_release_notes = "`n更新内容描述："
+    prompt_update_choice = '是否立即自动下载校验并更新？(Y=自动更新 / B=仅打开浏览器 / N=取消) [默认 Y]'
+    ok_browser_opened = '已调起默认浏览器打开发布页面。'
+    ok_up_to_date = '当前已是最新版本 ({0})，无需更新。'
+    warn_check_update_failed = '检查更新失败（{0}）。'
+    hint_open_browser = '    您也可以随时直接在浏览器中访问：'
+    err_missing_patcher = '缺少共享补丁引擎 core\asar-patcher.js —— 请在完整的主题包目录内运行本脚本。'
+    err_custom_path_missing = '指定的路径下未找到 resources\app.asar: {0}'
+    err_no_runtime = '未找到可用的 Node.js 运行时（Antigravity.exe / node），无法调用 core\asar-patcher.js。'
+    err_app_not_found = '未找到 Antigravity 客户端。请确认已安装官方 Antigravity（默认位于 %LOCALAPPDATA%\Programs\Antigravity）。'
+    err_engine_foreign = '引擎目录已存在且不是本主题创建的：{0}'
+    err_missing_payload = '缺少主题文件 {0}'
+    err_engine_copy_missing = '引擎目录副本缺少 {0}'
+    ok_engine_synced = '已同步自动修复引擎目录 -> {0}'
+    warn_engine_delete_foreign = '引擎目录不是本主题创建的，已跳过删除：{0}'
+    warn_engine_delete_failed = '删除自动修复引擎目录失败（{0}）：{1}'
+    err_create_task_failed = '创建计划任务失败：{0}'
+    ok_task_migrated = '自动修复计划任务已迁移并指向引擎目录中的脚本 ({0})'
+    warn_task_migrate_failed = '改写自动修复计划任务失败（{0}），请运行 install.ps1 -EnableAutoHeal 重试。'
+    ok_legacy_task_removed = '已清理旧版计划任务 ({0})'
+    warn_engine_sync_keep_existing = '同步自动修复引擎目录失败（{0}），已保留原有引擎目录与计划任务。'
+    warn_meta_write_failed = '写入原厂备份元数据失败（{0}），卸载时只依赖逆向剥离。'
+    warn_bak_missing = '未找到原厂备份 ({0})。'
+    warn_bak_meta_missing = '原厂备份缺少版本元数据 ({0})，无法确认它属于当前客户端版本。'
+    warn_bak_ver_mismatch = '原厂备份记录的客户端版本 ({0}) 与当前客户端版本 ({1}) 不一致或无法确认。'
+    warn_bak_sha_mismatch = '原厂备份的 SHA-256 与元数据记录不一致。'
+    warn_bak_verify_clean = '原厂备份未通过纯净校验 (verify-clean)：{0}'
+    err_tmp_bak_sha_mismatch = '临时备份文件哈希校验不一致'
+    err_write_bak_failed = '写入原厂备份失败（原备份保持不变）：{0}'
+    err_rollback_tmp_sha_mismatch = '回滚临时文件哈希校验不一致'
+    err_replace_asar_hash = '替换后 app.asar 哈希校验失败'
+    ok_client_located = '已定位客户端：{0}'
+    ok_sandbox_skip_disable = '沙盒测试模式：跳过真实计划任务停用。'
+    ok_tasks_removed = '已停用并删除计划任务 ({0} / {1})'
+    ok_tasks_not_enabled = '当前未启用宿主升级自动恢复计划任务。'
+    warn_doctor_autoheal_failed = '自动修复状态读取失败：{0}'
+    err_engine_sync_failed = '同步自动修复引擎目录失败：{0}'
+    ok_sandbox_skip_enable = '沙盒测试模式：跳过真实计划任务创建。'
+    err_engine_script_missing = '引擎目录中缺少 install.ps1 ({0})，已取消启用自动修复。'
+    ok_autoheal_enabled = '已启用宿主升级自动恢复计划任务 ({0} 登录触发 + 每 4 小时巡检)'
+    label_engine_script = '    引擎脚本：{0}'
+    label_disable_cmd = '    停用命令：powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -DisableAutoHeal'
+    reason_anchor_missing = '未找到注入锚点'
+    reason_asar_unparseable = '无法解析 app.asar'
+    warn_ah_retry = '{0} (inspect {1}/3)，宿主可能仍在写入 app.asar，{2} 秒后重试...'
+    warn_ah_retry_done = '{0} (inspect {1}/3)，已停止重试。'
+    warn_ah_anchor_skip = '检测到 Antigravity 已升级且注入锚点发生变化，已安全跳过自动恢复。请运行 install.ps1 -Update 更新主题包。'
+    err_ah_inspect_failed = '自愈检测异常：{0}'
+    log_ah_deferred = 'Antigravity 正在运行或 app.asar 被占用 ({0})，等待下次登录或定时巡检'
+    info_ah_deferred = '检测到 Antigravity 正在运行，已记录日志并延后至下次登录或空闲周期自动恢复。'
+    log_ah_perm_denied = '无法写入 {0}（{1}），请以管理员身份运行 install.bat 重新安装'
+    warn_ah_perm_denied = '自动恢复无法写入 {0}，已保持 app.asar 不变。请右键 install.bat 选择「以管理员身份运行」重新安装。'
+    info_ah_restoring = '检测到宿主升级覆盖了 app.asar ({0})，正在静默恢复主题注入...'
+    err_missing_updater = '缺少更新引擎 core\updater.js —— 请在完整的主题包目录内运行本脚本。'
+    info_upd_checking = '正在检查并拉取最新发行版 ({0})...'
+    err_upd_check_failed = '检查更新失败：{0}'
+    label_upd_notes = "`n本次版本更新描述 ({0})："
+    err_upd_dir_readonly = '[X] 目标目录不可写，无法执行在线更新（已终止，未开始下载）：{0}'
+    info_upd_downloading = '发现新版本 {0}，正在下载并校验签名与 SHA256SUMS.txt...'
+    err_upd_dl_failed = '下载、Ed25519 签名或 SHA256 校验失败：{0}'
+    err_upd_sig_failed = '下载包未通过 Ed25519 签名或 SHA256SUMS.txt 完整性校验，已终止更新。'
+    ok_upd_verified = 'Ed25519 签名 (key={0}) 与 ZIP 完整性校验通过 (SHA256SUMS.txt)'
+    info_upd_hot = 'Hook 无需变动，执行零中断热更新...'
+    err_upd_hot_apply = '热更新文件同步失败：{0}'
+    ok_upd_hot_done = '热更新完成：{0} -> {1}！在 Antigravity 窗口按 Ctrl + R 即可秒级生效。'
+    info_upd_reinject = '检测到需要重新注入 app.asar (hookChanged={0}, state={1})，正在同步文件并重新安装...'
+    err_upd_apply = '更新文件同步失败：{0}'
+    err_missing_payload_build = '缺少主题文件 {0} —— 请确认 dist\runtime 或当前包目录完整，可先运行 pnpm build。'
+    err_program_files_admin = '目标客户端位于受保护的 Program Files 目录（{0}）。请右键 {1} 选择「以管理员身份运行」后重试。'
+    err_running_noninteractive = '检测到 Antigravity 正在运行，非交互模式下无法自动关闭。请先关闭客户端后重试。'
+    warn_app_running = '检测到目标目录的 Antigravity 正在运行（{0} 个进程）。'
+    prompt_quit_app = '自动关闭它并继续？(Y/N)'
+    err_quit_failed = '关闭 Antigravity 失败（进程仍在运行，PID: {0}），可能需要管理员权限或请手动关闭后重试。'
+    err_asar_locked = 'app.asar 文件句柄尚未释放，请稍后或手动关闭相关进程后重试。'
+    ok_app_closed = '已关闭 Antigravity'
+    err_quit_manual = '请手动关闭 Antigravity 后重新运行本脚本。'
+    err_uninst_unparseable = '无法解析当前 app.asar，已保持原文件不变（{0}）。请运行 install.ps1 -Doctor 查看诊断信息。'
+    warn_uninst_strip_verify = '剥离结果未通过纯净校验：{0}'
+    warn_uninst_strip_failed = '逆向剥离当前 app.asar 失败：{0}'
+    err_replace_asar = '替换 app.asar 失败：{0}'
+    ok_uninst_stripped = '已从当前 app.asar 无损剥离主题钩子（保留当前客户端版本），并清理原厂备份'
+    warn_uninst_checking_bak = '正在检查原厂备份是否属于当前客户端版本...'
+    err_uninst_no_safe_bak = '无法安全还原 app.asar：剥离失败，且没有与当前客户端版本一致的原厂备份。已保持 app.asar 不变，请重新安装 Antigravity 客户端。'
+    err_bak_copy_verify = '备份副本校验异常：{0}'
+    err_bak_copy_hash = '备份副本哈希与原厂备份不一致'
+    err_uninst_restore_failed = '从原厂备份还原 app.asar 失败：{0}。请重新安装 Antigravity 客户端。'
+    ok_uninst_restored_bak = '已从同版本原厂备份还原 app.asar 并清理备份'
+    warn_uninst_no_hook_stale = '当前 app.asar 未检测到主题钩子（客户端可能已自动升级）。'
+    warn_uninst_no_hook_detail = '    为避免把新版客户端回滚成旧版，已跳过还原，仅清理主题文件与过期备份。'
+    ok_uninst_already_clean = '当前 app.asar 已是原厂纯净状态'
+    ok_deleted_legacy_theme = '已删除旧版应用包主题目录 {0}'
+    ok_deleted_path = '已删除 {0}'
+    ok_uninst_task_removed = '已停用并删除计划任务 ({0})'
+    ok_uninst_periodic_removed = '已停用并删除定时巡检任务 ({0})'
+    ok_deleted_engine = '已删除自动修复引擎目录 {0}'
+    ok_uninst_done = "`n卸载完成。重启 Antigravity 即恢复原版外观。"
+    err_inst_unparseable = '解析 app.asar 失败或未找到注入锚点（可运行 install.ps1 -Doctor 查看诊断信息）：{0}'
+    ok_bak_refreshed = '检测到客户端版本已升级，已自动更新原生备份：{0}'
+    ok_bak_verified = '原厂备份已存在且哈希一致 -> {0}'
+    ok_bak_created = '已备份原版 app.asar -> {0}'
+    info_bak_healing = '检测到 app.asar 已含钩子但原生备份缺失，正在通过逆向剥离引擎自愈重建备份...'
+    err_bak_heal_verify = '重建的原厂备份未通过纯净校验（原备份保持不变）：{0}'
+    err_bak_heal_replace = '原子替换重建的原厂备份失败（原备份保持不变）：{0}'
+    ok_bak_healed = '已重建原厂纯净备份 -> {0}'
+    warn_bak_heal_skipped = '重建原厂备份跳过（{0}），继续执行主题更新。'
+    ok_bak_ok = '原厂纯净备份校验正常 -> {0}'
+    err_payload_copy_missing = '缺少主题文件 {0} —— 无法复制载荷。'
+    ok_legacy_app_theme_cleaned = '已清理旧版应用包主题目录：{0}'
+    ok_payloads_deployed = '主题文件已安装到用户数据目录：{0}'
+    err_inject_build = '注入构建失败：{0}'
+    err_inject_tmp_verify = '临时文件完整性校验失败：{0}'
+    ok_injected = 'app.asar 补丁完成（净增 {0} 字节，钩子版本 {1}）'
+    warn_rolled_back = '已从 app.asar.stock 自动回滚 app.asar。'
+    err_auto_rollback_failed = "[X] 自动回滚失败：{0}。请手动执行: Copy-Item -LiteralPath `"{1}`" -Destination `"{2}`" -Force"
+    err_no_backup_rollback = '[X] 未找到 app.asar.stock 备份，无法自动回滚，请手动恢复 app.asar 或重新安装 Antigravity。'
+    info_no_rollback_needed = '原 app.asar 未被改动，无需回滚。'
+    note_no_rollback_needed = '（原 app.asar 未被改动，无需回滚）'
+    err_write_verify_asar = '写入或校验 app.asar 失败{0}：{1}'
+    err_final_rolled_back = '自检失败（已回滚到原厂备份）：{0}'
+    err_final_rollback_failed = '自检失败且自动回滚失败：{0}'
+    err_final_no_backup = '自检失败（未找到 app.asar.stock 备份，请手动恢复或重新安装 Antigravity）：{0}'
+    ok_final_verify = '自检通过：钩子已注入且整包与分块 integrity 一致'
+    banner_done_title = '================ 安装完成 ================'
+    banner_done_body = ' 启动 Antigravity，点击右上角主题按钮即可切换 14 款极光主题（7 大色系 × Dark/Light）与原版外观。'
+    banner_done_autoheal = ' 自愈守护：powershell -ExecutionPolicy Bypass -File install.ps1 -EnableAutoHeal'
+    banner_done_uninstall = ' 卸载：powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall'
+    banner_done_doctor = ' 诊断：powershell -ExecutionPolicy Bypass -File install.ps1 -Doctor'
+}
+#endregion I18nZh
+
+function Get-Msg {
+    param(
+        [Parameter(Mandatory = $true)][string]$Key,
+        [Parameter(ValueFromRemainingArguments = $true)][object[]]$Values
+    )
+    $table = if ($Script:InstallerLang -eq 'zh') { $Script:MessagesZh } else { $Script:MessagesEn }
+    $template = if ($table.ContainsKey($Key)) { [string]$table[$Key] } elseif ($Script:MessagesEn.ContainsKey($Key)) { [string]$Script:MessagesEn[$Key] } else { $Key }
+    if ($null -ne $Values -and $Values.Count -gt 0) {
+        return ($template -f $Values)
+    }
+    return $template
+}
+
 function Die([string]$msg)  {
     Write-Host "[X] $msg" -ForegroundColor Red
     Write-AutoHealLog -Result 'ERROR' -Detail $msg
@@ -302,7 +606,7 @@ function Test-DirectoryWritable {
 #endregion UpdatePermissionHelpers
 
 if (-not (Test-Path -LiteralPath $ManifestPath)) {
-    Die "缺少清单文件 manifest.json —— 请在完整的主题包目录内运行本脚本。"
+    Die (Get-Msg 'err_missing_manifest')
 }
 $Manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
@@ -447,10 +751,10 @@ function Find-UpdaterRuntime {
 
 # ---------- 检查更新分支 ----------
 if ($CheckUpdate) {
-    Info "正在检测 GitHub 最新发行版 ($Repo)..."
+    Info (Get-Msg 'info_checking_update' $Repo)
     try {
         $remoteTag = ''
-        $publishedAt = '近期'
+        $publishedAt = Get-Msg 'label_recent'
         $htmlUrl = $ReleasesUrl
         $hasUpdate = $false
         $summary = ''
@@ -527,15 +831,15 @@ if ($CheckUpdate) {
 
         Write-Host ""
         if ($hasUpdate) {
-            Write-Host "[!] 发现新版本：$remoteTag （当前版本：$CurrentVersion）" -ForegroundColor Green
-            Write-Host "    发布时间：$publishedAt" -ForegroundColor Gray
+            Ok (Get-Msg 'ok_new_version' $remoteTag $CurrentVersion)
+            Write-Host (Get-Msg 'label_published_at' $publishedAt) -ForegroundColor Gray
             if ($summary) {
-                Write-Host "`n更新内容描述：" -ForegroundColor Yellow
+                Write-Host (Get-Msg 'label_release_notes') -ForegroundColor Yellow
                 Write-Host $summary -ForegroundColor Gray
             }
             Write-Host ""
             if (-not $NonInteractive) {
-                $open = Read-Host "是否立即自动下载校验并更新？(Y=自动更新 / B=仅打开浏览器 / N=取消) [默认 Y]"
+                $open = Read-Host (Get-Msg 'prompt_update_choice')
                 if ($open -eq '' -or $open -match '^[Yy]') {
                     $reArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $MyInvocation.MyCommand.Path, '-Update')
                     if ($AppPath) { $reArgs += @('-AppPath', $AppPath) }
@@ -543,22 +847,22 @@ if ($CheckUpdate) {
                     exit $LASTEXITCODE
                 } elseif ($open -match '^[Bb]') {
                     Start-Process $htmlUrl
-                    Ok "已调起默认浏览器打开发布页面。"
+                    Ok (Get-Msg 'ok_browser_opened')
                 }
             }
         } else {
-            Ok "当前已是最新版本 ($CurrentVersion)，无需更新。"
+            Ok (Get-Msg 'ok_up_to_date' $CurrentVersion)
         }
     } catch {
-        Warn "检查更新失败（$($_.Exception.Message)）。"
-        Write-Host "    您也可以随时直接在浏览器中访问：" -ForegroundColor Gray
+        Warn (Get-Msg 'warn_check_update_failed' $_.Exception.Message)
+        Write-Host (Get-Msg 'hint_open_browser') -ForegroundColor Gray
         Write-Host "    $ReleasesUrl" -ForegroundColor Cyan
     }
     exit 0
 }
 
 if (-not (Test-Path -LiteralPath $PatcherScript)) {
-    Die "缺少共享补丁引擎 core\asar-patcher.js —— 请在完整的主题包目录内运行本脚本。"
+    Die (Get-Msg 'err_missing_patcher')
 }
 
 # ---------- 定位 Antigravity 客户端 ----------
@@ -581,7 +885,7 @@ function Get-ClientResources {
     if ($AppPath) {
         $resolved = Resolve-CustomResources $AppPath
         if ($resolved) { return @($resolved) }
-        Die "指定的路径下未找到 resources\app.asar: $AppPath"
+        Die (Get-Msg 'err_custom_path_missing' $AppPath)
     }
 
     $found = @()
@@ -644,7 +948,7 @@ function Select-AsarRuntime([string]$ResourcesDir) {
         }
     }
 
-    Die "未找到可用的 Node.js 运行时（Antigravity.exe / node），无法调用 core\asar-patcher.js。"
+    Die (Get-Msg 'err_no_runtime')
 }
 
 function Invoke-AsarEngine {
@@ -695,7 +999,7 @@ function Wait-FileUnlocked([string]$FilePath, [int]$TimeoutMs = 5000) {
 
 $locations = @(Get-ClientResources)
 if ($locations.Count -eq 0) {
-    Die "未找到 Antigravity 客户端。请确认已安装官方 Antigravity（默认位于 %LOCALAPPDATA%\Programs\Antigravity）。"
+    Die (Get-Msg 'err_app_not_found')
 }
 $ResDir           = $locations[0]
 $AsarPath         = Join-Path $ResDir 'app.asar'
@@ -727,7 +1031,7 @@ function Sync-EngineDir {
     $scriptFull = [System.IO.Path]::GetFullPath($ScriptDir).TrimEnd('\')
     if ([string]::Equals($engineFull, $scriptFull, [System.StringComparison]::OrdinalIgnoreCase)) { return }
     if ((Test-Path -LiteralPath $engineFull) -and -not (Test-EngineDirIsOurs)) {
-        throw "引擎目录已存在且不是本主题创建的：$engineFull"
+        throw (Get-Msg 'err_engine_foreign' $engineFull)
     }
     $parent = Split-Path -Parent $engineFull
     $leaf = Split-Path -Leaf $engineFull
@@ -743,14 +1047,14 @@ function Sync-EngineDir {
         }
         foreach ($f in $Payloads) {
             $src = Resolve-PayloadFile $f
-            if (-not $src) { throw "缺少主题文件 $f" }
+            if (-not $src) { throw (Get-Msg 'err_missing_payload' $f) }
             Copy-Item -LiteralPath $src -Destination (Join-Path $tmp (Join-Path 'dist\runtime' $f)) -Force
         }
         $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
         [System.IO.File]::WriteAllText((Join-Path $tmp $EngineMarker), "$CurrentVersion`n", $utf8NoBom)
         $expected = @($EngineFiles) + @($Payloads | ForEach-Object { Join-Path 'dist\runtime' $_ })
         foreach ($rel in $expected) {
-            if (-not (Test-Path -LiteralPath (Join-Path $tmp $rel) -PathType Leaf)) { throw "引擎目录副本缺少 $rel" }
+            if (-not (Test-Path -LiteralPath (Join-Path $tmp $rel) -PathType Leaf)) { throw (Get-Msg 'err_engine_copy_missing' $rel) }
         }
         $hadOld = Test-Path -LiteralPath $engineFull
         if ($hadOld) { [System.IO.Directory]::Move($engineFull, $old) }
@@ -764,19 +1068,19 @@ function Sync-EngineDir {
     } finally {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     }
-    Ok "已同步自动修复引擎目录 -> $engineFull"
+    Ok (Get-Msg 'ok_engine_synced' $engineFull)
 }
 
 function Remove-EngineDir {
     if (-not (Test-Path -LiteralPath $EngineDir)) { return $false }
     if (-not (Test-EngineDirIsOurs)) {
-        Warn "引擎目录不是本主题创建的，已跳过删除：$EngineDir"
+        Warn (Get-Msg 'warn_engine_delete_foreign' $EngineDir)
         return $false
     }
     try {
         Remove-Item -LiteralPath $EngineDir -Recurse -Force
     } catch {
-        Warn "删除自动修复引擎目录失败（$($_.Exception.Message)）：$EngineDir"
+        Warn (Get-Msg 'warn_engine_delete_failed' $_.Exception.Message $EngineDir)
         return $false
     }
     if (-not $env:AG_ENGINE_DIR) {
@@ -794,7 +1098,7 @@ function Register-AutoHealTasks {
     try {
         Register-AutoHealScheduledTask -TaskSpec $spec
     } catch {
-        throw "创建计划任务失败：$($_.Exception.Message)"
+        throw (Get-Msg 'err_create_task_failed' $_.Exception.Message)
     }
     [void](Remove-ScheduledTaskIfExists $AutoHealPeriodicTask)
 }
@@ -813,13 +1117,13 @@ function Update-AutoHealTasks {
     if (-not $needRegister -and -not $hasLegacy) { return }
     try {
         Register-AutoHealTasks
-        Ok "自动修复计划任务已迁移并指向引擎目录中的脚本 ($EngineScript)"
+        Ok (Get-Msg 'ok_task_migrated' $EngineScript)
     } catch {
-        Warn "改写自动修复计划任务失败（$($_.Exception.Message)），请运行 install.ps1 -EnableAutoHeal 重试。"
+        Warn (Get-Msg 'warn_task_migrate_failed' $_.Exception.Message)
         return
     }
     if ($hasLegacy -and (Remove-ScheduledTaskIfExists $LegacyAutoHealTask)) {
-        Ok "已清理旧版计划任务 ($LegacyAutoHealTask)"
+        Ok (Get-Msg 'ok_legacy_task_removed' $LegacyAutoHealTask)
     }
 }
 
@@ -829,7 +1133,7 @@ function Update-EngineAndTasks {
     try {
         Sync-EngineDir
     } catch {
-        Warn "同步自动修复引擎目录失败（$($_.Exception.Message)），已保留原有引擎目录与计划任务。"
+        Warn (Get-Msg 'warn_engine_sync_keep_existing' $_.Exception.Message)
         return
     }
     if (-not $IsSandbox) { Update-AutoHealTasks }
@@ -895,7 +1199,7 @@ function Write-StockBackupMetadata {
     } catch {
         if (Test-Path -LiteralPath $tmpMeta) { Remove-Item -LiteralPath $tmpMeta -Force -ErrorAction SilentlyContinue }
         if (Test-Path -LiteralPath $BackupMetaPath) { Remove-Item -LiteralPath $BackupMetaPath -Force -ErrorAction SilentlyContinue }
-        Warn "写入原厂备份元数据失败（$($_.Exception.Message)），卸载时只依赖逆向剥离。"
+        Warn (Get-Msg 'warn_meta_write_failed' $_.Exception.Message)
     }
 }
 
@@ -908,11 +1212,11 @@ function Clear-StockBackup {
 # strip 失败时，只有元数据确认属于当前客户端版本、SHA-256 一致且通过 verify-clean 的备份才可用于还原
 function Test-StockBackupMatchesHost {
     if (-not (Test-Path -LiteralPath $BackupPath -PathType Leaf)) {
-        Warn "未找到原厂备份 ($BackupPath)。"
+        Warn (Get-Msg 'warn_bak_missing' $BackupPath)
         return $false
     }
     if (-not (Test-Path -LiteralPath $BackupMetaPath -PathType Leaf)) {
-        Warn "原厂备份缺少版本元数据 ($BackupMetaPath)，无法确认它属于当前客户端版本。"
+        Warn (Get-Msg 'warn_bak_meta_missing' $BackupMetaPath)
         return $false
     }
     $metaVersion = ''
@@ -929,18 +1233,18 @@ function Test-StockBackupMatchesHost {
     }
     $curHostVersion = Get-HostVersion
     if (($metaVersion -cnotmatch '^[0-9A-Za-z.+-]+\z') -or ($metaVersion -ceq 'unknown') -or ($metaVersion -cne $curHostVersion)) {
-        Warn "原厂备份记录的客户端版本 ($metaVersion) 与当前客户端版本 ($curHostVersion) 不一致或无法确认。"
+        Warn (Get-Msg 'warn_bak_ver_mismatch' $metaVersion $curHostVersion)
         return $false
     }
     $backupSha = ''
     try { $backupSha = Get-Sha256Hex $BackupPath } catch { $backupSha = '' }
     if (($metaSha -cnotmatch '^[0-9a-f]{64}\z') -or ($backupSha -cne $metaSha)) {
-        Warn "原厂备份的 SHA-256 与元数据记录不一致。"
+        Warn (Get-Msg 'warn_bak_sha_mismatch')
         return $false
     }
     $vBackup = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-clean' -TargetAsar $BackupPath
     if ($vBackup.ExitCode -ne 0) {
-        Warn "原厂备份未通过纯净校验 (verify-clean)：$($vBackup.Stderr)"
+        Warn (Get-Msg 'warn_bak_verify_clean' $vBackup.Stderr)
         return $false
     }
     return $true
@@ -967,12 +1271,12 @@ function Copy-StockBackupAtomically([string]$SourcePath) {
         $srcHash = Get-Sha256Hex $SourcePath
         Copy-Item -LiteralPath $SourcePath -Destination $tmpBak -Force -ErrorAction Stop
         if ((Get-Sha256Hex $tmpBak) -cne $srcHash) {
-            throw "临时备份文件哈希校验不一致"
+            throw (Get-Msg 'err_tmp_bak_sha_mismatch')
         }
         Move-FileAtomically -SourceTmp $tmpBak -TargetPath $BackupPath
     } catch {
         if (Test-Path -LiteralPath $tmpBak) { Remove-Item -LiteralPath $tmpBak -Force -ErrorAction SilentlyContinue }
-        Die "写入原厂备份失败（原备份保持不变）：$($_.Exception.Message)"
+        Die (Get-Msg 'err_write_bak_failed' $_.Exception.Message)
     }
     Write-StockBackupMetadata
 }
@@ -984,7 +1288,7 @@ function Restore-AsarFromBackup {
         $bakHash = Get-Sha256Hex $BackupPath
         Copy-Item -LiteralPath $BackupPath -Destination $tmpRollback -Force -ErrorAction Stop
         if ((Get-Sha256Hex $tmpRollback) -cne $bakHash) {
-            throw "回滚临时文件哈希校验不一致"
+            throw (Get-Msg 'err_rollback_tmp_sha_mismatch')
         }
         Move-FileAtomically -SourceTmp $tmpRollback -TargetPath $AsarPath
     } finally {
@@ -997,24 +1301,24 @@ function Move-CleanAsarIntoPlace([string]$CleanTmp) {
     $expectedHash = Get-Sha256Hex $CleanTmp
     Move-FileAtomically -SourceTmp $CleanTmp -TargetPath $AsarPath
     if ((Get-Sha256Hex $AsarPath) -ne $expectedHash) {
-        throw "替换后 app.asar 哈希校验失败"
+        throw (Get-Msg 'err_replace_asar_hash')
     }
 }
-Ok "已定位客户端：$ResDir"
+Ok (Get-Msg 'ok_client_located' $ResDir)
 
 # ---------- 停用宿主升级自动恢复 (-DisableAutoHeal) ----------
 if ($DisableAutoHeal) {
     if ($IsSandbox) {
-        Ok "沙盒测试模式：跳过真实计划任务停用。"
+        Ok (Get-Msg 'ok_sandbox_skip_disable')
         exit 0
     }
     $removed = Remove-ScheduledTaskIfExists $AutoHealTaskName
     $removedPeriodic = Remove-ScheduledTaskIfExists $AutoHealPeriodicTask
     $removedLegacy = Remove-ScheduledTaskIfExists $LegacyAutoHealTask
     if ($removed -or $removedPeriodic -or $removedLegacy) {
-        Ok "已停用并删除计划任务 ($AutoHealTaskName / $AutoHealPeriodicTask)"
+        Ok (Get-Msg 'ok_tasks_removed' $AutoHealTaskName $AutoHealPeriodicTask)
     } else {
-        Ok "当前未启用宿主升级自动恢复计划任务。"
+        Ok (Get-Msg 'ok_tasks_not_enabled')
     }
     exit 0
 }
@@ -1032,7 +1336,7 @@ if ($Doctor) {
     if ($res.Stdout) { Write-Host $res.Stdout }
     if ($res.Stderr) { Write-Host $res.Stderr -ForegroundColor Yellow }
     # The exit code still comes from the engine doctor alone.
-    try { Write-AutoHealDoctorReport } catch { Warn "自动修复状态读取失败：$($_.Exception.Message)" }
+    try { Write-AutoHealDoctorReport } catch { Warn (Get-Msg 'warn_doctor_autoheal_failed' $_.Exception.Message) }
     exit $res.ExitCode
 }
 
@@ -1042,15 +1346,15 @@ if ($EnableAutoHeal) {
         try {
             Sync-EngineDir
         } catch {
-            Die "同步自动修复引擎目录失败：$($_.Exception.Message)"
+            Die (Get-Msg 'err_engine_sync_failed' $_.Exception.Message)
         }
     }
     if ($IsSandbox) {
-        Ok "沙盒测试模式：跳过真实计划任务创建。"
+        Ok (Get-Msg 'ok_sandbox_skip_enable')
         exit 0
     }
     if (-not (Test-Path -LiteralPath $EngineScript -PathType Leaf)) {
-        Die "引擎目录中缺少 install.ps1 ($EngineScript)，已取消启用自动修复。"
+        Die (Get-Msg 'err_engine_script_missing' $EngineScript)
     }
     try {
         Register-AutoHealTasks
@@ -1058,11 +1362,11 @@ if ($EnableAutoHeal) {
         Die $_.Exception.Message
     }
     if (Remove-ScheduledTaskIfExists $LegacyAutoHealTask) {
-        Ok "已清理旧版计划任务 ($LegacyAutoHealTask)"
+        Ok (Get-Msg 'ok_legacy_task_removed' $LegacyAutoHealTask)
     }
-    Ok "已启用宿主升级自动恢复计划任务 ($AutoHealTaskName 登录触发 + 每 4 小时巡检)"
-    Write-Host "    引擎脚本：$EngineScript" -ForegroundColor Gray
-    Write-Host "    停用命令：powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -DisableAutoHeal" -ForegroundColor Gray
+    Ok (Get-Msg 'ok_autoheal_enabled' $AutoHealTaskName)
+    Write-Host (Get-Msg 'label_engine_script' $EngineScript) -ForegroundColor Gray
+    Write-Host (Get-Msg 'label_disable_cmd') -ForegroundColor Gray
     exit 0
 }
 
@@ -1078,12 +1382,12 @@ if ($AutoHeal) {
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $ahCheck = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
         if ($ahCheck.ExitCode -eq 0) { break }
-        $reason = if ($ahCheck.ExitCode -eq 2) { '未找到注入锚点' } else { '无法解析 app.asar' }
+        $reason = if ($ahCheck.ExitCode -eq 2) { Get-Msg 'reason_anchor_missing' } else { Get-Msg 'reason_asar_unparseable' }
         if ($attempt -lt 3) {
-            Warn "$reason (inspect $attempt/3)，宿主可能仍在写入 app.asar，$retryDelay 秒后重试..."
+            Warn (Get-Msg 'warn_ah_retry' $reason $attempt $retryDelay)
             Start-Sleep -Seconds $retryDelay
         } else {
-            Warn "$reason (inspect $attempt/3)，已停止重试。"
+            Warn (Get-Msg 'warn_ah_retry_done' $reason $attempt)
         }
     }
     if ($ahCheck.ExitCode -eq 0 -and $ahCheck.Stdout -eq $ExpectedPatchState) {
@@ -1092,16 +1396,16 @@ if ($AutoHeal) {
     }
     if ($ahCheck.ExitCode -eq 2) {
         Write-AutoHealLog -Result 'ANCHOR_MISSING'
-        Warn "检测到 Antigravity 已升级且注入锚点发生变化，已安全跳过自动恢复。请运行 install.ps1 -Update 更新主题包。"
+        Warn (Get-Msg 'warn_ah_anchor_skip')
         exit 2
     }
     if ($ahCheck.ExitCode -ne 0) {
-        Die "自愈检测异常：$($ahCheck.Stderr)"
+        Die (Get-Msg 'err_ah_inspect_failed' $ahCheck.Stderr)
     }
     $runningAh = @(Get-RunningClientProcesses -ResourcesDir $ResDir)
     if ($runningAh.Count -gt 0 -or (-not (Wait-FileUnlocked -FilePath $AsarPath -TimeoutMs 1500))) {
-        Write-AutoHealLog -Result 'DEFERRED' -Detail "Antigravity 正在运行或 app.asar 被占用 ($($ahCheck.Stdout))，等待下次登录或定时巡检"
-        Info "检测到 Antigravity 正在运行，已记录日志并延后至下次登录或空闲周期自动恢复。"
+        Write-AutoHealLog -Result 'DEFERRED' -Detail (Get-Msg 'log_ah_deferred' $ahCheck.Stdout)
+        Info (Get-Msg 'info_ah_deferred')
         exit 0
     }
     # Probe with a real file before writing the app dir: permission bits do not reveal a denied write.
@@ -1112,22 +1416,22 @@ if ($AutoHeal) {
     } catch {
         $probeError = $_.Exception.Message
         if (Test-Path -LiteralPath $probePath) { Remove-Item -LiteralPath $probePath -Force -ErrorAction SilentlyContinue }
-        Write-AutoHealLog -Result 'PERMISSION_DENIED' -Detail "无法写入 $ResDir（$probeError），请以管理员身份运行 install.bat 重新安装"
-        Warn "自动恢复无法写入 $ResDir，已保持 app.asar 不变。请右键 install.bat 选择「以管理员身份运行」重新安装。"
+        Write-AutoHealLog -Result 'PERMISSION_DENIED' -Detail (Get-Msg 'log_ah_perm_denied' $ResDir $probeError)
+        Warn (Get-Msg 'warn_ah_perm_denied' $ResDir)
         exit 3
     }
-    Info "检测到宿主升级覆盖了 app.asar ($($ahCheck.Stdout))，正在静默恢复主题注入..."
+    Info (Get-Msg 'info_ah_restoring' $ahCheck.Stdout)
 }
 
 # ---------- 一键在线自动更新 (-Update) ----------
 if ($Update) {
     if (-not (Test-Path -LiteralPath $UpdaterScript)) {
-        Die "缺少更新引擎 core\updater.js —— 请在完整的主题包目录内运行本脚本。"
+        Die (Get-Msg 'err_missing_updater')
     }
-    Info "正在检查并拉取最新发行版 ($Repo)..."
+    Info (Get-Msg 'info_upd_checking' $Repo)
     $chk = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'check', '--platform', 'windows', '--format', 'env') -Environment $Runtime.Env
     if ($chk.ExitCode -ne 0) {
-        Die "检查更新失败：$($chk.Stderr)"
+        Die (Get-Msg 'err_upd_check_failed' $chk.Stderr)
     }
     $chkRemoteTag = ''
     $chkHasUpdate = $false
@@ -1144,12 +1448,12 @@ if ($Update) {
         }
     }
     if (-not $chkHasUpdate) {
-        Ok "当前已是最新版本 ($CurrentVersion)，无需更新。"
+        Ok (Get-Msg 'ok_up_to_date' $CurrentVersion)
         exit 0
     }
 
     if ($chkSummaryLines.Count -gt 0) {
-        Write-Host "`n本次版本更新描述 ($chkRemoteTag)：" -ForegroundColor Yellow
+        Write-Host (Get-Msg 'label_upd_notes' $chkRemoteTag) -ForegroundColor Yellow
         Write-Host ($chkSummaryLines -join "`n") -ForegroundColor Gray
         Write-Host ""
     }
@@ -1158,17 +1462,17 @@ if ($Update) {
     if ($EngineOpsAllowed) { $dirsToCheck += $EngineDir }
     foreach ($d in $dirsToCheck) {
         if (-not (Test-DirectoryWritable -DirPath $d)) {
-            Write-Host "[X] 目标目录不可写，无法执行在线更新（已终止，未开始下载）：$d" -ForegroundColor Red
+            Write-Host (Get-Msg 'err_upd_dir_readonly' $d) -ForegroundColor Red
             exit 3
         }
     }
 
-    Info "发现新版本 $chkRemoteTag，正在下载并校验签名与 SHA256SUMS.txt..."
+    Info (Get-Msg 'info_upd_downloading' $chkRemoteTag)
     $tmpUpdDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ag-theme-update-" + [System.Guid]::NewGuid().ToString('N').Substring(0, 8))
     try {
         $dl = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'download', $tmpUpdDir, '--platform', 'windows', '--format', 'env') -Environment $Runtime.Env
         if ($dl.ExitCode -ne 0) {
-            Die "下载、Ed25519 签名或 SHA256 校验失败：$($dl.Stderr)"
+            Die (Get-Msg 'err_upd_dl_failed' $dl.Stderr)
         }
         $dlRemoteTag = ''
         $dlStagingDir = ''
@@ -1191,30 +1495,30 @@ if ($Update) {
             }
         }
         if ((-not $dlSigOk) -or (-not $dlChecksumOk)) {
-            Die "下载包未通过 Ed25519 签名或 SHA256SUMS.txt 完整性校验，已终止更新。"
+            Die (Get-Msg 'err_upd_sig_failed')
         }
         $sigKeyLabel = if ($dlSigKeyId) { $dlSigKeyId } else { 'unknown' }
-        Ok "Ed25519 签名 (key=$sigKeyLabel) 与 ZIP 完整性校验通过 (SHA256SUMS.txt)"
+        Ok (Get-Msg 'ok_upd_verified' $sigKeyLabel)
 
         $curStateRes = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
         $curState = if ($curStateRes.ExitCode -eq 0) { $curStateRes.Stdout } else { 'UNKNOWN' }
 
         if ((-not $dlHookChanged) -and ($curState -eq $ExpectedPatchState)) {
-            Info "Hook 无需变动，执行零中断热更新..."
+            Info (Get-Msg 'info_upd_hot')
             $applyArgs = @($UpdaterScript, 'apply', '--platform', 'windows', $dlStagingDir, $ScriptDir) + $ThemeDirs
             $ap = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments $applyArgs -Environment $Runtime.Env
             if ($ap.ExitCode -ne 0) {
-                Die "热更新文件同步失败：$($ap.Stderr)"
+                Die (Get-Msg 'err_upd_hot_apply' $ap.Stderr)
             }
             # The update lands next to this script first; syncing the engine makes auto-heal use it too.
             Update-EngineAndTasks
-            Ok "热更新完成：$CurrentVersion -> $dlRemoteTag！在 Antigravity 窗口按 Ctrl + R 即可秒级生效。"
+            Ok (Get-Msg 'ok_upd_hot_done' $CurrentVersion $dlRemoteTag)
             exit 0
         } else {
-            Info "检测到需要重新注入 app.asar (hookChanged=$dlHookChanged, state=$curState)，正在同步文件并重新安装..."
+            Info (Get-Msg 'info_upd_reinject' $dlHookChanged $curState)
             $ap = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'apply', '--platform', 'windows', $dlStagingDir, $ScriptDir) -Environment $Runtime.Env
             if ($ap.ExitCode -ne 0) {
-                Die "更新文件同步失败：$($ap.Stderr)"
+                Die (Get-Msg 'err_upd_apply' $ap.Stderr)
             }
         }
     } finally {
@@ -1231,7 +1535,7 @@ if ($Update) {
 if (-not $Uninstall) {
     foreach ($f in $Payloads) {
         if (-not (Resolve-PayloadFile $f)) {
-            Die "缺少主题文件 $f —— 请确认 dist\runtime 或当前包目录完整，可先运行 pnpm build。"
+            Die (Get-Msg 'err_missing_payload_build' $f)
         }
     }
 }
@@ -1254,17 +1558,17 @@ if ($needsAdmin) {
     } catch { [void]$_ } # Keep $isAdmin = $false if WindowsIdentity check fails.
     if (-not $isAdmin) {
         $launcherName = if ($Uninstall) { 'uninstall.bat' } else { 'install.bat' }
-        Die "目标客户端位于受保护的 Program Files 目录（$ResDir）。请右键 $launcherName 选择「以管理员身份运行」后重试。"
+        Die (Get-Msg 'err_program_files_admin' $ResDir $launcherName)
     }
 }
 
 $running = @(Get-RunningClientProcesses -ResourcesDir $ResDir)
 if ($running.Count -gt 0) {
     if ($NonInteractive) {
-        Die "检测到 Antigravity 正在运行，非交互模式下无法自动关闭。请先关闭客户端后重试。"
+        Die (Get-Msg 'err_running_noninteractive')
     }
-    Write-Host "检测到目标目录的 Antigravity 正在运行（$($running.Count) 个进程）。"
-    $ans = Read-Host "自动关闭它并继续？(Y/N)"
+    Write-Host (Get-Msg 'warn_app_running' $running.Count)
+    $ans = Read-Host (Get-Msg 'prompt_quit_app')
     if ($ans -match '^[Yy]') {
         foreach ($p in $running) {
             try {
@@ -1303,14 +1607,15 @@ if ($running.Count -gt 0) {
         }
         $stillRunning = @(Get-RunningClientProcesses -ResourcesDir $ResDir)
         if ($stillRunning.Count -gt 0) {
-            Die "关闭 Antigravity 失败（进程仍在运行，PID: $(($stillRunning | ForEach-Object { $_.Id }) -join ', ')），可能需要管理员权限或请手动关闭后重试。"
+            $runningIds = ($stillRunning | ForEach-Object { $_.Id }) -join ', '
+            Die (Get-Msg 'err_quit_failed' $runningIds)
         }
         if (-not (Wait-FileUnlocked -FilePath $AsarPath -TimeoutMs 5000)) {
-            Die "app.asar 文件句柄尚未释放，请稍后或手动关闭相关进程后重试。"
+            Die (Get-Msg 'err_asar_locked')
         }
-        Ok "已关闭 Antigravity"
+        Ok (Get-Msg 'ok_app_closed')
     } else {
-        Die "请手动关闭 Antigravity 后重新运行本脚本。"
+        Die (Get-Msg 'err_quit_manual')
     }
 }
 
@@ -1331,7 +1636,7 @@ if ($Uninstall) {
         }
     }
     if (-not $inspectOk) {
-        Die "无法解析当前 app.asar，已保持原文件不变（$($curInspect.Stderr)）。请运行 install.ps1 -Doctor 查看诊断信息。"
+        Die (Get-Msg 'err_uninst_unparseable' $curInspect.Stderr)
     }
     $hasHook = $false
     foreach ($flag in $hookFlags) {
@@ -1353,10 +1658,10 @@ if ($Uninstall) {
             if ($vStrip.ExitCode -eq 0) {
                 $stripped = $true
             } else {
-                Warn "剥离结果未通过纯净校验：$($vStrip.Stderr)"
+                Warn (Get-Msg 'warn_uninst_strip_verify' $vStrip.Stderr)
             }
         } else {
-            Warn "逆向剥离当前 app.asar 失败：$($stripRes.Stderr)"
+            Warn (Get-Msg 'warn_uninst_strip_failed' $stripRes.Stderr)
         }
 
         if ($stripped) {
@@ -1364,39 +1669,39 @@ if ($Uninstall) {
                 Move-CleanAsarIntoPlace $tmpRestore
             } catch {
                 if (Test-Path -LiteralPath $tmpRestore) { Remove-Item -LiteralPath $tmpRestore -Force -ErrorAction SilentlyContinue }
-                Die "替换 app.asar 失败：$($_.Exception.Message)"
+                Die (Get-Msg 'err_replace_asar' $_.Exception.Message)
             }
             Clear-StockBackup
-            Ok "已从当前 app.asar 无损剥离主题钩子（保留当前客户端版本），并清理原厂备份"
+            Ok (Get-Msg 'ok_uninst_stripped')
         } else {
             if (Test-Path -LiteralPath $tmpRestore) { Remove-Item -LiteralPath $tmpRestore -Force -ErrorAction SilentlyContinue }
-            Warn "正在检查原厂备份是否属于当前客户端版本..."
+            Warn (Get-Msg 'warn_uninst_checking_bak')
             if (-not (Test-StockBackupMatchesHost)) {
-                Die "无法安全还原 app.asar：剥离失败，且没有与当前客户端版本一致的原厂备份。已保持 app.asar 不变，请重新安装 Antigravity 客户端。"
+                Die (Get-Msg 'err_uninst_no_safe_bak')
             }
             try {
                 Copy-Item -LiteralPath $BackupPath -Destination $tmpRestore -Force
                 $vCopy = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-clean' -TargetAsar $tmpRestore
                 if ($vCopy.ExitCode -ne 0) {
-                    throw "备份副本校验异常：$($vCopy.Stderr)"
+                    throw (Get-Msg 'err_bak_copy_verify' $vCopy.Stderr)
                 }
                 if ((Get-Sha256Hex $tmpRestore) -ne (Get-Sha256Hex $BackupPath)) {
-                    throw "备份副本哈希与原厂备份不一致"
+                    throw (Get-Msg 'err_bak_copy_hash')
                 }
                 Move-CleanAsarIntoPlace $tmpRestore
             } catch {
                 if (Test-Path -LiteralPath $tmpRestore) { Remove-Item -LiteralPath $tmpRestore -Force -ErrorAction SilentlyContinue }
-                Die "从原厂备份还原 app.asar 失败：$($_.Exception.Message)。请重新安装 Antigravity 客户端。"
+                Die (Get-Msg 'err_uninst_restore_failed' $_.Exception.Message)
             }
             Clear-StockBackup
-            Ok "已从同版本原厂备份还原 app.asar 并清理备份"
+            Ok (Get-Msg 'ok_uninst_restored_bak')
         }
     } elseif ((Test-Path -LiteralPath $BackupPath) -or (Test-Path -LiteralPath $BackupMetaPath)) {
         Clear-StockBackup
-        Warn "当前 app.asar 未检测到主题钩子（客户端可能已自动升级）。"
-        Write-Host "    为避免把新版客户端回滚成旧版，已跳过还原，仅清理主题文件与过期备份。" -ForegroundColor Yellow
+        Warn (Get-Msg 'warn_uninst_no_hook_stale')
+        Write-Host (Get-Msg 'warn_uninst_no_hook_detail') -ForegroundColor Yellow
     } else {
-        Ok "当前 app.asar 已是原厂纯净状态"
+        Ok (Get-Msg 'ok_uninst_already_clean')
     }
 
     if (Test-Path -LiteralPath $LegacyBackupPath) {
@@ -1405,34 +1710,34 @@ if ($Uninstall) {
 
     if (Test-Path -LiteralPath $LegacyAppThemeDir) {
         Remove-Item -LiteralPath $LegacyAppThemeDir -Recurse -Force
-        Ok "已删除旧版应用包主题目录 $LegacyAppThemeDir"
+        Ok (Get-Msg 'ok_deleted_legacy_theme' $LegacyAppThemeDir)
     }
     foreach ($d in $ThemeDirs) {
-        if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force; Ok "已删除 $d" }
+        if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force; Ok (Get-Msg 'ok_deleted_path' $d) }
     }
     if (-not $IsSandbox) {
         if (Remove-ScheduledTaskIfExists $AutoHealTaskName) {
-            Ok "已停用并删除计划任务 ($AutoHealTaskName)"
+            Ok (Get-Msg 'ok_uninst_task_removed' $AutoHealTaskName)
         }
         if (Remove-ScheduledTaskIfExists $AutoHealPeriodicTask) {
-            Ok "已停用并删除定时巡检任务 ($AutoHealPeriodicTask)"
+            Ok (Get-Msg 'ok_uninst_periodic_removed' $AutoHealPeriodicTask)
         }
         if (Remove-ScheduledTaskIfExists $LegacyAutoHealTask) {
-            Ok "已清理旧版计划任务 ($LegacyAutoHealTask)"
+            Ok (Get-Msg 'ok_legacy_task_removed' $LegacyAutoHealTask)
         }
     }
     # Delete the engine dir only after the tasks, so no task is left pointing at a missing script.
     if ($EngineOpsAllowed -and (Remove-EngineDir)) {
-        Ok "已删除自动修复引擎目录 $EngineDir"
+        Ok (Get-Msg 'ok_deleted_engine' $EngineDir)
     }
-    Write-Host "`n卸载完成。重启 Antigravity 即恢复原版外观。"
+    Write-Host (Get-Msg 'ok_uninst_done')
     exit 0
 }
 
 # ---------- 安装流程：1) 预检 app.asar ----------
 $inspectRes = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
 if ($inspectRes.ExitCode -ne 0) {
-    Die "解析 app.asar 失败或未找到注入锚点（可运行 install.ps1 -Doctor 查看诊断信息）：$($inspectRes.Stderr)"
+    Die (Get-Msg 'err_inst_unparseable' $inspectRes.Stderr)
 }
 $asarState = $inspectRes.Stdout
 
@@ -1453,16 +1758,16 @@ if ($asarState -eq 'CLEAN') {
         $backupHash  = Get-Sha256Hex $BackupPath
         if ($currentHash -ne $backupHash) {
             Copy-StockBackupAtomically -SourcePath $AsarPath
-            Ok "检测到客户端版本已升级，已自动更新原生备份：$BackupPath"
+            Ok (Get-Msg 'ok_bak_refreshed' $BackupPath)
         } else {
             if (-not (Test-Path -LiteralPath $BackupMetaPath -PathType Leaf)) {
                 Write-StockBackupMetadata
             }
-            Ok "原厂备份已存在且哈希一致 -> $BackupPath"
+            Ok (Get-Msg 'ok_bak_verified' $BackupPath)
         }
     } else {
         Copy-StockBackupAtomically -SourcePath $AsarPath
-        Ok "已备份原版 app.asar -> $BackupPath"
+        Ok (Get-Msg 'ok_bak_created' $BackupPath)
     }
 } else {
     $needHeal = $false
@@ -1475,7 +1780,7 @@ if ($asarState -eq 'CLEAN') {
         }
     }
     if ($needHeal) {
-        Info "检测到 app.asar 已含钩子但原生备份缺失，正在通过逆向剥离引擎自愈重建备份..."
+        Info (Get-Msg 'info_bak_healing')
         $tmpStock = "$BackupPath.tmp.$PID"
         if (Test-Path -LiteralPath $tmpStock) { Remove-Item -LiteralPath $tmpStock -Force -ErrorAction SilentlyContinue }
         $healRes = Invoke-AsarEngine -Runtime $Runtime -Action 'strip' -TargetAsar $AsarPath -OutputAsar $tmpStock
@@ -1483,25 +1788,25 @@ if ($asarState -eq 'CLEAN') {
             $vClean = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-clean' -TargetAsar $tmpStock
             if ($vClean.ExitCode -ne 0) {
                 if (Test-Path -LiteralPath $tmpStock) { Remove-Item -LiteralPath $tmpStock -Force -ErrorAction SilentlyContinue }
-                Die "重建的原厂备份未通过纯净校验（原备份保持不变）：$($vClean.Stderr)"
+                Die (Get-Msg 'err_bak_heal_verify' $vClean.Stderr)
             }
             try {
                 Move-FileAtomically -SourceTmp $tmpStock -TargetPath $BackupPath
             } catch {
                 if (Test-Path -LiteralPath $tmpStock) { Remove-Item -LiteralPath $tmpStock -Force -ErrorAction SilentlyContinue }
-                Die "原子替换重建的原厂备份失败（原备份保持不变）：$($_.Exception.Message)"
+                Die (Get-Msg 'err_bak_heal_replace' $_.Exception.Message)
             }
             Write-StockBackupMetadata
-            Ok "已重建原厂纯净备份 -> $BackupPath"
+            Ok (Get-Msg 'ok_bak_healed' $BackupPath)
         } else {
             if (Test-Path -LiteralPath $tmpStock) { Remove-Item -LiteralPath $tmpStock -Force -ErrorAction SilentlyContinue }
-            Warn "重建原厂备份跳过（$($healRes.Stderr)），继续执行主题更新。"
+            Warn (Get-Msg 'warn_bak_heal_skipped' $healRes.Stderr)
         }
     } else {
         if (-not (Test-Path -LiteralPath $BackupMetaPath -PathType Leaf)) {
             Write-StockBackupMetadata
         }
-        Ok "原厂纯净备份校验正常 -> $BackupPath"
+        Ok (Get-Msg 'ok_bak_ok' $BackupPath)
     }
 }
 
@@ -1511,16 +1816,16 @@ foreach ($d in $ThemeDirs) {
     foreach ($f in $Payloads) {
         $srcFile = Resolve-PayloadFile $f
         if (-not $srcFile) {
-            Die "缺少主题文件 $f —— 无法复制载荷。"
+            Die (Get-Msg 'err_payload_copy_missing' $f)
         }
         Copy-Item -LiteralPath $srcFile -Destination (Join-Path $d $f) -Force
     }
 }
 if (Test-Path -LiteralPath $LegacyAppThemeDir) {
     Remove-Item -LiteralPath $LegacyAppThemeDir -Recurse -Force
-    Ok "已清理旧版应用包主题目录：$LegacyAppThemeDir"
+    Ok (Get-Msg 'ok_legacy_app_theme_cleaned' $LegacyAppThemeDir)
 }
-Ok ("主题文件已安装到用户数据目录：{0}" -f ($ThemeDirs -join ', '))
+Ok (Get-Msg 'ok_payloads_deployed' ($ThemeDirs -join ', '))
 
 # ---------- 安装流程：4) 注入跨平台 Hook ----------
 $TmpPath = "$AsarPath.tmp.$PID"
@@ -1530,33 +1835,33 @@ $asarTouched = $false
 try {
     $injectRes = Invoke-AsarEngine -Runtime $Runtime -Action 'inject' -TargetAsar $AsarPath -OutputAsar $TmpPath
     if ($injectRes.ExitCode -ne 0) {
-        throw "注入构建失败：$($injectRes.Stderr)"
+        throw (Get-Msg 'err_inject_build' $injectRes.Stderr)
     }
     $verifyTmp = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-patched' -TargetAsar $TmpPath
     if ($verifyTmp.ExitCode -ne 0) {
-        throw "临时文件完整性校验失败：$($verifyTmp.Stderr)"
+        throw (Get-Msg 'err_inject_tmp_verify' $verifyTmp.Stderr)
     }
     Move-FileAtomically -SourceTmp $TmpPath -TargetPath $AsarPath
     $asarTouched = $true
     $deltaBytes = $injectRes.Stdout -replace '^INJECT_OK:', ''
-    Ok "app.asar 补丁完成（净增 $deltaBytes 字节，钩子版本 $HookVersion）"
+    Ok (Get-Msg 'ok_injected' $deltaBytes $HookVersion)
 } catch {
     if ($asarTouched) {
         if (Test-Path -LiteralPath $BackupPath -PathType Leaf) {
             try {
                 Restore-AsarFromBackup
-                Warn "已从 app.asar.stock 自动回滚 app.asar。"
+                Warn (Get-Msg 'warn_rolled_back')
             } catch {
-                Write-Host "[X] 自动回滚失败：$($_.Exception.Message)。请手动执行: Copy-Item -LiteralPath `"$BackupPath`" -Destination `"$AsarPath`" -Force" -ForegroundColor Red
+                Write-Host (Get-Msg 'err_auto_rollback_failed' $_.Exception.Message $BackupPath $AsarPath) -ForegroundColor Red
             }
         } else {
-            Write-Host "[X] 未找到 app.asar.stock 备份，无法自动回滚，请手动恢复 app.asar 或重新安装 Antigravity。" -ForegroundColor Red
+            Write-Host (Get-Msg 'err_no_backup_rollback') -ForegroundColor Red
         }
     } else {
-        Info "原 app.asar 未被改动，无需回滚。"
+        Info (Get-Msg 'info_no_rollback_needed')
     }
-    $rollbackNote = if ($asarTouched) { '' } else { '（原 app.asar 未被改动，无需回滚）' }
-    Die "写入或校验 app.asar 失败${rollbackNote}：$($_.Exception.Message)"
+    $rollbackNote = if ($asarTouched) { '' } else { Get-Msg 'note_no_rollback_needed' }
+    Die (Get-Msg 'err_write_verify_asar' $rollbackNote $_.Exception.Message)
 } finally {
     if (Test-Path -LiteralPath $TmpPath) {
         Remove-Item -LiteralPath $TmpPath -Force -ErrorAction SilentlyContinue
@@ -1569,16 +1874,16 @@ if ($finalVerify.ExitCode -ne 0) {
     if (Test-Path -LiteralPath $BackupPath -PathType Leaf) {
         try {
             Restore-AsarFromBackup
-            Warn "已从 app.asar.stock 自动回滚 app.asar。"
-            Die "自检失败（已回滚到原厂备份）：$($finalVerify.Stderr)"
+            Warn (Get-Msg 'warn_rolled_back')
+            Die (Get-Msg 'err_final_rolled_back' $finalVerify.Stderr)
         } catch {
-            Write-Host "[X] 自动回滚失败：$($_.Exception.Message)。请手动执行: Copy-Item -LiteralPath `"$BackupPath`" -Destination `"$AsarPath`" -Force" -ForegroundColor Red
-            Die "自检失败且自动回滚失败：$($finalVerify.Stderr)"
+            Write-Host (Get-Msg 'err_auto_rollback_failed' $_.Exception.Message $BackupPath $AsarPath) -ForegroundColor Red
+            Die (Get-Msg 'err_final_rollback_failed' $finalVerify.Stderr)
         }
     }
-    Die "自检失败（未找到 app.asar.stock 备份，请手动恢复或重新安装 Antigravity）：$($finalVerify.Stderr)"
+    Die (Get-Msg 'err_final_no_backup' $finalVerify.Stderr)
 }
-Ok "自检通过：钩子已注入且整包与分块 integrity 一致"
+Ok (Get-Msg 'ok_final_verify')
 
 # ---------- Install step 6: refresh the engine dir and repoint auto-heal tasks at it ----------
 # Auto-heal itself never syncs: it may run from an old extracted folder and would downgrade the engine.
@@ -1588,9 +1893,9 @@ if (-not $AutoHealMode) {
 Write-AutoHealLog -Result 'HEALED'
 
 Write-Host ""
-Write-Host "================ 安装完成 ================" -ForegroundColor Cyan
-Write-Host " 启动 Antigravity，点击右上角主题按钮即可切换 14 款极光主题（7 大色系 × Dark/Light）与原版外观。"
-Write-Host " 自愈守护：powershell -ExecutionPolicy Bypass -File install.ps1 -EnableAutoHeal"
-Write-Host " 卸载：powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall"
-Write-Host " 诊断：powershell -ExecutionPolicy Bypass -File install.ps1 -Doctor"
+Write-Host (Get-Msg 'banner_done_title') -ForegroundColor Cyan
+Write-Host (Get-Msg 'banner_done_body')
+Write-Host (Get-Msg 'banner_done_autoheal')
+Write-Host (Get-Msg 'banner_done_uninstall')
+Write-Host (Get-Msg 'banner_done_doctor')
 Write-Host "=========================================="

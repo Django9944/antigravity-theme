@@ -536,6 +536,89 @@ try {
         assert.ok(css.includes('html[data-ag-custom-theme]'), 'current.css must scope styles under html[data-ag-custom-theme]');
     });
 
+    test('install.sh and install.ps1 maintain matching en/zh message tables and switch CLI language by AGT_LANG / LANG (Task 39)', () => {
+        const extractRegion = (text, startMarker, endMarker, label) => {
+            const re = new RegExp(`${startMarker}\\r?\\n([\\s\\S]*?)\\r?\\n${endMarker}`);
+            const m = text.match(re);
+            assert.ok(m, `missing ${startMarker}..${endMarker} in ${label}`);
+            return m[1];
+        };
+
+        const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+        const shEnRegion = extractRegion(shText, '#region I18nEn', '#endregion I18nEn', 'install.sh');
+        const shZhRegion = extractRegion(shText, '#region I18nZh', '#endregion I18nZh', 'install.sh');
+        const parseShKeys = (block) => [...block.matchAll(/^\s*([a-z0-9_]+)\)\s*printf/gm)].map((m) => m[1]).sort();
+        const shEnKeys = parseShKeys(shEnRegion);
+        const shZhKeys = parseShKeys(shZhRegion);
+        assert.ok(shEnKeys.length >= 20, `expected >= 20 i18n keys in install.sh, got ${shEnKeys.length}`);
+        assert.deepEqual(shEnKeys, shZhKeys, 'install.sh en and zh message tables must have identical keys');
+
+        const ps1Text = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+        const psEnRegion = extractRegion(ps1Text, '#region I18nEn', '#endregion I18nEn', 'install.ps1');
+        const psZhRegion = extractRegion(ps1Text, '#region I18nZh', '#endregion I18nZh', 'install.ps1');
+        const parsePsKeys = (block) => [...block.matchAll(/^\s*([a-z0-9_]+)\s*=/gm)].map((m) => m[1]).sort();
+        const psEnKeys = parsePsKeys(psEnRegion);
+        const psZhKeys = parsePsKeys(psZhRegion);
+        assert.ok(psEnKeys.length >= 20, `expected >= 20 i18n keys in install.ps1, got ${psEnKeys.length}`);
+        assert.deepEqual(psEnKeys, psZhKeys, 'install.ps1 en and zh message tables must have identical keys');
+
+        if (process.platform === 'darwin' || process.platform === 'linux') {
+            const cleanLocaleEnv = { ...process.env };
+            for (const k of ['AGT_LANG', 'LC_ALL', 'LC_MESSAGES', 'LANG']) delete cleanLocaleEnv[k];
+            const shHelp = (extraEnv) => spawnSync('bash', [path.join(ROOT, 'install.sh'), '--help'], {
+                encoding: 'utf8',
+                env: { ...cleanLocaleEnv, ...extraEnv }
+            });
+
+            const enExplicit = shHelp({ AGT_LANG: 'en', LANG: 'zh_CN.UTF-8' });
+            assert.equal(enExplicit.status, 0);
+            assert.match(enExplicit.stdout, /Usage:/);
+            assert.doesNotMatch(enExplicit.stdout, /用法:/);
+
+            const zhExplicit = shHelp({ AGT_LANG: 'zh', LANG: 'en_US.UTF-8' });
+            assert.equal(zhExplicit.status, 0);
+            assert.match(zhExplicit.stdout, /用法:/);
+
+            const zhLang = shHelp({ LANG: 'zh_CN.UTF-8' });
+            assert.equal(zhLang.status, 0);
+            assert.match(zhLang.stdout, /用法:/);
+
+            const enLang = shHelp({ LANG: 'en_US.UTF-8' });
+            assert.equal(enLang.status, 0);
+            assert.match(enLang.stdout, /Usage:/);
+        }
+
+        if (process.platform === 'win32') {
+            const psExe = resolveWindowsPowerShellExe(true);
+            const fakeApp = path.join(tmpDir, 'WinI18nApp');
+            const fakeRes = path.join(fakeApp, 'resources');
+            const userData = path.join(tmpDir, 'WinI18nUserData');
+            fs.mkdirSync(fakeRes, { recursive: true });
+            fs.writeFileSync(path.join(fakeRes, 'app.asar'), createSyntheticAsar(INS01_STOCK_UTILS));
+
+            const cleanLocaleEnv = { ...process.env, AG_USER_DATA_DIR: userData };
+            for (const k of ['AGT_LANG', 'LC_ALL', 'LANG']) delete cleanLocaleEnv[k];
+            const runPsDoc = (extraEnv) => spawnSync(
+                psExe,
+                ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1'), '-Doctor', '-AppPath', fakeApp, '-NonInteractive'],
+                { encoding: 'utf8', env: { ...cleanLocaleEnv, ...extraEnv } }
+            );
+
+            const psEn = runPsDoc({ AGT_LANG: 'en', LANG: 'zh_CN.UTF-8' });
+            assert.equal(psEn.status, 0, `${psEn.stdout}\n${psEn.stderr}`);
+            assert.match(psEn.stdout, /Located client/i);
+            assert.doesNotMatch(psEn.stdout, /已定位客户端/);
+
+            const psZh = runPsDoc({ AGT_LANG: 'zh', LANG: 'en_US.UTF-8' });
+            assert.equal(psZh.status, 0, `${psZh.stdout}\n${psZh.stderr}`);
+            assert.match(psZh.stdout, /已定位客户端/);
+
+            const psLangZh = runPsDoc({ LANG: 'zh_CN.UTF-8' });
+            assert.equal(psLangZh.status, 0, `${psLangZh.stdout}\n${psLangZh.stderr}`);
+            assert.match(psLangZh.stdout, /已定位客户端/);
+        }
+    });
+
     test('installers preserve platform encodings, auto-heal labels, and legacy cleanup hooks', () => {
         const sh = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
         assert.ok(!sh.includes('\r\n'), 'install.sh must use LF line endings');
@@ -554,9 +637,13 @@ try {
         assert.ok(ps1.includes('-RepetitionInterval (New-TimeSpan -Hours 4)'));
         assert.ok(ps1.includes('AntigravityCustomThemes-AutoHeal'));
 
-        for (const bat of ['install.bat', 'uninstall.bat', '检查更新.bat']) {
+        for (const bat of ['install.bat', 'uninstall.bat', '检查更新.bat', 'check-update.bat']) {
             const raw = fs.readFileSync(path.join(ROOT, bat), 'utf8');
             assert.ok(raw.includes('\r\n'), `${bat} must use CRLF line endings`);
+        }
+        for (const cmd of ['install.command', 'uninstall.command', '检查更新.command', 'check-update.command']) {
+            const raw = fs.readFileSync(path.join(ROOT, cmd), 'utf8');
+            assert.ok(!raw.includes('\r\n'), `${cmd} must use LF line endings`);
         }
     });
 
@@ -1493,7 +1580,7 @@ try {
             const lockRes = await withReadLock(sbLock.asarPath, () => sbLock.runAsync());
             const lockOut = `${lockRes.stdout}\n${lockRes.stderr}`;
             assert.notEqual(lockRes.status, 0, `install.ps1 must fail when app.asar is locked:\n${lockOut}`);
-            assert.ok(lockOut.includes('无需回滚'), `locked app.asar failure must report "无需回滚":\n${lockOut}`);
+            assert.match(lockOut, /(无需回滚|no rollback needed)/i, `locked app.asar failure must report no rollback needed:\n${lockOut}`);
             assert.equal(sha256(fs.readFileSync(sbLock.asarPath)), patchedSha, 'locked app.asar must remain untouched (not overwritten by backup)');
             assert.ok(!fs.readdirSync(sbLock.resDir).some((n) => n.includes('.tmp')), 'failed replace must clean up temp files');
 
@@ -2138,7 +2225,7 @@ try {
                     assert.equal(r.status, 3, `EACCES sandbox install must exit 3 (got ${r.status}):\n${output(r)}`);
                     const txt = output(r);
                     assert.ok(txt.includes('EACCES'), `EACCES sandbox stderr/stdout must mention EACCES:\n${txt}`);
-                    assert.ok(txt.includes('sudo') && txt.includes('写权限'), `EACCES sandbox must explain sudo/写权限:\n${txt}`);
+                    assert.ok(txt.includes('sudo') && /(写权限|directory permissions)/i.test(txt), `EACCES sandbox must explain sudo/permissions:\n${txt}`);
                     assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), stockSha, 'app.asar must remain untouched on EACCES');
                 }
             } finally {
