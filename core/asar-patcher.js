@@ -384,19 +384,35 @@ function writeRebuiltAsar(parsed, newUtilsStr, outputAsar) {
         : outputAsar;
 
     const inFd = fs.openSync(filePath, 'r');
-    const outFd = fs.openSync(writeTarget, 'w');
+    let outFd = fs.openSync(writeTarget, 'w');
+    let renamed = !sameTarget;
     try {
         writeAll(outFd, headerBuf);
         streamCopyBytes(inFd, outFd, dataStart, oldOff);
         writeAll(outFd, newUtilsBuf);
         const tailStart = dataStart + oldOff + oldSize;
         streamCopyBytes(inFd, outFd, tailStart, fileSize - tailStart);
-    } finally {
+        fs.fsyncSync(outFd);
         fs.closeSync(outFd);
+        outFd = -1;
+        if (sameTarget) {
+            fs.renameSync(writeTarget, outputAsar);
+            renamed = true;
+        }
+    } catch (err) {
+        if (outFd !== -1) {
+            try { fs.closeSync(outFd); } catch {}
+            outFd = -1;
+        }
+        if ((sameTarget && !renamed) || (!sameTarget && path.resolve(writeTarget) !== path.resolve(filePath))) {
+            try { fs.rmSync(writeTarget, { force: true }); } catch {}
+        }
+        throw err;
+    } finally {
+        if (outFd !== -1) {
+            try { fs.closeSync(outFd); } catch {}
+        }
         fs.closeSync(inFd);
-    }
-    if (sameTarget) {
-        fs.renameSync(writeTarget, outputAsar);
     }
     return fs.statSync(outputAsar).size;
 }

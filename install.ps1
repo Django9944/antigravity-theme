@@ -833,14 +833,56 @@ function Test-StockBackupMatchesHost {
     return $true
 }
 
+# 用已通过 verify-clean 的同目录临时文件替换目标文件（优先 ReplaceFile 原子替换，目标不存在或跨卷时回退 Move-Item）
+function Move-FileAtomically([string]$SourceTmp, [string]$TargetPath) {
+    if (Test-Path -LiteralPath $TargetPath -PathType Leaf) {
+        try {
+            [System.IO.File]::Replace($SourceTmp, $TargetPath, $null, $true)
+            return
+        } catch {
+            Move-Item -LiteralPath $SourceTmp -Destination $TargetPath -Force -ErrorAction Stop
+            return
+        }
+    }
+    Move-Item -LiteralPath $SourceTmp -Destination $TargetPath -Force -ErrorAction Stop
+}
+
+function Copy-StockBackupAtomically([string]$SourcePath) {
+    $tmpBak = "$BackupPath.tmp.$PID"
+    try {
+        if (Test-Path -LiteralPath $tmpBak) { Remove-Item -LiteralPath $tmpBak -Force -ErrorAction SilentlyContinue }
+        $srcHash = Get-Sha256Hex $SourcePath
+        Copy-Item -LiteralPath $SourcePath -Destination $tmpBak -Force -ErrorAction Stop
+        if ((Get-Sha256Hex $tmpBak) -cne $srcHash) {
+            throw "临时备份文件哈希校验不一致"
+        }
+        Move-FileAtomically -SourceTmp $tmpBak -TargetPath $BackupPath
+    } catch {
+        if (Test-Path -LiteralPath $tmpBak) { Remove-Item -LiteralPath $tmpBak -Force -ErrorAction SilentlyContinue }
+        Die "写入原厂备份失败（原备份保持不变）：$($_.Exception.Message)"
+    }
+    Write-StockBackupMetadata
+}
+
+function Restore-AsarFromBackup {
+    $tmpRollback = "$AsarPath.rollback.tmp.$PID"
+    try {
+        if (Test-Path -LiteralPath $tmpRollback) { Remove-Item -LiteralPath $tmpRollback -Force -ErrorAction SilentlyContinue }
+        $bakHash = Get-Sha256Hex $BackupPath
+        Copy-Item -LiteralPath $BackupPath -Destination $tmpRollback -Force -ErrorAction Stop
+        if ((Get-Sha256Hex $tmpRollback) -cne $bakHash) {
+            throw "回滚临时文件哈希校验不一致"
+        }
+        Move-FileAtomically -SourceTmp $tmpRollback -TargetPath $AsarPath
+    } finally {
+        if (Test-Path -LiteralPath $tmpRollback) { Remove-Item -LiteralPath $tmpRollback -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 # 用已通过 verify-clean 的同目录临时文件替换 app.asar（沿用 ReplaceFile 原子替换，失败时回退 Move-Item）
 function Move-CleanAsarIntoPlace([string]$CleanTmp) {
     $expectedHash = Get-Sha256Hex $CleanTmp
-    try {
-        [System.IO.File]::Replace($CleanTmp, $AsarPath, $null, $true)
-    } catch {
-        Move-Item -LiteralPath $CleanTmp -Destination $AsarPath -Force
-    }
+    Move-FileAtomically -SourceTmp $CleanTmp -TargetPath $AsarPath
     if ((Get-Sha256Hex $AsarPath) -ne $expectedHash) {
         throw "替换后 app.asar 哈希校验失败"
     }
@@ -1284,13 +1326,16 @@ if ($asarState -eq 'CLEAN') {
         $currentHash = Get-Sha256Hex $AsarPath
         $backupHash  = Get-Sha256Hex $BackupPath
         if ($currentHash -ne $backupHash) {
-            Copy-Item -LiteralPath $AsarPath -Destination $BackupPath -Force
-            Write-StockBackupMetadata
+            Copy-StockBackupAtomically -SourcePath $AsarPath
             Ok "检测到客户端版本已升级，已自动更新原生备份：$BackupPath"
+        } else {
+            if (-not (Test-Path -LiteralPath $BackupMetaPath -PathType Leaf)) {
+                Write-StockBackupMetadata
+            }
+            Ok "原厂备份已存在且哈希一致 -> $BackupPath"
         }
     } else {
-        Copy-Item -LiteralPath $AsarPath -Destination $BackupPath
-        Write-StockBackupMetadata
+        Copy-StockBackupAtomically -SourcePath $AsarPath
         Ok "已备份原版 app.asar -> $BackupPath"
     }
 } else {
@@ -1305,16 +1350,32 @@ if ($asarState -eq 'CLEAN') {
     }
     if ($needHeal) {
         Info "检测到 app.asar 已含钩子但原生备份缺失，正在通过逆向剥离引擎自愈重建备份..."
-        $tmpStock = "$BackupPath.tmp"
+        $tmpStock = "$BackupPath.tmp.$PID"
+        if (Test-Path -LiteralPath $tmpStock) { Remove-Item -LiteralPath $tmpStock -Force -ErrorAction SilentlyContinue }
         $healRes = Invoke-AsarEngine -Runtime $Runtime -Action 'strip' -TargetAsar $AsarPath -OutputAsar $tmpStock
         if ($healRes.ExitCode -eq 0) {
-            Move-Item -LiteralPath $tmpStock -Destination $BackupPath -Force
+            $vClean = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-clean' -TargetAsar $tmpStock
+            if ($vClean.ExitCode -ne 0) {
+                if (Test-Path -LiteralPath $tmpStock) { Remove-Item -LiteralPath $tmpStock -Force -ErrorAction SilentlyContinue }
+                Die "重建的原厂备份未通过纯净校验（原备份保持不变）：$($vClean.Stderr)"
+            }
+            try {
+                Move-FileAtomically -SourceTmp $tmpStock -TargetPath $BackupPath
+            } catch {
+                if (Test-Path -LiteralPath $tmpStock) { Remove-Item -LiteralPath $tmpStock -Force -ErrorAction SilentlyContinue }
+                Die "原子替换重建的原厂备份失败（原备份保持不变）：$($_.Exception.Message)"
+            }
             Write-StockBackupMetadata
             Ok "已重建原厂纯净备份 -> $BackupPath"
         } else {
             if (Test-Path -LiteralPath $tmpStock) { Remove-Item -LiteralPath $tmpStock -Force -ErrorAction SilentlyContinue }
             Warn "重建原厂备份跳过（$($healRes.Stderr)），继续执行主题更新。"
         }
+    } else {
+        if (-not (Test-Path -LiteralPath $BackupMetaPath -PathType Leaf)) {
+            Write-StockBackupMetadata
+        }
+        Ok "原厂纯净备份校验正常 -> $BackupPath"
     }
 }
 
@@ -1332,7 +1393,7 @@ foreach ($d in $ThemeDirs) {
 Ok ("主题文件已安装到 {0} 个位置" -f $ThemeDirs.Count)
 
 # ---------- 安装流程：4) 注入跨平台 Hook ----------
-$TmpPath = "$AsarPath.tmp"
+$TmpPath = "$AsarPath.tmp.$PID"
 if (Test-Path -LiteralPath $TmpPath) { Remove-Item -LiteralPath $TmpPath -Force }
 
 $asarTouched = $false
@@ -1345,24 +1406,27 @@ try {
     if ($verifyTmp.ExitCode -ne 0) {
         throw "临时文件完整性校验失败：$($verifyTmp.Stderr)"
     }
+    Move-FileAtomically -SourceTmp $TmpPath -TargetPath $AsarPath
     $asarTouched = $true
-    try {
-        [System.IO.File]::Replace($TmpPath, $AsarPath, $null, $true)
-    } catch {
-        Move-Item -LiteralPath $TmpPath -Destination $AsarPath -Force
-    }
     $deltaBytes = $injectRes.Stdout -replace '^INJECT_OK:', ''
     Ok "app.asar 补丁完成（净增 $deltaBytes 字节，钩子版本 $HookVersion）"
 } catch {
-    if ($asarTouched -and (Test-Path -LiteralPath $BackupPath)) {
-        try {
-            Copy-Item -LiteralPath $BackupPath -Destination $AsarPath -Force
-            Warn "已从 app.asar.stock 自动回滚 app.asar。"
-        } catch {
-            Write-Host "[X] 自动回滚失败，请手动用 app.asar.stock 覆盖 app.asar。" -ForegroundColor Red
+    if ($asarTouched) {
+        if (Test-Path -LiteralPath $BackupPath -PathType Leaf) {
+            try {
+                Restore-AsarFromBackup
+                Warn "已从 app.asar.stock 自动回滚 app.asar。"
+            } catch {
+                Write-Host "[X] 自动回滚失败：$($_.Exception.Message)。请手动执行: Copy-Item -LiteralPath `"$BackupPath`" -Destination `"$AsarPath`" -Force" -ForegroundColor Red
+            }
+        } else {
+            Write-Host "[X] 未找到 app.asar.stock 备份，无法自动回滚，请手动恢复 app.asar 或重新安装 Antigravity。" -ForegroundColor Red
         }
+    } else {
+        Info "原 app.asar 未被改动，无需回滚。"
     }
-    Die "写入或校验 app.asar 失败：$($_.Exception.Message)"
+    $rollbackNote = if ($asarTouched) { '' } else { '（原 app.asar 未被改动，无需回滚）' }
+    Die "写入或校验 app.asar 失败${rollbackNote}：$($_.Exception.Message)"
 } finally {
     if (Test-Path -LiteralPath $TmpPath) {
         Remove-Item -LiteralPath $TmpPath -Force -ErrorAction SilentlyContinue
@@ -1372,10 +1436,17 @@ try {
 # ---------- 安装流程：5) 最终线上只读自检 ----------
 $finalVerify = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-patched' -TargetAsar $AsarPath
 if ($finalVerify.ExitCode -ne 0) {
-    if (Test-Path -LiteralPath $BackupPath) {
-        Copy-Item -LiteralPath $BackupPath -Destination $AsarPath -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $BackupPath -PathType Leaf) {
+        try {
+            Restore-AsarFromBackup
+            Warn "已从 app.asar.stock 自动回滚 app.asar。"
+            Die "自检失败（已回滚到原厂备份）：$($finalVerify.Stderr)"
+        } catch {
+            Write-Host "[X] 自动回滚失败：$($_.Exception.Message)。请手动执行: Copy-Item -LiteralPath `"$BackupPath`" -Destination `"$AsarPath`" -Force" -ForegroundColor Red
+            Die "自检失败且自动回滚失败：$($finalVerify.Stderr)"
+        }
     }
-    Die "自检失败：$($finalVerify.Stderr)（已尝试回滚，可运行 uninstall.bat 后重试）"
+    Die "自检失败（未找到 app.asar.stock 备份，请手动恢复或重新安装 Antigravity）：$($finalVerify.Stderr)"
 }
 Ok "自检通过：钩子已注入且整包与分块 integrity 一致"
 
