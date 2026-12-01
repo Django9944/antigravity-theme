@@ -812,4 +812,111 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(observerConstructCount).toBe(observersAfterFirst);
     expect(intervalCount).toBe(intervalsAfterFirst);
   });
+
+  it('includes visible update banner in keyboard menu navigation and skips it when hidden (Task 27)', () => {
+    const releaseUrl = 'https://github.com/Django9944/antigravity-theme/releases/tag/v9.9.9';
+    const openCalls: unknown[][] = [];
+    const winWithUpdate = createWindow((w) => {
+      w.document.body.innerHTML =
+        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.localStorage.setItem(
+        'ag_custom_theme_update_cache_v1',
+        JSON.stringify({
+          checkedAt: Date.now(),
+          localVersion: ROOT_MANIFEST.version,
+          tag: 'v9.9.9',
+          url: releaseUrl,
+          hasUpdate: true,
+        }),
+      );
+      Object.defineProperty(w, 'open', {
+        configurable: true,
+        writable: true,
+        value: (...args: unknown[]) => {
+          openCalls.push(args);
+          return null;
+        },
+      });
+    });
+
+    winWithUpdate.eval(RUNTIME_JS);
+
+    const btn = winWithUpdate.document.getElementById('antigravity-theme-btn') as unknown as {
+      getAttribute(name: string): string | null;
+      dispatchEvent(ev: unknown): boolean;
+    };
+    const dropdown = winWithUpdate.document.getElementById('antigravity-theme-dropdown') as unknown as {
+      style: { display: string };
+      dispatchEvent(ev: unknown): boolean;
+    };
+    const banner = winWithUpdate.document.getElementById('antigravity-theme-update-banner') as unknown as {
+      id: string;
+      getAttribute(name: string): string | null;
+      style: { display: string };
+    };
+    const themeItems = Array.from(
+      winWithUpdate.document.querySelectorAll('.antigravity-theme-item'),
+    ) as unknown as Array<{ dataset: { themeId?: string } }>;
+
+    expect(banner.getAttribute('role')).toBe('menuitem');
+    expect(banner.getAttribute('tabindex')).toBe('-1');
+    expect(banner.style.display).toBe('flex');
+
+    btn.dispatchEvent(new winWithUpdate.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+
+    dropdown.dispatchEvent(new winWithUpdate.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(winWithUpdate.document.activeElement).toBe(banner);
+    expect(banner.getAttribute('tabindex')).toBe('0');
+
+    dropdown.dispatchEvent(new winWithUpdate.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(winWithUpdate.document.activeElement).toBe(themeItems[0]);
+
+    dropdown.dispatchEvent(new winWithUpdate.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    expect(winWithUpdate.document.activeElement).toBe(banner);
+
+    dropdown.dispatchEvent(new winWithUpdate.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(openCalls).toEqual([[releaseUrl, '_blank', 'noopener,noreferrer']]);
+    expect(dropdown.style.display).toBe('none');
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    expect(winWithUpdate.document.activeElement).toBe(btn);
+
+    btn.dispatchEvent(new winWithUpdate.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    dropdown.dispatchEvent(new winWithUpdate.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(winWithUpdate.document.activeElement).toBe(banner);
+    dropdown.dispatchEvent(new winWithUpdate.KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(openCalls).toEqual([
+      [releaseUrl, '_blank', 'noopener,noreferrer'],
+      [releaseUrl, '_blank', 'noopener,noreferrer'],
+    ]);
+    expect(dropdown.style.display).toBe('none');
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    expect(winWithUpdate.document.activeElement).toBe(btn);
+
+    const winWithoutUpdate = createWindow((w) => {
+      w.document.body.innerHTML =
+        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.localStorage.setItem(
+        'ag_custom_theme_update_cache_v1',
+        JSON.stringify({
+          checkedAt: Date.now(),
+          localVersion: ROOT_MANIFEST.version,
+          tag: ROOT_MANIFEST.version,
+          url: releaseUrl,
+          hasUpdate: false,
+        }),
+      );
+    });
+    winWithoutUpdate.eval(RUNTIME_JS);
+    const btn2 = winWithoutUpdate.document.getElementById('antigravity-theme-btn') as unknown as {
+      dispatchEvent(ev: unknown): boolean;
+    };
+    const dd2 = winWithoutUpdate.document.getElementById('antigravity-theme-dropdown') as unknown as {
+      dispatchEvent(ev: unknown): boolean;
+    };
+    const items2 = Array.from(winWithoutUpdate.document.querySelectorAll('.antigravity-theme-item'));
+    btn2.dispatchEvent(new winWithoutUpdate.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    dd2.dispatchEvent(new winWithoutUpdate.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(winWithoutUpdate.document.activeElement).toBe(items2[items2.length - 1]);
+  });
 });

@@ -196,6 +196,19 @@ html[data-ag-custom-theme][data-aux-pane-maximized="true"] .agy-sheet > div.rela
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 28%, transparent) !important;
 }
 
+#antigravity-theme-btn:focus-visible {
+  opacity: 1 !important;
+  filter: saturate(1) !important;
+  outline: 2px solid var(--ring, #3B82F6) !important;
+  outline-offset: 2px !important;
+}
+
+#antigravity-theme-dropdown [role="menuitemradio"]:focus-visible,
+#antigravity-theme-dropdown [role="menuitem"]:focus-visible {
+  outline: 2px solid var(--ring, #3B82F6) !important;
+  outline-offset: -2px !important;
+}
+
 html[data-ag-custom-theme] [data-testid="pane-titlebar-toolbar"] button:not(#antigravity-theme-btn):not([data-testid^="open-editor-"]):not([data-testid="install-editor"]):not([data-testid="editor-loading"]):hover {
   background-color: rgba(255, 255, 255, 0.45) !important;
 }
