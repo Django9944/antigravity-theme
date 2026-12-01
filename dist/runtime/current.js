@@ -308,10 +308,22 @@
         return THEMES.find(t => t.id === id) || THEMES[0];
     }
 
-    // 把任意 CSS 颜色解析为 [r,g,b,a]，支持 3/4/6/8 位 Hex、rgb/rgba、color(srgb r g b / a)
+    function linearToSrgbByte(c) {
+        const clamped = Math.max(0, Math.min(1, c));
+        const srgb = clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+        return Math.round(srgb * 255);
+    }
+
+    function parseCssAlpha(raw) {
+        if (raw === undefined || raw === 'none') return 1;
+        return raw.endsWith('%') ? parseFloat(raw) / 100 : parseFloat(raw);
+    }
+
+    // 把任意 CSS 颜色解析为 [r,g,b,a]，支持 3/4/6/8 位 Hex、rgb/rgba、color(srgb r g b / a)、oklch()、lab()
     function parseCssColor(str) {
         if (!str || str === 'none' || str === 'transparent') return null;
-        let m = str.match(/^#([0-9a-fA-F]{3,8})$/);
+        const text = String(str).trim();
+        let m = text.match(/^#([0-9a-fA-F]{3,8})$/);
         if (m) {
             let h = m[1];
             if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
@@ -319,17 +331,66 @@
             if (h.length === 6) return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16), 1];
             if (h.length === 8) return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16), parseInt(h.slice(6,8),16) / 255];
         }
-        m = str.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s\/]+([\d.]+%?))?\s*\)/);
+        m = text.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s\/]+([\d.]+%?))?\s*\)/);
         if (m) {
-            let a = 1;
-            if (m[4] !== undefined) a = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
-            return [+m[1], +m[2], +m[3], a];
+            return [+m[1], +m[2], +m[3], parseCssAlpha(m[4])];
         }
-        m = str.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?/);
+        m = text.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?/);
         if (m) {
-            let a = 1;
-            if (m[4] !== undefined) a = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
-            return [Math.round(+m[1]*255), Math.round(+m[2]*255), Math.round(+m[3]*255), a];
+            return [Math.round(+m[1]*255), Math.round(+m[2]*255), Math.round(+m[3]*255), parseCssAlpha(m[4])];
+        }
+        m = text.match(/^oklch\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i);
+        if (m) {
+            const L = m[1] === 'none' ? 0 : (m[1].endsWith('%') ? parseFloat(m[1]) / 100 : parseFloat(m[1]));
+            const C = m[2] === 'none' ? 0 : (m[2].endsWith('%') ? parseFloat(m[2]) * 0.004 : parseFloat(m[2]));
+            let hDeg = 0;
+            if (m[3] !== 'none') {
+                if (m[3].endsWith('rad')) hDeg = parseFloat(m[3]) * 180 / Math.PI;
+                else if (m[3].endsWith('grad')) hDeg = parseFloat(m[3]) * 0.9;
+                else if (m[3].endsWith('turn')) hDeg = parseFloat(m[3]) * 360;
+                else hDeg = parseFloat(m[3]);
+            }
+            if (Number.isFinite(L) && Number.isFinite(C) && Number.isFinite(hDeg)) {
+                const hRad = hDeg * Math.PI / 180;
+                const okA = C * Math.cos(hRad);
+                const okB = C * Math.sin(hRad);
+                const l_ = L + 0.3963377774 * okA + 0.2158037573 * okB;
+                const m_ = L - 0.1055613458 * okA - 0.0638541728 * okB;
+                const s_ = L - 0.0894841775 * okA - 1.2914855480 * okB;
+                const l3 = l_ * l_ * l_;
+                const m3 = m_ * m_ * m_;
+                const s3 = s_ * s_ * s_;
+                const rLin = +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
+                const gLin = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
+                const bLin = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3;
+                return [linearToSrgbByte(rLin), linearToSrgbByte(gLin), linearToSrgbByte(bLin), parseCssAlpha(m[4])];
+            }
+        }
+        m = text.match(/^lab\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i);
+        if (m) {
+            const L = m[1] === 'none' ? 0 : parseFloat(m[1]);
+            const a = m[2] === 'none' ? 0 : (m[2].endsWith('%') ? parseFloat(m[2]) * 1.25 : parseFloat(m[2]));
+            const b = m[3] === 'none' ? 0 : (m[3].endsWith('%') ? parseFloat(m[3]) * 1.25 : parseFloat(m[3]));
+            if (Number.isFinite(L) && Number.isFinite(a) && Number.isFinite(b)) {
+                const kappa = 24389 / 27;
+                const epsilon = 216 / 24389;
+                const fy = (L + 16) / 116;
+                const fx = a / 500 + fy;
+                const fz = fy - b / 200;
+                const xr = Math.pow(fx, 3) > epsilon ? Math.pow(fx, 3) : (116 * fx - 16) / kappa;
+                const yr = L > kappa * epsilon ? Math.pow((L + 16) / 116, 3) : L / kappa;
+                const zr = Math.pow(fz, 3) > epsilon ? Math.pow(fz, 3) : (116 * fz - 16) / kappa;
+                const X50 = xr * 0.9642956764295677;
+                const Y50 = yr;
+                const Z50 = zr * 0.8251046025104602;
+                const X65 =  0.9554734527042182 * X50 - 0.0230985368742614 * Y50 + 0.0632593086610217 * Z50;
+                const Y65 = -0.0283697069632081 * X50 + 1.0099954580058226 * Y50 + 0.0210413989669430 * Z50;
+                const Z65 =  0.0123140016883199 * X50 - 0.0205076964334779 * Y50 + 1.3303659366080753 * Z50;
+                const rLin =  3.2409699419045213 * X65 - 1.5373831775700935 * Y65 - 0.4986107602930033 * Z65;
+                const gLin = -0.9692436362808798 * X65 + 1.8759675015077206 * Y65 + 0.0415550574071756 * Z65;
+                const bLin =  0.0556300796969936 * X65 - 0.2039769588889766 * Y65 + 1.0569715142428786 * Z65;
+                return [linearToSrgbByte(rLin), linearToSrgbByte(gLin), linearToSrgbByte(bLin), parseCssAlpha(m[4])];
+            }
         }
         return null;
     }
@@ -427,6 +488,11 @@
                 return '#' + raw[1] + raw[1] + raw[2] + raw[2] + raw[3] + raw[3];
             }
             if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw;
+
+            const direct = parseCssColor(raw);
+            if (direct) {
+                return direct[3] < 0.95 ? fallback : toHex(direct[0], direct[1], direct[2]);
+            }
 
             const probe = getCssVarProbe();
             if (!probe) return fallback;
@@ -565,13 +631,24 @@
         syncThemeStyleSheets(theme, lastEffectiveDark);
         ensureThemeAttributes(theme.id);
 
-        if (theme.id !== 'stock' || wasCustomTheme) {
-            enforceTitleBarColor(true);
-            if (theme.id === 'stock') {
-                lastAppliedOverlay = null;
-                lastSyncedSurfaceColor = null;
+        if (theme.id === 'stock') {
+            clearModalCloseIntent();
+            stopModalChromePulse();
+            modalChromeActive = false;
+            modalChromeThemeId = null;
+            modalChromeDark = null;
+            activeModalOverlay = null;
+            if (wasCustomTheme) {
+                enforceTitleBarColor(true);
             }
+            lastAppliedOverlay = null;
+            lastSyncedSurfaceColor = null;
+            updateSelectorUI(theme.id);
+            syncAuxPaneState();
+            return;
         }
+
+        enforceTitleBarColor(true);
         updateSelectorUI(theme.id);
         syncModalChrome();
         syncAuxPaneState();
@@ -956,6 +1033,12 @@
     let auxPaneResizingUntil = 0;
 
     function syncModalChrome() {
+        if (activeThemeId() === 'stock') {
+            clearModalCloseIntent();
+            stopModalChromePulse();
+            if (modalChromeActive) restoreModalChrome();
+            return;
+        }
         const modals = collectVisibleModals();
         if (performance.now() < modalChromeCloseIntentUntil) {
             if (!modals.any) {
@@ -989,8 +1072,10 @@
         if (effectiveChanged) {
             ensureThemeAttributes(activeId);
             syncThemeStyleSheets(getTheme(activeId), currentEffectiveDark);
-            enforceTitleBarColor(true);
-            syncModalChrome();
+            if (activeId !== 'stock') {
+                enforceTitleBarColor(true);
+                syncModalChrome();
+            }
         }
         updateSelectorUI(activeId);
     }
@@ -1563,7 +1648,7 @@
     } catch (e) {}
 
     ensureSelectorMounted(true);
-    syncModalChrome();
+    if (activeThemeId() !== 'stock') syncModalChrome();
     syncAuxPaneState();
 
     let bodySchemeObserved = false;
@@ -1619,7 +1704,7 @@
             structRafQueued = false;
             ensureBodySchemeObserved();
             ensureSelectorMounted(false);
-            if (performance.now() >= auxPaneResizingUntil) syncModalChrome();
+            if (activeThemeId() !== 'stock' && performance.now() >= auxPaneResizingUntil) syncModalChrome();
             if (activeThemeId() !== 'stock') syncAuxPaneState();
             attachMaximizeBtnObservers();
         });
@@ -1642,7 +1727,7 @@
                 syncAuxPaneState();
             }
             const recreated = syncThemeStyleSheets(theme, isEffectiveDark());
-            if (recreated) {
+            if (recreated && activeId !== 'stock') {
                 enforceTitleBarColor(true);
             }
             ensureSelectorMounted(false);
