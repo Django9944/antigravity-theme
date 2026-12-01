@@ -160,7 +160,7 @@ describe('Release Notes & README Iteration Sync', () => {
     const notes = generateReleaseNotes(dir, currentVer);
     expect(notes).toContain('## Project Overview');
     expect(notes).toContain('OKLCH matte & aurora glass theme system');
-    expect(notes).toContain('zero-resign ASAR Hook `v2`');
+    expect(notes).toContain('zero-resign ASAR Hook `v3`');
     expect(notes).toContain(`## What's Changed in \`${currentTag}\` (Iteration Notes)`);
     expect(notes).toContain(`antigravity-theme-${currentTag}.zip`);
     expect(notes).toContain(`antigravity-theme-${currentTag}-macos.zip`);

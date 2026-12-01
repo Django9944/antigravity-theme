@@ -16,7 +16,7 @@ const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_DIR = resolve(ROOT_DIR, 'dist');
 const STAGE_DIR = resolve(ROOT_DIR, '.dist-staging');
 
-const HOOK_VERSION = 'v2';
+const HOOK_VERSION = 'v3';
 const HOOK_START_MARKER = `/* === Antigravity Custom Theme Hook ${HOOK_VERSION} === */`;
 const HOOK_END_MARKER = '/* === End Antigravity Custom Theme Hook === */';
 const LEGACY_MARKER = 'custom-theme injection hook';

@@ -39,7 +39,7 @@ read_manifest_field() {
 
 CURRENT_VERSION="$(read_manifest_field "version" "v0.2.0")"
 REPO="$(read_manifest_field "repo" "Django9944/antigravity-theme")"
-HOOK_VERSION="$(read_manifest_field "hookVersion" "v2")"
+HOOK_VERSION="$(read_manifest_field "hookVersion" "v3")"
 EXPECTED_PATCH_STATE="PATCHED_$(printf '%s' "$HOOK_VERSION" | tr '[:lower:]' '[:upper:]')"
 PAYLOAD_DIR="$(read_manifest_field "payloadDir" "dist/runtime")"
 RELEASES_URL="https://github.com/${REPO}/releases/latest"
@@ -1342,7 +1342,7 @@ if [ "$MODE" = "update" ]; then
     ASAR_STATE="$(run_asar_engine inspect "$ASAR_PATH" 2>/dev/null || echo "UNKNOWN")"
     if [ "$HOOK_CHANGED" = "0" ] && [ "$ASAR_STATE" = "$EXPECTED_PATCH_STATE" ]; then
         info "Hook 无需变动，执行零中断热更新..."
-        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" apply --platform macos "$STAGING_DIR" "$SCRIPT_DIR" "$APP_THEME_DIR" "$USER_THEME_DIR" >/dev/null
+        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" apply --platform macos "$STAGING_DIR" "$SCRIPT_DIR" "$USER_THEME_DIR" >/dev/null
         fix_user_ownership "$USER_DATA_DIR"
         # The update lands next to this script first; syncing the engine makes auto-heal use it too.
         refresh_engine_and_agents
@@ -1483,9 +1483,9 @@ if [ "$MODE" = "uninstall" ]; then
         ok "已删除 ${APP_THEME_DIR}"
     fi
 
-    # Real (non-sandbox) apps also lose the user theme dir. Agents are booted out before the engine
-    # dir is deleted, so none is left pointing at a missing script.
-    if ! is_sandbox_app_path && [ -d "$USER_THEME_DIR" ]; then
+    # Real (non-sandbox) apps and tests that explicitly set AG_USER_DATA_DIR also lose the user theme dir.
+    # Agents are booted out before the engine dir is deleted, so none is left pointing at a missing script.
+    if { ! is_sandbox_app_path || [ -n "${AG_USER_DATA_DIR:-}" ]; } && [ -d "$USER_THEME_DIR" ]; then
         rm -rf "$USER_THEME_DIR"
         ok "已删除 ${USER_THEME_DIR}"
     fi
@@ -1561,18 +1561,18 @@ else
     fi
 fi
 
-# ---------- 安装流程：3) 分发主题文件到双目录 ----------
-mkdir -p "$APP_THEME_DIR"
+# ---------- 安装流程：3) 分发主题文件到用户目录并清理旧版应用包目录 ----------
 mkdir -p "$USER_THEME_DIR"
 for f in "${PAYLOADS[@]}"; do
     SRC_FILE="$(resolve_payload_file "$f")" || die "无法定位主题载荷文件: ${f}"
-    cp -f "$SRC_FILE" "${APP_THEME_DIR}/${f}"
     cp -f "$SRC_FILE" "${USER_THEME_DIR}/${f}"
 done
 fix_user_ownership "$USER_DATA_DIR"
-ok "主题文件已分发至双目录:"
-printf "${C_GRAY}    1) %s${C_RESET}\n" "$APP_THEME_DIR"
-printf "${C_GRAY}    2) %s${C_RESET}\n" "$USER_THEME_DIR"
+if [ -d "$APP_THEME_DIR" ]; then
+    rm -rf "$APP_THEME_DIR"
+    ok "已清理旧版应用包主题目录: ${APP_THEME_DIR}"
+fi
+ok "主题文件已分发至用户数据目录: ${USER_THEME_DIR}"
 
 # ---------- 安装流程：4) 注入跨平台 Hook 到 app.asar (保留 Info.plist 与签名不动) ----------
 TMP_ASAR="${ASAR_PATH}.tmp.$$"
