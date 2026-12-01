@@ -619,6 +619,16 @@ try {
         }
     });
 
+    test('install.ps1 enforces StrictMode, current PowerShell relaunch, Y-default close prompt, and safe uninstall order (Task 40)', () => {
+        const ps1Text = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+        const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+        assert.match(ps1Text, /^\s*Set-StrictMode\s+-Version\s+Latest\b/m, 'install.ps1 must enable Set-StrictMode -Version Latest');
+        assert.match(ps1Text, /function\s+Get-CurrentPowerShellExe\b/, 'install.ps1 must define Get-CurrentPowerShellExe');
+        assert.doesNotMatch(ps1Text, /&\s+powershell\.exe\s+@reArgs/, 'self-relaunches must use Get-CurrentPowerShellExe rather than hardcoded powershell.exe');
+        assert.match(shText, /\[\s+-z\s+"\$QUIT_ANS"\s+\]\s*\|\|\s*\[\[\s+"\$QUIT_ANS"\s*=~\s*\^\[Yy\]\s*\]\]/, 'install.sh must default quit prompt to Y');
+        assert.match(ps1Text, /\[string\]::IsNullOrWhiteSpace\(\$ans\)\s*-or\s*\(\$ans\s*-match\s*'\^\[Yy\]'\)/, 'install.ps1 must also default quit prompt to Y');
+    });
+
     test('installers preserve platform encodings, auto-heal labels, and legacy cleanup hooks', () => {
         const sh = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
         assert.ok(!sh.includes('\r\n'), 'install.sh must use LF line endings');
@@ -1596,6 +1606,145 @@ try {
             assert.notEqual(bakRes.status, 0, `install.ps1 must fail when app.asar.stock is locked:\n${bakOut}`);
             assert.equal(sha256(fs.readFileSync(sbBakLock.backupPath)), prevBakSha, 'existing app.asar.stock must stay untouched when backup write fails');
             assert.ok(!fs.readdirSync(path.dirname(sbBakLock.backupPath)).some((n) => n.includes('.tmp')), 'failed backup must clean up temp files');
+        });
+
+        await testAsync('Windows Task 40: Format-CmdArg empty arg, UseOemEncoding, StrictMode (ps5/ps7), uninstall task-before-dir order under lock, and honest rollback failure reporting', async () => {
+            const psExe = resolveWindowsPowerShellExe(true);
+            const ps1Path = path.join(ROOT, 'install.ps1');
+            const ps1Text = fs.readFileSync(ps1Path, 'utf8');
+            const probeRegion = ps1Text.match(/#region RuntimeProbeHelpers\r?\n([\s\S]*?)\r?\n#endregion RuntimeProbeHelpers/);
+            assert.ok(probeRegion, 'install.ps1 must keep RuntimeProbeHelpers region');
+            const uninstRegion = ps1Text.match(/#region UninstallCleanup\r?\n([\s\S]*?)\r?\n#endregion UninstallCleanup/);
+            assert.ok(uninstRegion, 'install.ps1 must keep UninstallCleanup region');
+
+            const engines = [psExe];
+            const pwshCheck = spawnSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], { encoding: 'utf8' });
+            if (pwshCheck.status === 0) engines.push('pwsh');
+
+            for (const exe of engines) {
+                const unitPs1 = path.join(tmpDir, `t40-unit-${engines.indexOf(exe)}.ps1`);
+                fs.writeFileSync(
+                    unitPs1,
+                    [
+                        '$ErrorActionPreference = "Stop"',
+                        'Set-StrictMode -Version Latest',
+                        probeRegion[1],
+                        'if ((Format-CmdArg "") -cne \'""\') { throw ("Expected empty arg to quote as empty quotes, got: [" + (Format-CmdArg "") + "]") }',
+                        'if ((Format-CmdArg "a b") -cne \'"a b"\') { throw "Unexpected space quoting" }',
+                        'if ((Format-CmdArg "plain") -cne "plain") { throw "Unexpected plain quoting" }',
+                        `$oemRes = Invoke-ProcessCaptured -FilePath '${process.execPath.replace(/'/g, "''")}' -Arguments @('-e', 'console.log("OEM_OK")') -UseOemEncoding`,
+                        'if ($oemRes.ExitCode -ne 0 -or $oemRes.Stdout -cne "OEM_OK") { throw "Invoke-ProcessCaptured -UseOemEncoding failed" }',
+                        '$script:UninstallOrder = @()',
+                        'function Remove-ScheduledTaskIfExists([string]$TaskName) { $script:UninstallOrder += ("task:" + $TaskName); return $true }',
+                        'function Remove-EngineDir { $script:UninstallOrder += "engine"; return $true }',
+                        'function Get-Msg { param([string]$Key, [Parameter(ValueFromRemainingArguments = $true)][object[]]$Values) return ($Key + ":" + (@($Values) -join "|")) }',
+                        'function Ok([string]$m) { $script:UninstallOrder += ("ok:" + $m) }',
+                        'function Warn([string]$m) { $script:UninstallOrder += ("warn:" + $m) }',
+                        '$IsSandbox = $false',
+                        '$EngineOpsAllowed = $true',
+                        '$AutoHealTaskName = "T1"; $AutoHealPeriodicTask = "T2"; $LegacyAutoHealTask = "T3"',
+                        uninstRegion[1],
+                        '$lockedDir = Join-Path $env:TEMP ("t40-locked-" + [guid]::NewGuid().ToString("N"))',
+                        'New-Item -ItemType Directory -Path $lockedDir -Force | Out-Null',
+                        '$lockedFile = Join-Path $lockedDir "locked.js"',
+                        '[System.IO.File]::WriteAllText($lockedFile, "x")',
+                        '$stream = [System.IO.File]::Open($lockedFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)',
+                        'try {',
+                        '    Invoke-UninstallCleanup -LegacyAppDir (Join-Path $lockedDir "missing") -UserThemeDirs @($lockedDir) -AutoHealEngineDir $lockedDir',
+                        '} finally {',
+                        '    $stream.Dispose()',
+                        '    Remove-Item -LiteralPath $lockedDir -Recurse -Force -ErrorAction SilentlyContinue',
+                        '}',
+                        '$firstTaskIdx = $script:UninstallOrder.IndexOf("task:T1")',
+                        '$engineIdx = $script:UninstallOrder.IndexOf("engine")',
+                        '$warnIdx = ($script:UninstallOrder | ForEach-Object -Begin { $i = 0 } -Process { if ($_ -like "warn:warn_delete_dir_failed*") { $i }; $i++ } | Select-Object -First 1)',
+                        'if ($firstTaskIdx -lt 0 -or $engineIdx -le $firstTaskIdx -or $null -eq $warnIdx -or $warnIdx -le $engineIdx) {',
+                        '    throw ("Unexpected uninstall cleanup order: " + ($script:UninstallOrder -join ", "))',
+                        '}',
+                        'Write-Output "TASK40_UNIT_OK"'
+                    ].join('\r\n'),
+                    'utf8'
+                );
+                const ur = spawnSync(exe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', unitPs1], { encoding: 'utf8' });
+                assert.equal(ur.status, 0, `Task 40 unit harness failed under ${exe}:\n${ur.stdout}\n${ur.stderr}`);
+                assert.ok(ur.stdout.includes('TASK40_UNIT_OK'));
+            }
+
+            // Real-script locked custom-theme dir during -Uninstall: must warn and still remove EngineDir cleanly.
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const sbDir = path.join(tmpDir, 'WinT40UninstallLock');
+            const appDir = path.join(sbDir, 'App');
+            const resDir = path.join(appDir, 'resources');
+            const userData = path.join(sbDir, 'UserData');
+            const engineDir = path.join(sbDir, 'Engine');
+            fs.mkdirSync(resDir, { recursive: true });
+            fs.mkdirSync(userData, { recursive: true });
+            fs.writeFileSync(path.join(resDir, 'app.asar'), stockBuf);
+            const sbEnv = { ...process.env, AG_USER_DATA_DIR: userData, AG_ENGINE_DIR: engineDir, AGT_LANG: 'en' };
+            const baseArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path, '-AppPath', appDir, '-NonInteractive'];
+
+            let r = spawnSync(psExe, baseArgs, { encoding: 'utf8', env: sbEnv });
+            assert.equal(r.status, 0, `Task 40 initial install failed:\n${r.stdout}\n${r.stderr}`);
+            assert.ok(fs.existsSync(engineDir), 'engine dir must exist after install');
+
+            const lockedPayload = path.join(userData, 'custom-theme', 'current.js');
+            const uninstRes = await withReadLock(lockedPayload, () => new Promise((resolve) => {
+                const child = spawn(psExe, [...baseArgs, '-Uninstall'], { env: sbEnv });
+                let out = '';
+                let err = '';
+                child.stdout.on('data', (d) => { out += d; });
+                child.stderr.on('data', (d) => { err += d; });
+                child.on('close', (status) => resolve({ status, stdout: out, stderr: err }));
+            }));
+            assert.equal(uninstRes.status, 0, `Task 40 locked -Uninstall must warn cleanly instead of aborting:\n${uninstRes.stdout}\n${uninstRes.stderr}`);
+            assert.ok(!fs.existsSync(engineDir), 'EngineDir must be removed even when custom-theme contains a locked file');
+
+            // Real-script final-verify rollback failure reporting (live verify-patched fails while read-only target blocks restore).
+            const pkgCopy = path.join(tmpDir, 'WinT40RollbackPkg');
+            fs.mkdirSync(path.join(pkgCopy, 'core'), { recursive: true });
+            fs.mkdirSync(path.join(pkgCopy, 'dist', 'runtime'), { recursive: true });
+            fs.copyFileSync(ps1Path, path.join(pkgCopy, 'install.ps1'));
+            fs.copyFileSync(path.join(ROOT, 'manifest.json'), path.join(pkgCopy, 'manifest.json'));
+            fs.copyFileSync(path.join(ROOT, 'core', 'hook-body.js'), path.join(pkgCopy, 'core', 'hook-body.js'));
+            fs.copyFileSync(path.join(ROOT, 'core', 'updater.js'), path.join(pkgCopy, 'core', 'updater.js'));
+            fs.copyFileSync(path.join(ROOT, 'core', 'package.json'), path.join(pkgCopy, 'core', 'package.json'));
+            fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.css'), path.join(pkgCopy, 'dist', 'runtime', 'current.css'));
+            fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.js'), path.join(pkgCopy, 'dist', 'runtime', 'current.js'));
+            fs.writeFileSync(
+                path.join(pkgCopy, 'core', 'asar-patcher.js'),
+                [
+                    '"use strict";',
+                    'const fs = require("node:fs");',
+                    'const { spawnSync } = require("node:child_process");',
+                    'const action = process.argv[2];',
+                    'const target = process.argv[3] || "";',
+                    'if (action === "verify-patched" && !target.includes(".tmp.")) {',
+                    '    try { fs.chmodSync(target, 0o444); } catch {}',
+                    '    console.error("SYNTHETIC_FINAL_VERIFY_FAIL");',
+                    '    process.exit(1);',
+                    '}',
+                    `const res = spawnSync(process.execPath, [${JSON.stringify(path.join(ROOT, 'core', 'asar-patcher.js'))}, ...process.argv.slice(2)], { stdio: "inherit", env: process.env });`,
+                    'process.exit(res.status ?? 1);'
+                ].join('\n'),
+                'utf8'
+            );
+            const rbApp = path.join(tmpDir, 'WinT40RollbackApp');
+            const rbRes = path.join(rbApp, 'resources');
+            const rbUser = path.join(tmpDir, 'WinT40RollbackUser');
+            const rbAsar = path.join(rbRes, 'app.asar');
+            fs.mkdirSync(rbRes, { recursive: true });
+            fs.mkdirSync(rbUser, { recursive: true });
+            fs.writeFileSync(rbAsar, stockBuf);
+            for (const exe of engines) {
+                const rbEnv = { ...process.env, AG_USER_DATA_DIR: rbUser, AGT_LANG: 'en' };
+                const rbRun = spawnSync(exe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(pkgCopy, 'install.ps1'), '-AppPath', rbApp, '-NonInteractive'], { encoding: 'utf8', env: rbEnv });
+                try { fs.chmodSync(rbAsar, 0o666); } catch {}
+                const rbOut = `${rbRun.stdout}\n${rbRun.stderr}`;
+                assert.notEqual(rbRun.status, 0, `final verify failure must exit non-zero under ${exe}`);
+                assert.doesNotMatch(rbOut, /rolled back to stock backup/i, `must not claim rollback succeeded when backup restore fails under ${exe}:\n${rbOut}`);
+                assert.match(rbOut, /auto-rollback failed/i, `must explicitly report auto-rollback failure under ${exe}:\n${rbOut}`);
+                fs.writeFileSync(rbAsar, stockBuf);
+            }
         });
     }
 
