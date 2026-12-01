@@ -5,8 +5,8 @@
     "void win.loadURL(url);"
   ],
   "hookEndMarker": "/* === End Antigravity Custom Theme Hook === */",
-  "hookStartMarker": "/* === Antigravity Custom Theme Hook v2 === */",
-  "hookVersion": "v2",
+  "hookStartMarker": "/* === Antigravity Custom Theme Hook v3 === */",
+  "hookVersion": "v3",
   "hostUpdaterUrl": "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest",
   "legacyMarker": "custom-theme injection hook",
   "name": "antigravity-theme",

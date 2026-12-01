@@ -1,13 +1,25 @@
 try {
     const path_ = require('path');
     const fs_ = require('fs');
-    const _ctCandidates = [
-        path_.join(process.resourcesPath || '', 'custom-theme'),
-        (typeof electron_1 !== 'undefined' && electron_1.app && typeof electron_1.app.getPath === 'function')
-            ? path_.join(electron_1.app.getPath('userData'), 'custom-theme') : '',
-        path_.join(process.env.HOME || '', 'Library', 'Application Support', 'Antigravity', 'custom-theme'),
-        path_.join(process.env.APPDATA || '', 'Antigravity', 'custom-theme')
-    ].filter(Boolean);
+    const _ctCandidates = [];
+    const _ctPush = (base) => {
+        if (typeof base !== 'string' || !path_.isAbsolute(base)) return;
+        const dir = path_.join(base, 'custom-theme');
+        if (!_ctCandidates.includes(dir)) _ctCandidates.push(dir);
+    };
+    try {
+        if (typeof electron_1 !== 'undefined' && electron_1.app && typeof electron_1.app.getPath === 'function') {
+            _ctPush(electron_1.app.getPath('userData'));
+        }
+    } catch (e) {}
+    const _home = process.env.HOME || '';
+    const _appData = process.env.APPDATA || '';
+    if (process.platform === 'darwin' && path_.isAbsolute(_home)) {
+        _ctPush(path_.join(_home, 'Library', 'Application Support', 'Antigravity'));
+    }
+    if (process.platform === 'win32' && path_.isAbsolute(_appData)) {
+        _ctPush(path_.join(_appData, 'Antigravity'));
+    }
     const _ctFileCache = Object.create(null);
     const _ctRead = (name) => {
         for (const _d of _ctCandidates) {

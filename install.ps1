@@ -281,7 +281,7 @@ $Manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | Convert
 
 $CurrentVersion = if ($Manifest.version)     { [string]$Manifest.version }     else { 'v0.2.0' }
 $Repo           = if ($Manifest.repo)        { [string]$Manifest.repo }        else { 'Django9944/antigravity-theme' }
-$HookVersion        = if ($Manifest.hookVersion) { [string]$Manifest.hookVersion } else { 'v2' }
+$HookVersion        = if ($Manifest.hookVersion) { [string]$Manifest.hookVersion } else { 'v3' }
 $ExpectedPatchState = "PATCHED_$($HookVersion.ToUpperInvariant())"
 $PayloadDir     = if ($Manifest.payloadDir)  { ([string]$Manifest.payloadDir) -replace '/', '\' } else { 'dist\runtime' }
 $Payloads       = if ($Manifest.payloads)    { @($Manifest.payloads) }         else { @('current.css', 'current.js') }
@@ -676,8 +676,8 @@ $BackupDir        = if ($env:AG_BACKUP_DIR) { $env:AG_BACKUP_DIR } else { Join-P
 $BackupPath       = Join-Path $BackupDir 'app.asar.stock'
 $BackupMetaPath   = "$BackupPath.json"
 $LegacyBackupPath = Join-Path $ResDir 'app.asar.stock-backup'
+$LegacyAppThemeDir = Join-Path $ResDir 'custom-theme'
 $ThemeDirs        = @(
-    (Join-Path $ResDir 'custom-theme'),
     (Join-Path $UserDataDir 'custom-theme')
 )
 $IsSandbox = Test-IsSandboxPath $ResDir
@@ -1367,6 +1367,10 @@ if ($Uninstall) {
         Remove-Item -LiteralPath $LegacyBackupPath -Force -ErrorAction SilentlyContinue
     }
 
+    if (Test-Path -LiteralPath $LegacyAppThemeDir) {
+        Remove-Item -LiteralPath $LegacyAppThemeDir -Recurse -Force
+        Ok "已删除旧版应用包主题目录 $LegacyAppThemeDir"
+    }
     foreach ($d in $ThemeDirs) {
         if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force; Ok "已删除 $d" }
     }
@@ -1465,7 +1469,7 @@ if ($asarState -eq 'CLEAN') {
     }
 }
 
-# ---------- 安装流程：3) 分发主题文件 ----------
+# ---------- 安装流程：3) 分发主题文件到用户目录并清理旧版应用包目录 ----------
 foreach ($d in $ThemeDirs) {
     if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
     foreach ($f in $Payloads) {
@@ -1476,7 +1480,11 @@ foreach ($d in $ThemeDirs) {
         Copy-Item -LiteralPath $srcFile -Destination (Join-Path $d $f) -Force
     }
 }
-Ok ("主题文件已安装到 {0} 个位置" -f $ThemeDirs.Count)
+if (Test-Path -LiteralPath $LegacyAppThemeDir) {
+    Remove-Item -LiteralPath $LegacyAppThemeDir -Recurse -Force
+    Ok "已清理旧版应用包主题目录：$LegacyAppThemeDir"
+}
+Ok ("主题文件已安装到用户数据目录：{0}" -f ($ThemeDirs -join ', '))
 
 # ---------- 安装流程：4) 注入跨平台 Hook ----------
 $TmpPath = "$AsarPath.tmp.$PID"

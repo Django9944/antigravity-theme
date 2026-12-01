@@ -10,6 +10,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import {
     classifyHostVersion,
     compareSemver,
@@ -593,7 +594,7 @@ try {
 
             r = runPatcher(['inspect', patched1]);
             assert.equal(r.status, 0, r.stderr);
-            assert.equal(r.stdout.trim(), 'PATCHED_V2');
+            assert.equal(r.stdout.trim(), 'PATCHED_V3');
 
             r = runPatcher(['verify-patched', patched1]);
             assert.equal(r.status, 0, r.stderr);
@@ -606,7 +607,7 @@ try {
             r = runPatcher(['doctor', patched1, '--json']);
             assert.equal(r.status, 0, r.stderr);
             const doc = JSON.parse(r.stdout);
-            assert.equal(doc.status, 'PATCHED_V2');
+            assert.equal(doc.status, 'PATCHED_V3');
             assert.equal(doc.integrityOk, true);
             assert.equal(doc.boundsOk, true);
 
@@ -679,16 +680,16 @@ try {
 
         r = runPatcher(['inspect', v2Path]);
         assert.equal(r.status, 0, r.stderr);
-        assert.equal(r.stdout.trim(), 'PATCHED_V2');
+        assert.equal(r.stdout.trim(), 'PATCHED_V3');
 
         const v2Text = fs.readFileSync(v2Path, 'utf8');
-        assert.ok(v2Text.includes("win.webContents.on('dom-ready'"), 'v2 hook must listen on dom-ready');
-        assert.ok(!v2Text.includes('did-finish-load'), 'v2 hook must not register duplicate did-finish-load');
+        assert.ok(v2Text.includes("win.webContents.on('dom-ready'"), 'hook must listen on dom-ready');
+        assert.ok(!v2Text.includes('did-finish-load'), 'hook must not register duplicate did-finish-load');
 
-        // Exercise v2 HOOK_BLOCK runtime behavior: deduplicated dom-ready + mtime cache invalidation on Cmd+R
-        const hookMatch = v2Text.match(/(\/\* === Antigravity Custom Theme Hook v2 === \*\/[\s\S]*?\/\* === End Antigravity Custom Theme Hook === \*\/)/);
-        assert.ok(hookMatch, 'v2 hook block must be extractable');
-        const hookThemeDir = path.join(tmpDir, 'hook-res', 'custom-theme');
+        // Exercise HOOK_BLOCK runtime behavior: deduplicated dom-ready + mtime cache invalidation on Cmd+R (userData only)
+        const hookMatch = v2Text.match(/(\/\* === Antigravity Custom Theme Hook v3 === \*\/[\s\S]*?\/\* === End Antigravity Custom Theme Hook === \*\/)/);
+        assert.ok(hookMatch, 'v3 hook block must be extractable');
+        const hookThemeDir = path.join(tmpDir, 'hook-userdata', 'custom-theme');
         fs.mkdirSync(hookThemeDir, { recursive: true });
         const cssFile = path.join(hookThemeDir, 'current.css');
         const jsFile = path.join(hookThemeDir, 'current.js');
@@ -755,7 +756,7 @@ try {
         const r = runPatcher(['inject', stockPath, patchedPath]);
         assert.equal(r.status, 0, r.stderr);
         const patchedRaw = fs.readFileSync(patchedPath, 'utf8');
-        assert.ok(patchedRaw.includes(`${anchorLine}\n/* === Antigravity Custom Theme Hook v2 === */`));
+        assert.ok(patchedRaw.includes(`${anchorLine}\n/* === Antigravity Custom Theme Hook v3 === */`));
         assert.equal(runPatcher(['verify-patched', patchedPath]).status, 0);
     });
 
@@ -996,18 +997,22 @@ try {
             const fakeUserData = path.join(tmpDir, 'WinUserData');
             const winEnv = { ...process.env, AG_USER_DATA_DIR: fakeUserData, AG_AUTOHEAL_RETRY_DELAY: '0' };
 
+            const staleAppTheme = path.join(fakeRes, 'custom-theme');
+            fs.mkdirSync(staleAppTheme, { recursive: true });
+            fs.writeFileSync(path.join(staleAppTheme, 'stale.txt'), 'old v2 payload');
+
             let r = spawnSync(psExe, psBase, { encoding: 'utf8', env: winEnv });
             assert.equal(r.status, 0, `install.ps1 failed:\n${r.stdout}\n${r.stderr}`);
             const unifiedBackup = path.join(fakeUserData, 'custom-theme-backup', 'app.asar.stock');
             assert.ok(fs.existsSync(unifiedBackup), 'Windows backup must live under custom-theme-backup/app.asar.stock');
             assert.ok(!fs.existsSync(path.join(fakeRes, 'app.asar.stock-backup')));
-            assert.ok(fs.existsSync(path.join(fakeRes, 'custom-theme', 'current.css')));
-            assert.ok(fs.existsSync(path.join(fakeRes, 'custom-theme', 'current.js')));
+            assert.ok(!fs.existsSync(staleAppTheme), 'Hook v3 install must remove legacy resources/custom-theme and never recreate it');
             assert.ok(fs.existsSync(path.join(fakeUserData, 'custom-theme', 'current.css')));
+            assert.ok(fs.existsSync(path.join(fakeUserData, 'custom-theme', 'current.js')));
 
             r = spawnSync(psExe, [...psBase, '-Doctor'], { encoding: 'utf8', env: winEnv });
             assert.equal(r.status, 0, `install.ps1 -Doctor failed:\n${r.stdout}\n${r.stderr}`);
-            assert.ok(r.stdout.includes('PATCHED_V2'));
+            assert.ok(r.stdout.includes('PATCHED_V3'));
 
             // Seed a legacy backup to confirm -Uninstall cleans up both unified and legacy paths
             fs.writeFileSync(path.join(fakeRes, 'app.asar.stock-backup'), 'legacy');
@@ -1613,11 +1618,15 @@ try {
             };
             const baseArgs = [path.join(ROOT, 'install.sh'), '--app-path', fakeApp, '--non-interactive'];
 
+            const staleAppTheme = path.join(fakeRes, 'custom-theme');
+            fs.mkdirSync(staleAppTheme, { recursive: true });
+            fs.writeFileSync(path.join(staleAppTheme, 'stale.txt'), 'old v2 payload');
+
             let r = spawnSync('bash', [...baseArgs, '--install'], { encoding: 'utf8', env });
             assert.equal(r.status, 0, `install.sh --install failed:\n${r.stdout}\n${r.stderr}`);
-            assert.ok(fs.existsSync(path.join(fakeRes, 'custom-theme', 'current.css')));
-            assert.ok(fs.existsSync(path.join(fakeRes, 'custom-theme', 'current.js')));
+            assert.ok(!fs.existsSync(staleAppTheme), 'Hook v3 install must delete legacy Contents/Resources/custom-theme');
             assert.ok(fs.existsSync(path.join(fakeUserData, 'custom-theme', 'current.css')));
+            assert.ok(fs.existsSync(path.join(fakeUserData, 'custom-theme', 'current.js')));
 
             // Idempotent reinstall succeeds cleanly
             r = spawnSync('bash', [...baseArgs, '--install'], { encoding: 'utf8', env });
@@ -1625,12 +1634,12 @@ try {
 
             r = spawnSync('bash', [...baseArgs, '--doctor'], { encoding: 'utf8', env });
             assert.equal(r.status, 0, `install.sh --doctor failed:\n${r.stdout}\n${r.stderr}`);
-            assert.ok(r.stdout.includes('PATCHED_V2'));
+            assert.ok(r.stdout.includes('PATCHED_V3'));
 
             r = spawnSync('bash', [...baseArgs, '--uninstall'], { encoding: 'utf8', env });
             assert.equal(r.status, 0, `install.sh --uninstall failed:\n${r.stdout}\n${r.stderr}`);
             assert.equal(sha256(fs.readFileSync(fakeAsar)), sha256(stockBuf), 'uninstalled ASAR must match stock byte-for-byte');
-            assert.ok(!fs.existsSync(path.join(fakeRes, 'custom-theme')), 'app Contents/Resources/custom-theme should be removed on uninstall');
+            assert.ok(!fs.existsSync(path.join(fakeUserData, 'custom-theme')), 'userData/custom-theme should be removed on uninstall');
 
             r = spawnSync('bash', [...baseArgs, '--auto-heal'], { encoding: 'utf8', env });
             assert.equal(r.status, 0, `install.sh --auto-heal (CLEAN) failed:\n${r.stdout}\n${r.stderr}`);
@@ -1699,6 +1708,8 @@ try {
                 fakeApp,
                 fakeRes,
                 fakeAsar,
+                fakeUserData,
+                userThemeDir: path.join(fakeUserData, 'custom-theme'),
                 backup,
                 backupMeta: `${backup}.json`,
                 run: (...args) => spawnSync('bash', [...baseArgs, ...args], { encoding: 'utf8', env })
@@ -1756,7 +1767,7 @@ try {
             assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(anchorlessBuf), 'anchor-less updated host must stay byte-identical');
             assert.ok(!fs.existsSync(sb.backup), 'stale app.asar.stock must be deleted');
             assert.ok(!fs.existsSync(sb.backupMeta), 'stale app.asar.stock.json must be deleted');
-            assert.ok(!fs.existsSync(path.join(sb.fakeRes, 'custom-theme')), 'theme cleanup must still run');
+            assert.ok(!fs.existsSync(sb.userThemeDir), 'userData theme cleanup must still run');
 
             // Host auto-update that kept the anchor (CLEAN): same rule.
             fs.writeFileSync(sb.fakeAsar, stockBuf);
@@ -1786,7 +1797,7 @@ try {
                 assert.notEqual(res.status, 0, `${label}: uninstall must fail:\n${output(res)}`);
                 assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(brokenBuf), `${label}: app.asar must stay untouched`);
                 assert.ok(fs.existsSync(sb.backup), `${label}: backup must be kept`);
-                assert.ok(fs.existsSync(path.join(sb.fakeRes, 'custom-theme')), `${label}: no further cleanup after a refusal`);
+                assert.ok(fs.existsSync(sb.userThemeDir), `${label}: no further cleanup after a refusal`);
             };
 
             // (b) The host version changed since the backup was taken.
@@ -1847,7 +1858,7 @@ try {
             assert.ok(output(r).includes('--doctor'), 'uninstall must point to --doctor');
             assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(garbage), 'app.asar must stay untouched');
             assert.ok(fs.existsSync(sb.backup), 'backup must be kept');
-            assert.ok(fs.existsSync(path.join(sb.fakeRes, 'custom-theme')), 'no further cleanup after an unparseable app.asar');
+            assert.ok(fs.existsSync(sb.userThemeDir), 'no further cleanup after an unparseable app.asar');
         });
 
         test('install.sh writes app.asar.stock atomically and backfills missing app.asar.stock.json for CLEAN backups (INS-05, INS-01)', () => {
@@ -2191,7 +2202,7 @@ try {
                 }
                 assert.equal(r.status, 3, `auto-heal on a read-only Resources dir must exit 3:\n${output(r)}`);
                 assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(stockBuf), 'PERMISSION_DENIED must leave app.asar untouched');
-                assert.deepEqual(fs.readdirSync(sb.fakeRes).sort(), ['app.asar', 'custom-theme'], 'the write probe must clean up after itself');
+                assert.deepEqual(fs.readdirSync(sb.fakeRes).sort(), ['app.asar'], 'the write probe must clean up after itself');
                 expected.push(`PERMISSION_DENIED host=${sb.host}`);
                 assertAutoHealResults(sb.log, expected);
                 assert.equal(fs.readFileSync(sb.state, 'utf8'), `PERMISSION_DENIED host=${sb.host}\n`);
@@ -2238,7 +2249,7 @@ try {
 
         const parsed = JSON.parse(fs.readFileSync(testManifest, 'utf8'));
         assert.equal(parsed.verifiedHostVersion, '2.99.1');
-        assert.equal(parsed.hookVersion, 'v2');
+        assert.equal(parsed.hookVersion, 'v3');
 
         const second = syncManifestHostVersion(testManifest, '2.99.1');
         assert.equal(second.updated, false);
@@ -2848,12 +2859,177 @@ try {
         const manifest = patcher.loadManifest(MANIFEST_PATH);
         const hookBody = patcher.loadHookBody(HOOK_BODY_PATH);
         const hookBlock = patcher.buildHookBlock(manifest, hookBody);
-        assert.equal(Buffer.byteLength(hookBlock, 'utf8'), 2953, 'HOOK_BLOCK length must remain identical');
-        assert.equal(
-            sha256(Buffer.from(hookBlock, 'utf8')),
-            'f3e85e13dcf2f967c91d10b42b72f8dd798b56147bc16dfecb674697b89ddf6a',
-            'HOOK_BLOCK must remain byte-for-byte identical across the refactor'
+        assert.ok(!hookBody.includes('resourcesPath'), 'Hook v3 must not reference process.resourcesPath');
+        assert.ok(hookBody.includes('isAbsolute'), 'Hook v3 must require absolute candidate directories');
+        assert.equal(manifest.hookVersion, 'v3');
+        assert.ok(hookBlock.includes(manifest.hookStartMarker) && hookBlock.includes(manifest.hookEndMarker));
+    });
+
+    test('Hook v3 node:vm execution resolves only absolute userData/platform paths in order and ignores resourcesPath/relative/empty env vars', () => {
+        const patcher = require(PATCHER);
+        const manifest = patcher.loadManifest(MANIFEST_PATH);
+        const hookBody = patcher.loadHookBody(HOOK_BODY_PATH);
+        const hookBlock = patcher.buildHookBlock(manifest, hookBody);
+        assert.equal(manifest.hookVersion, 'v3');
+
+        const runVmHook = ({ platformName, resourcesPath, env, userDataValue, userDataThrows = false }) => {
+            const pathImpl = platformName === 'win32' ? path.win32 : path.posix;
+            const probedFiles = [];
+            const listeners = Object.create(null);
+            const mockWin = {
+                isDestroyed: () => false,
+                webContents: {
+                    isDestroyed: () => false,
+                    on: (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); },
+                    insertCSS: () => Promise.resolve('css-1'),
+                    removeInsertedCSS: () => Promise.resolve(),
+                    executeJavaScript: () => Promise.resolve()
+                }
+            };
+            const mockFs = {
+                statSync: (p) => {
+                    probedFiles.push(p);
+                    throw new Error('ENOENT');
+                },
+                readFileSync: () => { throw new Error('ENOENT'); }
+            };
+            const mockElectron = {
+                app: {
+                    getPath: (key) => {
+                        if (key !== 'userData') throw new Error(`unexpected key: ${key}`);
+                        if (userDataThrows) throw new Error('app not ready');
+                        return userDataValue;
+                    }
+                }
+            };
+            const sandbox = {
+                require: (mod) => (mod === 'path' ? pathImpl : mod === 'fs' ? mockFs : (() => { throw new Error(`unexpected require: ${mod}`); })()),
+                process: { platform: platformName, resourcesPath, env },
+                win: mockWin,
+                electron_1: mockElectron
+            };
+            vm.runInNewContext(hookBlock, sandbox);
+            assert.equal((listeners['dom-ready'] || []).length, 1, 'dom-ready listener must register');
+            listeners['dom-ready'][0]();
+            const probedDirs = probedFiles.filter((f) => f.endsWith(`${pathImpl.sep}current.css`)).map((f) => pathImpl.dirname(f));
+            for (const dir of probedDirs) {
+                assert.equal(pathImpl.isAbsolute(dir), true, `Hook v3 candidate must be absolute: ${dir}`);
+                assert.ok(!resourcesPath || !dir.startsWith(resourcesPath), `Hook v3 must never read resourcesPath: ${dir}`);
+            }
+            return probedDirs;
+        };
+
+        // macOS: userData first, then $HOME/Library/Application Support/Antigravity/custom-theme, never resourcesPath
+        assert.deepEqual(
+            runVmHook({
+                platformName: 'darwin',
+                resourcesPath: '/Applications/Antigravity.app/Contents/Resources',
+                env: { HOME: '/Users/alice', APPDATA: 'C:\\Users\\alice\\AppData\\Roaming' },
+                userDataValue: '/tmp/custom-userdata'
+            }),
+            ['/tmp/custom-userdata/custom-theme', '/Users/alice/Library/Application Support/Antigravity/custom-theme']
         );
+
+        // macOS deduplicates userData == default HOME path
+        assert.deepEqual(
+            runVmHook({
+                platformName: 'darwin',
+                resourcesPath: '/Applications/Antigravity.app/Contents/Resources',
+                env: { HOME: '/Users/alice', APPDATA: '' },
+                userDataValue: '/Users/alice/Library/Application Support/Antigravity'
+            }),
+            ['/Users/alice/Library/Application Support/Antigravity/custom-theme']
+        );
+
+        // Windows: userData first, then %APPDATA%\Antigravity\custom-theme
+        assert.deepEqual(
+            runVmHook({
+                platformName: 'win32',
+                resourcesPath: 'C:\\Apps\\Antigravity\\resources',
+                env: { HOME: '/Users/ignored', APPDATA: 'C:\\Users\\alice\\AppData\\Roaming' },
+                userDataValue: 'D:\\Portable\\AntigravityData'
+            }),
+            ['D:\\Portable\\AntigravityData\\custom-theme', 'C:\\Users\\alice\\AppData\\Roaming\\Antigravity\\custom-theme']
+        );
+
+        // Empty or relative HOME / APPDATA / userData must be skipped; throwing getPath falls back cleanly
+        assert.deepEqual(
+            runVmHook({
+                platformName: 'darwin',
+                resourcesPath: '/Applications/Antigravity.app/Contents/Resources',
+                env: { HOME: '' },
+                userDataValue: 'relative/user-data'
+            }),
+            []
+        );
+        assert.deepEqual(
+            runVmHook({
+                platformName: 'darwin',
+                resourcesPath: '/Applications/Antigravity.app/Contents/Resources',
+                env: { HOME: 'relative/home' },
+                userDataThrows: true
+            }),
+            []
+        );
+        assert.deepEqual(
+            runVmHook({
+                platformName: 'darwin',
+                resourcesPath: '/Applications/Antigravity.app/Contents/Resources',
+                env: { HOME: '/Users/alice' },
+                userDataThrows: true
+            }),
+            ['/Users/alice/Library/Application Support/Antigravity/custom-theme']
+        );
+        assert.deepEqual(
+            runVmHook({
+                platformName: 'win32',
+                resourcesPath: 'C:\\Apps\\Antigravity\\resources',
+                env: { APPDATA: 'relative\\appdata' },
+                userDataValue: '',
+                userDataThrows: true
+            }),
+            []
+        );
+    });
+
+    test('Hook v3 inspect classifies v2 as PATCHED_LEGACY, upgrades v1/v2 cleanly, and strips v1/v2/v3 back to stock', () => {
+        const stockCode = 'function openHub(win, url) {\n    void loadHubWindowUrl(win, url, { skipBootstrapMint });\n    return win;\n}\n';
+        const stockBuf = createSyntheticAsar(stockCode);
+        const stockHash = sha256(stockBuf);
+        const work = fs.mkdtempSync(path.join(tmpDir, 'hook-v123-'));
+        const stockAsar = path.join(work, 'stock.asar');
+        fs.writeFileSync(stockAsar, stockBuf);
+
+        for (const ver of ['v1', 'v2']) {
+            const oldCode = stockCode.replace(
+                'void loadHubWindowUrl(win, url, { skipBootstrapMint });',
+                `void loadHubWindowUrl(win, url, { skipBootstrapMint });\n/* === Antigravity Custom Theme Hook ${ver} === */\nconsole.log("${ver}");\n/* === End Antigravity Custom Theme Hook === */`
+            );
+            const oldAsar = path.join(work, `${ver}.asar`);
+            const upAsar = path.join(work, `${ver}-upgraded.asar`);
+            const strOld = path.join(work, `${ver}-stripped.asar`);
+            const strUp = path.join(work, `${ver}-up-stripped.asar`);
+            fs.writeFileSync(oldAsar, createSyntheticAsar(oldCode));
+
+            assert.equal(runPatcher(['inspect', oldAsar]).stdout.trim(), 'PATCHED_LEGACY');
+            assert.equal(runPatcher(['inject', oldAsar, upAsar]).status, 0);
+            assert.equal(runPatcher(['inspect', upAsar]).stdout.trim(), 'PATCHED_V3');
+            assert.equal(runPatcher(['strip', oldAsar, strOld]).status, 0);
+            assert.equal(sha256(fs.readFileSync(strOld)), stockHash, `${ver} direct strip must match stock`);
+            assert.equal(runPatcher(['strip', upAsar, strUp]).status, 0);
+            assert.equal(sha256(fs.readFileSync(strUp)), stockHash, `${ver}->v3 strip must match stock`);
+        }
+
+        if (python3Available()) {
+            const v2Asar = path.join(work, 'v2.asar');
+            const pyUp = path.join(work, 'py-v3.asar');
+            const pyStr = path.join(work, 'py-str.asar');
+            assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inspect', v2Asar], { encoding: 'utf8' }).stdout.trim(), 'PATCHED_LEGACY');
+            assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inject', v2Asar, pyUp], { encoding: 'utf8' }).status, 0);
+            assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inspect', pyUp], { encoding: 'utf8' }).stdout.trim(), 'PATCHED_V3');
+            assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'strip', v2Asar, pyStr], { encoding: 'utf8' }).status, 0);
+            assert.equal(sha256(fs.readFileSync(pyStr)), stockHash);
+        }
     });
 
     test('JS and Python ASAR engines match byte-for-byte across 200 seeded utils.js variants and malformed ASAR fixtures', () => {

@@ -434,7 +434,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     expect(rootManifest.repo).toBe('Django9944/antigravity-theme');
     expect(rootManifest.payloadDir).toBe('dist/runtime');
     expect(rootManifest.payloads).toEqual(['current.css', 'current.js']);
-    expect(rootManifest.hookVersion).toBe('v2');
+    expect(rootManifest.hookVersion).toBe('v3');
     expect(rootManifest.anchors.length).toBeGreaterThanOrEqual(2);
     expect(rootManifest.releaseSigningKeys).toEqual(RELEASE_SIGNING_KEYS);
     expect(rootManifest.releaseSigningKeys.length).toBeGreaterThan(0);
