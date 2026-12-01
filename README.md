@@ -30,7 +30,7 @@
 
 ### 3-Step Desktop Onboarding
 
-1. **Download**: Grab **`antigravity-theme-v0.2.8-macos.zip`** or **`antigravity-theme-v0.2.8-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
+1. **Download**: Grab **`antigravity-theme-v0.3.0-macos.zip`** or **`antigravity-theme-v0.3.0-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
 2. **One-Click Install (Double-Click Launchers)**:
 
 | Action | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -171,7 +171,7 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 
 ## Project Status & Local Development
 
-- **Current Version**: `v0.2.8`
+- **Current Version**: `v0.3.0`
 - **Distribution**: [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) (`ZIP` bundles + `SHA256SUMS.txt`) & [npm (`@django9944/antigravity-theme`)](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **License**: [MIT License](./LICENSE)
 
@@ -194,7 +194,22 @@ pnpm preview          # Launch interactive 3-pane preview at http://127.0.0.1:41
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.2.8](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.8) (Latest Release)
+### [v0.3.0](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.0) (Latest Release)
+
+- fc81f60: Upgrade desktop ASAR hook to `v3`: resolve theme payloads strictly from absolute `electron.app.getPath('userData')` and platform `HOME`/`APPDATA` paths instead of `process.resourcesPath`, stop writing `Resources/custom-theme` into the Antigravity application bundle, and clean up legacy bundle theme directories during install/uninstall so subsequent hot-updates require zero bundle write privileges.
+- 9c79d30: Add English default CLI output with automatic Chinese (`zh*`) localization to `install.sh` and `install.ps1` (overridable via `AGT_LANG`), and ship English `check-update.command` / `check-update.bat` launchers alongside `检查更新.command` / `检查更新.bat`.
+- 136a4f6: Write stock ASAR backups atomically with hash verification and metadata backfill, fsync rebuilt ASAR archives before closing, and report truthful rollback results without rolling back an unmodified `app.asar`.
+- f63a9a9: Classify `install.sh` bundle write failures into `EPERM`, `EROFS`, and `EACCES` (exiting with code `3`) with actionable macOS App Management (`系统设置 → 隐私与安全性 → App 管理`), read-only volume/SIP, and `sudo` guidance instead of prompting with a generic error.
+- 9df21a2: Require explicit `AGT_NODE_OK` token and a 10-second timeout during installer JS runtime probes, probe runtimes only in engine modes, parse `core/updater.js --format env` in a single invocation, and report `RunAsNode` fuse state in `doctor`.
+- 2124ee2: Make hot updates transactional in `core/updater.js` (`applyUpdate` stages and verifies all target files before swapping them, commits `manifest.json` strictly last, and rolls back swapped files in reverse order on failure) and check target write permissions prior to downloading updates in `install.sh` and `install.ps1`.
+- 5826d71: Register Windows auto-heal scheduled tasks using `Register-ScheduledTask` with interactive current-user logon + 4-hour triggers, battery execution settings, a 10-minute execution limit, and `conhost.exe --headless` support on Windows 11 22H2+, migrating prior `schtasks` definitions cleanly.
+- ee7fdd8: Populate host base/dark stylesheets lazily on first activation, deduplicate constant tokens across variants, and compact embedded CSS in `current.js`.
+- 19d424a: Route all frosted-glass `backdrop-filter` declarations through custom properties cleared under `prefers-reduced-transparency: reduce`, including the theme switcher dropdown.
+- 6ba5bff: Revalidate cached, fetched, and DOM-stored release URLs against `https://github.com/<owner>/<repo>/releases...` before rendering or opening the update banner, falling back to the repository's `/releases/latest` page.
+- 60a9e1f: Leave native titlebar, theme color, and modal chrome untouched while in Stock mode, restore once on Stock switch, and add `oklch()` / `lab()` support to runtime color parsing.
+- eaa5d2c: Restore a visible `:focus-visible` ring on the titlebar theme switcher button and menu items, and include the update banner as a keyboard-reachable `menuitem` in the dropdown menu.
+
+### [v0.2.8](https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.8)
 
 - 92f9937: Enforce Ed25519 release signature verification, exact platform asset matching, ZIP central-directory safety checks, manifest schema validation, and platform file allowlists in `core/updater.js` (fail closed on verification failure with exit code 4).
 
