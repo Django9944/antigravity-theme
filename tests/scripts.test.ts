@@ -223,6 +223,7 @@ const DESKTOP_SHARED_ENTRIES = [
   'manifest.json',
   'core/package.json',
   'core/asar-patcher.js',
+  'core/hook-body.js',
   'core/updater.js',
   'dist/runtime/current.css',
   'dist/runtime/current.js',
@@ -232,6 +233,7 @@ const DESKTOP_SHARED_ENTRIES = [
 ];
 const MACOS_ARCHIVE_ENTRIES = [
   ...DESKTOP_SHARED_ENTRIES,
+  'core/asar_patcher.py',
   'install.sh',
   'install.command',
   'uninstall.command',

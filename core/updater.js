@@ -31,6 +31,7 @@ const DESKTOP_SHARED_FILES = Object.freeze([
     'manifest.json',
     'core/package.json',
     'core/asar-patcher.js',
+    'core/hook-body.js',
     'core/updater.js',
     'dist/runtime/current.css',
     'dist/runtime/current.js',
@@ -40,6 +41,7 @@ const DESKTOP_SHARED_FILES = Object.freeze([
 ]);
 const MACOS_DESKTOP_FILES = Object.freeze([
     ...DESKTOP_SHARED_FILES,
+    'core/asar_patcher.py',
     'install.sh',
     'install.command',
     'uninstall.command',

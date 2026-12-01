@@ -18,6 +18,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MANIFEST_PATH="${SCRIPT_DIR}/manifest.json"
 PATCHER_SCRIPT="${SCRIPT_DIR}/core/asar-patcher.js"
+PY_PATCHER_SCRIPT="${SCRIPT_DIR}/core/asar_patcher.py"
 UPDATER_SCRIPT="${SCRIPT_DIR}/core/updater.js"
 LAUNCH_AGENT_LABEL="com.django9944.antigravity-theme.autoheal"
 LEGACY_LAUNCH_AGENT_LABEL="com.django9944.antigravity-custom-themes.autoheal"
@@ -199,7 +200,7 @@ ENGINE_SCRIPT="${ENGINE_DIR}/install.sh"
 # Only directories carrying this marker (or empty ones) are ever replaced or deleted, so a mistaken
 # AG_ENGINE_DIR can never take a repository or a home directory with it.
 ENGINE_MARKER=".antigravity-theme-engine"
-ENGINE_FILES=("install.sh" "manifest.json" "core/asar-patcher.js" "core/updater.js" "core/package.json")
+ENGINE_FILES=("install.sh" "manifest.json" "core/asar-patcher.js" "core/asar_patcher.py" "core/hook-body.js" "core/updater.js" "core/package.json")
 LAUNCH_AGENTS_DIR="${AG_LAUNCH_AGENTS_DIR:-${USER_HOME}/Library/LaunchAgents}"
 LAUNCH_AGENT_PLIST="${LAUNCH_AGENTS_DIR}/${LAUNCH_AGENT_LABEL}.plist"
 LEGACY_LAUNCH_AGENT_PLIST="${LAUNCH_AGENTS_DIR}/${LEGACY_LAUNCH_AGENT_LABEL}.plist"
@@ -908,9 +909,17 @@ select_asar_runtime() {
         done < <(collect_node_candidates)
     fi
 
-    if command -v python3 >/dev/null 2>&1; then
-        NODE_BIN="PYTHON3_FALLBACK"
-        return 0
+    local py_bin
+    py_bin="$(command -v python3 2>/dev/null || true)"
+    if [ -n "$py_bin" ] && [ -f "$PY_PATCHER_SCRIPT" ]; then
+        if [ "$(uname -s 2>/dev/null || echo '')" != "Darwin" ] \
+            || [ "$py_bin" != "/usr/bin/python3" ] \
+            || xcode-select -p >/dev/null 2>&1; then
+            if "$py_bin" --version >/dev/null 2>&1; then
+                NODE_BIN="PYTHON3_FALLBACK"
+                return 0
+            fi
+        fi
     fi
 
     die "未找到可用的 Node.js 运行时或 Python 3，无法处理 app.asar。"
@@ -921,7 +930,7 @@ case "$MODE" in
     *) select_asar_runtime ;;
 esac
 
-# ---------- 核心 ASAR 处理引擎 (统一调用 core/asar-patcher.js，Python 3 读取 manifest.json 兜底) ----------
+# ---------- 核心 ASAR 处理引擎 (统一调用 core/asar-patcher.js，core/asar_patcher.py 读取 manifest.json 与 hook-body.js 兜底) ----------
 run_asar_engine() {
     local action="$1"
     local target_asar="$2"
@@ -934,439 +943,14 @@ run_asar_engine() {
             env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$PATCHER_SCRIPT" "$action" "$target_asar"
         fi
     else
-        python3 - "$MANIFEST_PATH" "$action" "$target_asar" "$output_asar" <<'PY_EOF'
-import sys, os, json, struct, hashlib, re, platform
-
-manifest_path = sys.argv[1]
-action = sys.argv[2]
-target_asar = sys.argv[3]
-output_asar = sys.argv[4] if len(sys.argv) > 4 else ""
-
-with open(manifest_path, "r", encoding="utf-8") as mf:
-    MANIFEST = json.load(mf)
-
-ANCHORS = MANIFEST.get("anchors", [])
-FALLBACK_RE = MANIFEST.get("anchorFallbackRegex")
-HOOK_VERSION = MANIFEST.get("hookVersion", "v2")
-HOOK_START = MANIFEST.get("hookStartMarker", f"/* === Antigravity Custom Theme Hook {HOOK_VERSION} === */")
-HOOK_END = MANIFEST.get("hookEndMarker", "/* === End Antigravity Custom Theme Hook === */")
-LEGACY_MARKER = MANIFEST.get("legacyMarker", "custom-theme injection hook")
-CURRENT_PATCH_STATUS = f"PATCHED_{str(HOOK_VERSION).upper()}"
-OUTDATED_HOOK_RE = re.compile(r"/\* === Antigravity Custom Theme Hook v\d+ === \*/")
-FUSE_SENTINEL = b"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX"
-
-def find_anchor(text):
-    for a in ANCHORS:
-        if a in text:
-            return a
-    if FALLBACK_RE:
-        m = re.search(FALLBACK_RE, text)
-        if m:
-            return m.group(0)
-    return None
-
-HOOK_BLOCK = f"""
-{HOOK_START}
-try {{
-    const path_ = require('path');
-    const fs_ = require('fs');
-    const _ctCandidates = [
-        path_.join(process.resourcesPath || '', 'custom-theme'),
-        (typeof electron_1 !== 'undefined' && electron_1.app && typeof electron_1.app.getPath === 'function')
-            ? path_.join(electron_1.app.getPath('userData'), 'custom-theme') : '',
-        path_.join(process.env.HOME || '', 'Library', 'Application Support', 'Antigravity', 'custom-theme'),
-        path_.join(process.env.APPDATA || '', 'Antigravity', 'custom-theme')
-    ].filter(Boolean);
-    const _ctFileCache = Object.create(null);
-    const _ctRead = (name) => {{
-        for (const _d of _ctCandidates) {{
-            try {{
-                const _f = path_.join(_d, name);
-                const _st = fs_.statSync(_f);
-                const _prev = _ctFileCache[name];
-                if (_prev && _prev.path === _f && _prev.mtimeMs === _st.mtimeMs && _prev.size === _st.size) {{
-                    return _prev.content;
-                }}
-                const _content = fs_.readFileSync(_f, 'utf8');
-                _ctFileCache[name] = {{ path: _f, mtimeMs: _st.mtimeMs, size: _st.size, content: _content }};
-                return _content;
-            }} catch (e) {{}}
-        }}
-        delete _ctFileCache[name];
-        return null;
-    }};
-    let _ctNavSeq = 1;
-    let _ctInjectedNav = 0;
-    let _ctCssKey = null;
-    const _ctInject = () => {{
-        try {{
-            if (win.isDestroyed?.() || win.webContents?.isDestroyed?.()) return;
-            if (_ctInjectedNav === _ctNavSeq) return;
-            _ctInjectedNav = _ctNavSeq;
-            const _nav = _ctNavSeq;
-            const _css = _ctRead('current.css');
-            if (_css && _css.trim()) {{
-                const _oldKey = _ctCssKey;
-                _ctCssKey = null;
-                if (_oldKey && typeof win.webContents.removeInsertedCSS === 'function') {{
-                    win.webContents.removeInsertedCSS(_oldKey).catch(() => {{}});
-                }}
-                win.webContents.insertCSS(_css).then((k) => {{
-                    if (_ctNavSeq === _nav) _ctCssKey = k;
-                }}).catch(() => {{}});
-            }}
-            const _js = _ctRead('current.js');
-            if (_js && _js.trim()) win.webContents.executeJavaScript(_js, true).catch(() => {{}});
-        }} catch (e) {{}}
-    }};
-    win.webContents.on('did-start-navigation', (ev, _u, inPlace, isMain) => {{
-        const _isMain = (ev && typeof ev === 'object' && 'isMainFrame' in ev) ? ev.isMainFrame : isMain;
-        const _isInPlace = (ev && typeof ev === 'object' && 'isInPlace' in ev) ? ev.isInPlace : inPlace;
-        if (_isMain !== false && !_isInPlace) {{
-            _ctNavSeq++;
-            _ctInjectedNav = 0;
-            _ctCssKey = null;
-        }}
-    }});
-    win.webContents.on('dom-ready', _ctInject);
-}} catch (e) {{}}
-{HOOK_END}"""
-
-def collect_utils(root):
-    found = []
-    def walk(node, rel):
-        files = node.get("files") if isinstance(node, dict) else None
-        if not isinstance(files, dict):
-            return
-        for name, child in files.items():
-            if not isinstance(child, dict):
-                continue
-            nxt = f"{rel}/{name}" if rel else name
-            if "files" in child:
-                walk(child, nxt)
-            elif name == "utils.js" and "offset" in child and "size" in child:
-                found.append((nxt, child))
-    walk(root, "")
-    found.sort(key=lambda item: (0 if item[0] == "dist/utils.js" else 1, item[0]))
-    return found
-
-def parse_asar(path):
-    with open(path, "rb") as f:
-        buf = f.read()
-    u0, H, payload_size, json_len = struct.unpack("<IIII", buf[:16])
-    data_start = 8 + H
-    tree = json.loads(buf[16:16+json_len].decode("utf-8"))
-    candidates = collect_utils(tree)
-    if not candidates:
-        raise RuntimeError("ASAR 头部未找到 utils.js 条目")
-    selected = None
-    for rel, node in candidates:
-        off, sz = int(node["offset"]), int(node["size"])
-        if off < 0 or sz <= 0 or data_start + off + sz > len(buf):
-            continue
-        content = buf[data_start+off:data_start+off+sz].decode("utf-8")
-        if find_anchor(content) or HOOK_START in content or LEGACY_MARKER in content:
-            selected = (rel, node, off, sz, content)
-            break
-        if selected is None:
-            selected = (rel, node, off, sz, content)
-    if selected is None:
-        raise RuntimeError("ASAR 中的 utils.js 偏移或大小越界")
-    return buf, data_start, json_len, tree, selected[0], selected[1], selected[2], selected[3], selected[4]
-
-def read_fuse_wire_from_binary(bin_path):
-    chunk_size = 4 * 1024 * 1024
-    overlap = 128
-    try:
-        with open(bin_path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            total = f.tell()
-            pos = 0
-            while pos < total:
-                f.seek(pos)
-                chunk = f.read(chunk_size)
-                if not chunk:
-                    break
-                hit = chunk.find(FUSE_SENTINEL)
-                if hit != -1:
-                    f.seek(pos + hit)
-                    tail = f.read(128)
-                    if len(tail) >= 34 and tail[:32] == FUSE_SENTINEL:
-                        fuse_ver = tail[32]
-                        fuse_cnt = tail[33]
-                        def read_flag(idx):
-                            if idx >= fuse_cnt or 34 + idx >= len(tail):
-                                return None
-                            b = tail[34 + idx]
-                            if b == 0x31:
-                                return True
-                            if b == 0x30:
-                                return False
-                            return None
-                        return {
-                            "fuseVersion": fuse_ver,
-                            "fuseCount": fuse_cnt,
-                            "runAsNodeEnabled": read_flag(0),
-                            "asarIntegrityValidationEnabled": read_flag(4),
-                            "onlyLoadAppFromAsarEnabled": read_flag(5),
-                        }
-                if pos + len(chunk) >= total:
-                    break
-                pos += max(1, len(chunk) - overlap)
-    except Exception:
-        pass
-    return None
-
-def inspect_host_fuses(target_path, buf_bytes, jlen):
-    abs_asar = os.path.abspath(target_path)
-    res_dir = os.path.dirname(abs_asar)
-    parent_dir = os.path.dirname(res_dir)
-    is_mac_bundle = os.path.basename(res_dir) == "Resources" and os.path.basename(parent_dir) == "Contents"
-    cands = (
-        [
-            os.path.join(parent_dir, "Frameworks", "Electron Framework.framework", "Versions", "A", "Electron Framework"),
-            os.path.join(parent_dir, "Frameworks", "Electron Framework.framework", "Electron Framework"),
-        ]
-        if is_mac_bundle
-        else [
-            os.path.join(parent_dir, "Antigravity.exe"),
-            os.path.join(parent_dir, "antigravity"),
-            os.path.join(parent_dir, "Electron"),
-        ]
-    )
-    bin_path = None
-    wire = None
-    for c in cands:
-        if os.path.isfile(c):
-            bin_path = c
-            wire = read_fuse_wire_from_binary(c)
-            if wire:
-                break
-    actual_hdr_sha = hashlib.sha256(buf_bytes[16:16+jlen]).hexdigest()
-    plist_expected = None
-    plist_match = None
-    if is_mac_bundle:
-        plist_path = os.path.join(parent_dir, "Info.plist")
-        if os.path.isfile(plist_path):
-            try:
-                with open(plist_path, "r", encoding="utf-8", errors="ignore") as pf:
-                    ptxt = pf.read()
-                idx = ptxt.find("<key>ElectronAsarIntegrity</key>")
-                if idx != -1:
-                    asar_base = re.escape(os.path.basename(abs_asar))
-                    m = re.search(rf"<key>Resources/{asar_base}</key>\s*<dict>(?:(?!</dict>)[\s\S])*?<key>hash</key>\s*<string>([a-fA-F0-9]{{64}})</string>", ptxt[idx:], re.I)
-                    if m:
-                        plist_expected = m.group(1).lower()
-                        plist_match = (plist_expected == actual_hdr_sha)
-            except Exception:
-                pass
-    return {
-        "binaryFound": bool(bin_path),
-        "binaryPath": bin_path,
-        "fuseVersion": wire["fuseVersion"] if wire else None,
-        "fuseCount": wire["fuseCount"] if wire else None,
-        "runAsNodeEnabled": wire["runAsNodeEnabled"] if wire else None,
-        "asarIntegrityValidationEnabled": wire["asarIntegrityValidationEnabled"] if wire else None,
-        "onlyLoadAppFromAsarEnabled": wire["onlyLoadAppFromAsarEnabled"] if wire else None,
-        "actualHeaderSha256": actual_hdr_sha,
-        "plistExpectedHeaderSha256": plist_expected,
-        "plistHeaderMatch": plist_match,
-    }
-
-def strip_hooks(text):
-    out = re.sub(r"\r?\n/\* === Antigravity Custom Theme Hook v\d+ === \*/[\s\S]*?/\* === End Antigravity Custom Theme Hook === \*/", "", text)
-    out = re.sub(r"/\* === Antigravity Custom Theme Hook v\d+ === \*/[\s\S]*?/\* === End Antigravity Custom Theme Hook === \*/\r?\n?", "", out)
-    out = re.sub(r"[ \t]*// === Antigravity custom-theme injection hook(?: v\d+)? \(start\) ===[\s\S]*?// === Antigravity custom-theme injection hook(?: v\d+)? \(end\) ===\r?\n?", "", out)
-    return out
-
-def verify_integrity(buf, data_start, node):
-    off, sz = int(node["offset"]), int(node["size"])
-    if off < 0 or sz < 0 or data_start + off + sz > len(buf):
-        return False
-    integ = node.get("integrity")
-    if not integ:
-        return True
-    data = buf[data_start+off:data_start+off+sz]
-    if hashlib.sha256(data).hexdigest() != str(integ.get("hash", "")).lower():
-        return False
-    bs = int(integ.get("blockSize", 4194304)) or 4194304
-    blocks = integ.get("blocks", [])
-    expected = 0 if sz == 0 else (sz + bs - 1) // bs
-    if len(blocks) != expected:
-        return False
-    for i, b in enumerate(blocks):
-        if hashlib.sha256(data[i*bs:(i+1)*bs]).hexdigest() != str(b).lower():
-            return False
-    return True
-
-def verify_all_bounds(buf, data_start, root):
-    def walk(node):
-        if not isinstance(node, dict):
-            return True
-        files = node.get("files")
-        if not isinstance(files, dict):
-            return True
-        for v in files.values():
-            if not isinstance(v, dict):
-                continue
-            if "files" in v:
-                if not walk(v):
-                    return False
-            elif "offset" in v and "size" in v:
-                v_off, v_sz = int(v["offset"]), int(v["size"])
-                if v_off < 0 or v_sz < 0 or data_start + v_off + v_sz > len(buf):
-                    return False
-        return True
-    return walk(root)
-
-def rebuild_asar(buf, data_start, tree, u_node, old_off, old_sz, new_str):
-    new_bytes = new_str.encode("utf-8")
-    delta = len(new_bytes) - old_sz
-    u_node["size"] = len(new_bytes)
-    bs = int(u_node.get("integrity", {}).get("blockSize", 4194304)) or 4194304
-    blocks = [hashlib.sha256(new_bytes[i:i+bs]).hexdigest() for i in range(0, len(new_bytes), bs)]
-    u_node["integrity"] = {
-        "algorithm": "SHA256",
-        "hash": hashlib.sha256(new_bytes).hexdigest(),
-        "blockSize": bs,
-        "blocks": blocks
-    }
-    def shift(node):
-        if "files" not in node:
-            return
-        for v in node["files"].values():
-            if "files" in v:
-                shift(v)
-            elif "offset" in v and int(v["offset"]) > old_off:
-                v["offset"] = str(int(v["offset"]) + delta)
-    shift(tree)
-    new_json = json.dumps(tree, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    pad = (4 - (len(new_json) % 4)) % 4
-    new_payload = 4 + len(new_json) + pad
-    new_H = 8 + len(new_json) + pad
-    hdr = struct.pack("<IIII", 4, new_H, new_payload, len(new_json)) + new_json + (b"\x00" * pad)
-    return hdr + buf[data_start:data_start+old_off] + new_bytes + buf[data_start+old_off+old_sz:]
-
-buf, data_start, json_len, tree, u_path, u_node, off, sz, content = parse_asar(target_asar)
-has_current = HOOK_START in content and HOOK_END in content
-has_outdated = (not has_current) and bool(OUTDATED_HOOK_RE.search(content))
-has_legacy = LEGACY_MARKER in content
-matched_anchor = find_anchor(content)
-has_anchor = matched_anchor is not None
-status = "ANCHOR_MISSING" if not has_anchor else (CURRENT_PATCH_STATUS if has_current else ("PATCHED_LEGACY" if (has_outdated or has_legacy) else "CLEAN"))
-
-if action == "inspect":
-    if output_asar == "--json":
-        # Keep byte-identical with core/asar-patcher.js: compact JSON, same key order, exit 0 whenever it parses.
-        print(json.dumps({
-            "status": status,
-            "hasCurrentHook": has_current,
-            "hasOutdatedHook": has_outdated,
-            "hasLegacyHook": has_legacy,
-            "hasAnchor": has_anchor,
-        }, separators=(",", ":")))
-        sys.exit(0)
-    if not has_anchor:
-        print("ANCHOR_MISSING", file=sys.stderr)
-        sys.exit(2)
-    print(CURRENT_PATCH_STATUS if has_current else ("PATCHED_LEGACY" if (has_outdated or has_legacy) else "CLEAN"))
-elif action == "doctor":
-    integ_ok = verify_integrity(buf, data_start, u_node)
-    bounds_ok = verify_all_bounds(buf, data_start, tree)
-    fuses = inspect_host_fuses(target_asar, buf, json_len)
-    if output_asar == "--json":
-        print(json.dumps({
-            "manifestVersion": MANIFEST.get("version"),
-            "repo": MANIFEST.get("repo"),
-            "hookVersion": HOOK_VERSION,
-            "platform": platform.system().lower(),
-            "arch": platform.machine(),
-            "pythonVersion": platform.python_version(),
-            "asarSize": len(buf),
-            "asarSha256": hashlib.sha256(buf).hexdigest()[:16],
-            "utilsPath": u_path,
-            "utilsSize": sz,
-            "status": status,
-            "matchedAnchor": matched_anchor,
-            "hasCurrentHook": has_current,
-            "hasOutdatedHook": has_outdated,
-            "hasLegacyHook": has_legacy,
-            "integrityOk": integ_ok,
-            "boundsOk": bounds_ok,
-            "fuses": fuses,
-        }, indent=2))
-    else:
-        run_as_node_flag = fuses.get("runAsNodeEnabled")
-        run_as_node_label = "Enabled" if run_as_node_flag is True else ("Disabled" if run_as_node_flag is False else "Unavailable")
-        fuse_flag = fuses.get("asarIntegrityValidationEnabled")
-        fuse_label = "Enabled (BLOCKED)" if fuse_flag is True else ("Disabled (safe)" if fuse_flag is False else "Unavailable")
-        plist_match = fuses.get("plistHeaderMatch")
-        plist_label = "Match" if plist_match is True else ("Mismatch" if plist_match is False else "N/A")
-        print("--- Antigravity Theme Doctor (Python fallback) ---")
-        print(f"Theme Version  : {MANIFEST.get('version')} ({MANIFEST.get('repo')})")
-        print(f"Platform       : {platform.system()}/{platform.machine()} (Python {platform.python_version()})")
-        print(f"ASAR Size      : {len(buf)} bytes (sha256:{hashlib.sha256(buf).hexdigest()[:16]}...)")
-        print(f"Utils Entry    : {u_path} ({sz} bytes)")
-        print(f"Patch Status   : {status}")
-        print(f"Matched Anchor : {matched_anchor or '<NONE>'}")
-        print(f"Integrity OK   : {integ_ok}")
-        print(f"Bounds OK      : {bounds_ok}")
-        print(f"Fuse RunAsNode : {run_as_node_label}")
-        print(f"Fuse Integrity : {fuse_label}")
-        print(f"Plist Hash     : {plist_label}")
-        print("--------------------------------------------------")
-    fuse_safe = (fuses.get("asarIntegrityValidationEnabled") is not True)
-    sys.exit(0 if (has_anchor and integ_ok and bounds_ok and fuse_safe) else 2)
-elif action == "verify-patched":
-    if has_current and has_anchor and "_ctCandidates" in content and "require('path')" in content and "app.getPath('userData')" in content and verify_integrity(buf, data_start, u_node) and verify_all_bounds(buf, data_start, tree):
-        print("VERIFY_OK")
-        sys.exit(0)
-    sys.exit(1)
-elif action == "verify-clean":
-    if not has_current and not has_outdated and not has_legacy and has_anchor and verify_integrity(buf, data_start, u_node) and verify_all_bounds(buf, data_start, tree):
-        print("CLEAN_OK")
-        sys.exit(0)
-    sys.exit(1)
-elif action == "strip":
-    if not output_asar:
-        raise RuntimeError("strip 需要提供输出文件路径")
-    clean_u = strip_hooks(content)
-    if HOOK_START in clean_u or OUTDATED_HOOK_RE.search(clean_u) or LEGACY_MARKER in clean_u:
-        raise RuntimeError("剥离旧版钩子失败，内容仍有残留标记")
-    out = rebuild_asar(buf, data_start, tree, u_node, off, sz, clean_u)
-    with open(output_asar, "wb") as f:
-        f.write(out)
-        f.flush()
-        os.fsync(f.fileno())
-    c_buf, c_ds, _, c_tree, _, c_node, _, _, _ = parse_asar(output_asar)
-    if not verify_integrity(c_buf, c_ds, c_node) or not verify_all_bounds(c_buf, c_ds, c_tree):
-        raise RuntimeError("剥离后的 ASAR 完整性校验未通过")
-    print("STRIP_OK")
-elif action == "inject":
-    if not output_asar:
-        raise RuntimeError("inject 需要提供输出文件路径")
-    fuses = inspect_host_fuses(target_asar, buf, json_len)
-    if fuses.get("asarIntegrityValidationEnabled") is True:
-        print("检测到宿主启用了 Electron EnableEmbeddedAsarIntegrityValidation Fuse，修改 app.asar 将导致应用无法启动，已安全拒绝注入。", file=sys.stderr)
-        sys.exit(1)
-    clean_u = strip_hooks(content)
-    anchor_to_use = find_anchor(clean_u)
-    if not anchor_to_use:
-        raise RuntimeError("未找到注入锚点（loadHubWindowUrl / win.loadURL）")
-    new_u = clean_u.replace(anchor_to_use, anchor_to_use + HOOK_BLOCK, 1)
-    out = rebuild_asar(buf, data_start, tree, u_node, off, sz, new_u)
-    with open(output_asar, "wb") as f:
-        f.write(out)
-        f.flush()
-        os.fsync(f.fileno())
-    c_buf, c_ds, _, c_tree, _, c_node, _, _, c_content = parse_asar(output_asar)
-    if HOOK_START not in c_content or not verify_integrity(c_buf, c_ds, c_node) or not verify_all_bounds(c_buf, c_ds, c_tree):
-        raise RuntimeError("注入后的临时 ASAR 完整性校验未通过")
-    print(f"INJECT_OK:{len(out) - len(buf)}")
-PY_EOF
+        [ -f "$PY_PATCHER_SCRIPT" ] || die "缺少 Python 补丁引擎: ${PY_PATCHER_SCRIPT}"
+        if [ -n "$output_asar" ]; then
+            python3 "$PY_PATCHER_SCRIPT" "$MANIFEST_PATH" "$action" "$target_asar" "$output_asar"
+        else
+            python3 "$PY_PATCHER_SCRIPT" "$MANIFEST_PATH" "$action" "$target_asar"
+        fi
     fi
 }
-
 # ---------- 原厂备份元数据 (app.asar.stock.json) 与卸载判定辅助函数 ----------
 file_sha256() {
     if command -v shasum >/dev/null 2>&1; then
