@@ -93,7 +93,7 @@ function Write-AutoHealLog {
         $ts = (Get-Date).ToString("yyyy-MM-dd'T'HH:mm:sszzz", [System.Globalization.CultureInfo]::InvariantCulture)
         $text += "$ts $Result host=$hostVersion hook=$(ConvertTo-SafeVersionToken $HookVersion) theme=$(ConvertTo-SafeVersionToken $CurrentVersion)`n"
         [System.IO.File]::AppendAllText($AutoHealLog, $text, $utf8NoBom)
-    } catch { }
+    } catch { [void]$_ } # Best-effort log append; never crash caller on log I/O failure.
 }
 
 # Unhandled terminating errors during auto-heal also log a single ERROR; break keeps the default termination and exit code.
@@ -133,7 +133,7 @@ function Remove-ScheduledTaskIfExists([string]$TaskName) {
             Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop
             return $true
         }
-    } catch { }
+    } catch { [void]$_ } # Fall back to schtasks.exe when ScheduledTasks module is unavailable.
     $q = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Query', '/TN', $TaskName)
     if ($q.ExitCode -eq 0) {
         $del = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Delete', '/TN', $TaskName, '/F')
@@ -150,7 +150,7 @@ function Get-ScheduledTaskXml([string]$TaskName) {
             $exported = Export-ScheduledTask -TaskName $TaskName -ErrorAction Stop
             if ($exported) { return $exported }
         }
-    } catch { }
+    } catch { [void]$_ } # Fall back to schtasks.exe when ScheduledTasks module is unavailable.
     $q = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Query', '/TN', $TaskName, '/XML')
     if ($q.ExitCode -ne 0 -or -not $q.Stdout) { return $null }
     return $q.Stdout
@@ -363,8 +363,8 @@ function Invoke-ProcessCaptured {
     if ($TimeoutMs -gt 0) {
         if (-not $proc.WaitForExit($TimeoutMs)) {
             $timedOut = $true
-            try { $proc.Kill() } catch { }
-            try { [void]$proc.WaitForExit(1000) } catch { }
+            try { $proc.Kill() } catch { [void]$_ } # Process may have exited before Kill.
+            try { [void]$proc.WaitForExit(1000) } catch { [void]$_ }
         }
     } else {
         $proc.WaitForExit()
@@ -407,7 +407,7 @@ function Test-JsRuntimeBinary {
 }
 #endregion RuntimeProbeHelpers
 
-function Try-SelectUpdaterRuntime {
+function Find-UpdaterRuntime {
     $candidates = @()
     $skipDefaultElectron = $false
     if ($AppPath) {
@@ -456,7 +456,7 @@ if ($CheckUpdate) {
         $summary = ''
         $usedUpdater = $false
 
-        $optRuntime = if (Test-Path -LiteralPath $UpdaterScript) { Try-SelectUpdaterRuntime } else { $null }
+        $optRuntime = if (Test-Path -LiteralPath $UpdaterScript) { Find-UpdaterRuntime } else { $null }
         if ($optRuntime) {
             $chk = Invoke-ProcessCaptured -FilePath $optRuntime.Binary -Arguments @($UpdaterScript, 'check', '--platform', 'windows', '--format', 'env') -Environment $optRuntime.Env
             if ($chk.ExitCode -eq 0 -and $chk.Stdout) {
@@ -485,7 +485,7 @@ if ($CheckUpdate) {
                 if ($proto -ne [Net.SecurityProtocolType]::SystemDefault) {
                     [Net.ServicePointManager]::SecurityProtocol = $proto -bor [Net.SecurityProtocolType]::Tls12
                 }
-            } catch { }
+            } catch { [void]$_ } # Ignore when runtime defaults already manage TLS 1.2+.
 
             $apiUrl  = "https://api.github.com/repos/$Repo/releases/latest"
             $headers = @{ 'User-Agent' = 'Antigravity-Theme-Updater' }
@@ -670,7 +670,7 @@ function Get-RunningClientProcesses([string]$ResourcesDir) {
             try {
                 $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)" -ErrorAction SilentlyContinue
                 if ($cim) { $exePath = $cim.ExecutablePath }
-            } catch { }
+            } catch { [void]$_ } # Process may exit concurrently before CIM query.
         }
         if ($exePath -and $exePath.StartsWith($appRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
             $matched += $p
@@ -757,7 +757,7 @@ function Sync-EngineDir {
         try {
             [System.IO.Directory]::Move($tmp, $engineFull)
         } catch {
-            if ($hadOld) { try { [System.IO.Directory]::Move($old, $engineFull) } catch { } }
+            if ($hadOld) { try { [System.IO.Directory]::Move($old, $engineFull) } catch { [void]$_ } } # Best-effort rollback of previous engine dir.
             throw
         }
         if ($hadOld) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
@@ -858,7 +858,7 @@ function Write-AutoHealDoctorReport {
         try {
             $taskInfo = Get-ScheduledTaskInfo -TaskName $name -ErrorAction Stop
             $lastResult = '{0} (0x{0:X8})' -f [int64]$taskInfo.LastTaskResult
-        } catch { }
+        } catch { [void]$_ } # ScheduledTaskInfo unavailable on restricted sessions.
         Write-Host ("{0,-15}: {1}" -f '  Last Result', $lastResult)
     }
     if (Test-Path -LiteralPath $AutoHealLog -PathType Leaf) {
@@ -1025,7 +1025,7 @@ if ($Doctor) {
     $appExe = Join-Path (Split-Path -Parent $ResDir) 'Antigravity.exe'
     $appVer = 'unknown'
     if (Test-Path -LiteralPath $appExe) {
-        try { $appVer = (Get-Item -LiteralPath $appExe).VersionInfo.ProductVersion } catch { }
+        try { $appVer = (Get-Item -LiteralPath $appExe).VersionInfo.ProductVersion } catch { [void]$_ } # Keep 'unknown' fallback if file version cannot be read.
     }
     Info "Antigravity Version: $appVer | Runtime: $($Runtime.Binary)"
     $res = Invoke-AsarEngine -Runtime $Runtime -Action 'doctor' -TargetAsar $AsarPath
@@ -1251,7 +1251,7 @@ if ($needsAdmin) {
         $identity  = [System.Security.Principal.WindowsIdentity]::GetCurrent()
         $principal = New-Object System.Security.Principal.WindowsPrincipal -ArgumentList $identity
         $isAdmin   = $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
-    } catch { }
+    } catch { [void]$_ } # Keep $isAdmin = $false if WindowsIdentity check fails.
     if (-not $isAdmin) {
         $launcherName = if ($Uninstall) { 'uninstall.bat' } else { 'install.bat' }
         Die "目标客户端位于受保护的 Program Files 目录（$ResDir）。请右键 $launcherName 选择「以管理员身份运行」后重试。"
@@ -1271,7 +1271,7 @@ if ($running.Count -gt 0) {
                 if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
                     $null = $p.CloseMainWindow()
                 }
-            } catch { }
+            } catch { [void]$_ } # Ignore processes exiting while sending close signal.
         }
         $ids = @($running | ForEach-Object { $_.Id })
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -1292,7 +1292,7 @@ if ($running.Count -gt 0) {
         }
         if ($alive.Count -gt 0) {
             foreach ($p in $alive) {
-                try { & taskkill.exe /F /T /PID $p.Id 2>$null | Out-Null } catch { }
+                try { & taskkill.exe /F /T /PID $p.Id 2>$null | Out-Null } catch { [void]$_ } # Ignore already-exited PIDs.
             }
             $sw.Restart()
             while ($sw.ElapsedMilliseconds -lt 3000) {

@@ -985,6 +985,22 @@ try {
         assert.equal(pyGarbage.stdout, '');
     });
 
+    function resolveWindowsPowerShellExe(preferFullPath = false) {
+        const custom = process.env.AGT_POWERSHELL_BIN;
+        if (custom) {
+            if (preferFullPath && !custom.includes('\\') && !custom.includes('/')) {
+                const found = spawnSync('where.exe', [custom], { encoding: 'utf8' });
+                if (found.status === 0 && found.stdout.trim()) {
+                    return found.stdout.trim().split(/\r?\n/)[0].trim();
+                }
+            }
+            return custom;
+        }
+        return preferFullPath
+            ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+            : 'powershell.exe';
+    }
+
     if (process.platform === 'win32') {
         test('Windows install.ps1 end-to-end sandbox install -> doctor -> uninstall -> auto-heal', () => {
             const fakeApp = path.join(tmpDir, 'FakeAntigravity');
@@ -994,7 +1010,7 @@ try {
             const fakeAsar = path.join(fakeRes, 'app.asar');
             fs.writeFileSync(fakeAsar, stockBuf);
 
-            const psExe = 'powershell.exe';
+            const psExe = resolveWindowsPowerShellExe();
             const psBase = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1'), '-AppPath', fakeApp, '-NonInteractive'];
             const fakeUserData = path.join(tmpDir, 'WinUserData');
             const winEnv = { ...process.env, AG_USER_DATA_DIR: fakeUserData, AG_AUTOHEAL_RETRY_DELAY: '0' };
@@ -1049,7 +1065,7 @@ try {
             const fakeAsar = path.join(fakeRes, 'app.asar');
             fs.writeFileSync(fakeAsar, stockBuf);
 
-            const psExe = 'powershell.exe';
+            const psExe = resolveWindowsPowerShellExe();
             const psBase = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1'), '-AppPath', fakeApp, '-NonInteractive'];
             const fakeUserData = path.join(tmpDir, 'WinUserDataIns01');
             const winEnv = { ...process.env, AG_USER_DATA_DIR: fakeUserData };
@@ -1100,7 +1116,7 @@ try {
             const fakeAsar = path.join(fakeRes, 'app.asar');
             fs.writeFileSync(fakeAsar, stockBuf);
 
-            const psExe = 'powershell.exe';
+            const psExe = resolveWindowsPowerShellExe();
             const psScript = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1')];
             const psBase = [...psScript, '-AppPath', fakeApp, '-NonInteractive'];
             const fakeUserData = path.join(tmpDir, 'WinUserDataHeal');
@@ -1191,7 +1207,7 @@ try {
         });
 
         test('Windows install.ps1 builds Register-ScheduledTask specs with user logon + 4h triggers, battery/timeout settings, and conhost headless support (HEAL-02, Task 17)', () => {
-            const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+            const psExe = resolveWindowsPowerShellExe(true);
             const ps1Text = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
             const targetRegion = ps1Text.match(/#region AutoHealTaskTarget\r?\n([\s\S]*?)\r?\n#endregion AutoHealTaskTarget/);
             const regRegion = ps1Text.match(/#region AutoHealTaskRegistration\r?\n([\s\S]*?)\r?\n#endregion AutoHealTaskRegistration/);
@@ -1275,7 +1291,7 @@ try {
                 ].join('\r\n'),
                 'utf8'
             );
-            const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+            const psExe = resolveWindowsPowerShellExe(true);
             const r = spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', harness], { encoding: 'utf8' });
             assert.equal(r.status, 0, `Windows UpdatePermissionHelpers harness failed:\n${r.stdout}\n${r.stderr}`);
             assert.ok(r.stdout.includes('WIN_PERM_OK'));
@@ -1284,7 +1300,7 @@ try {
 
     if (process.platform === 'win32') {
         test('Windows install.ps1 verifies AGT_NODE_OK probe token, enforces timeout, and skips probing in non-engine modes (INS-02)', () => {
-            const psExe = 'powershell.exe';
+            const psExe = resolveWindowsPowerShellExe();
             const probeDir = path.join(tmpDir, 'WinProbeSandbox');
             const appDir = path.join(probeDir, 'FakeApp');
             const resDir = path.join(appDir, 'resources');
@@ -1331,7 +1347,7 @@ try {
             }
             noNodeEnv.Path = `${sys32};${psDir}`;
             const disRes = spawnSync(
-                path.join(psDir, 'powershell.exe'),
+                resolveWindowsPowerShellExe(true),
                 ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path, '-AppPath', appDir, '-DisableAutoHeal', '-NonInteractive'],
                 { encoding: 'utf8', env: noNodeEnv }
             );
@@ -1340,8 +1356,7 @@ try {
         });
 
         await testAsync('Windows install.ps1 writes stock backup atomically, backfills missing metadata, and reports "无需回滚" when locked (INS-05, WIN-02, INS-01)', async () => {
-            const sys32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
-            const psExe = path.join(sys32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+            const psExe = resolveWindowsPowerShellExe(true);
             const ps1Path = path.join(ROOT, 'install.ps1');
             const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
 

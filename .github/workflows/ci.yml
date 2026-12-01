@@ -59,6 +59,19 @@ jobs:
       - name: Run Schema, Contrast, Shiki, Script & ASAR Tests
         run: pnpm test
 
+      - name: Lint Unix shell scripts (shellcheck v0.11.0)
+        run: |
+          SC_VERSION="v0.11.0"
+          SC_SHA256="8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
+          SC_TAR="${RUNNER_TEMP}/shellcheck-${SC_VERSION}.linux.x86_64.tar.xz"
+          curl --proto '=https' --proto-redir '=https' -fsSL \
+            "https://github.com/koalaman/shellcheck/releases/download/${SC_VERSION}/shellcheck-${SC_VERSION}.linux.x86_64.tar.xz" \
+            -o "$SC_TAR"
+          echo "${SC_SHA256}  ${SC_TAR}" | sha256sum -c -
+          tar -xf "$SC_TAR" -C "$RUNNER_TEMP"
+          "${RUNNER_TEMP}/shellcheck-${SC_VERSION}/shellcheck" -s bash \
+            install.sh install.command uninstall.command 检查更新.command .github/scripts/apply-bot-change.sh
+
       - name: Smoke check upstream monitor, README release sync & release packager
         run: |
           pnpm check:upstream -- --offline
@@ -111,5 +124,27 @@ jobs:
         if: runner.os != 'Windows'
         run: bash -n install.sh install.command uninstall.command 检查更新.command
 
+      - name: Lint Windows PowerShell script (PSScriptAnalyzer 1.24.0)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer | Where-Object { $_.Version -eq [version]'1.24.0' })) {
+            Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.24.0 -Force -Scope CurrentUser -Repository PSGallery
+          }
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
+          $findings = Invoke-ScriptAnalyzer -Path install.ps1 -Settings .psscriptanalyzer.psd1 -Severity Warning,Error
+          if ($findings) {
+            $findings | Format-Table -AutoSize | Out-String | Write-Host
+            throw "PSScriptAnalyzer reported $($findings.Count) finding(s) in install.ps1"
+          }
+          Write-Host "PSScriptAnalyzer 1.24.0 passed with 0 warnings/errors."
+
       - name: Run ASAR Engine, Updater & Sandbox Installer Tests
+        run: node tests/test-asar-patcher.mjs
+
+      - name: Run ASAR & Installer Sandbox Tests (PowerShell 7)
+        if: runner.os == 'Windows'
+        env:
+          AGT_POWERSHELL_BIN: pwsh
         run: node tests/test-asar-patcher.mjs
