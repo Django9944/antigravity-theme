@@ -7,11 +7,31 @@ if (window.__antigravityThemeEngineLoaded) return;
 window.__antigravityThemeEngineLoaded = true;
 const THEME_PACK_VERSION = "v0.2.8";
 const THEME_PACK_REPO = "Django9944/antigravity-theme";
+const DEFAULT_RELEASE_URL = `https://github.com/${THEME_PACK_REPO}/releases/latest`;
 const UPDATE_CACHE_KEY = 'ag_custom_theme_update_cache_v1';
 const UPDATE_DISABLE_KEY = 'ag_custom_theme_disable_update_check';
 const UPDATE_CHECK_TTL_MS = 24 * 60 * 60 * 1000;
 const UPDATE_FAIL_TTL_MS = 60 * 60 * 1000;
 let latestUpdateInfo = null;
+function isTrustedReleaseUrl(rawUrl) {
+if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+try {
+const parsed = new URL(rawUrl);
+const prefix = `/${THEME_PACK_REPO}/releases`;
+return (
+parsed.protocol === 'https:' &&
+parsed.hostname === 'github.com' &&
+!parsed.username &&
+!parsed.password &&
+(parsed.pathname === prefix || parsed.pathname.startsWith(`${prefix}/`))
+);
+} catch (e) {
+return false;
+}
+}
+function resolveTrustedReleaseUrl(rawUrl) {
+return isTrustedReleaseUrl(rawUrl) ? String(rawUrl) : DEFAULT_RELEASE_URL;
+}
 function parseThemeSemver(tag) {
 const clean = String(tag || '').trim().replace(/^[vV]/, '').split('-')[0];
 const parts = clean.split('.').map((n) => parseInt(n, 10));
@@ -42,7 +62,7 @@ if (hasUpdate) {
 banner.style.display = 'flex';
 banner.textContent = `发现新版本 ${latestUpdateInfo.tag} · 点击查看`;
 banner.title = `当前 ${THEME_PACK_VERSION} -> 最新 ${latestUpdateInfo.tag}（可运行检查更新脚本一键升级）`;
-banner.dataset.releaseUrl = latestUpdateInfo.url || `https://github.com/${THEME_PACK_REPO}/releases/latest`;
+banner.dataset.releaseUrl = resolveTrustedReleaseUrl(latestUpdateInfo.url);
 } else {
 banner.style.display = 'none';
 }
@@ -71,6 +91,7 @@ if (raw) {
 const cached = JSON.parse(raw);
 const ttl = (cached && cached.failed) ? UPDATE_FAIL_TTL_MS : UPDATE_CHECK_TTL_MS;
 if (cached && cached.checkedAt && (Date.now() - cached.checkedAt) < ttl && cached.localVersion === THEME_PACK_VERSION) {
+cached.url = resolveTrustedReleaseUrl(cached.url);
 latestUpdateInfo = cached;
 renderUpdateBadgeUI();
 return;
@@ -89,9 +110,7 @@ persistFailedUpdateCheck();
 return;
 }
 const tag = String(data.tag_name);
-const url = (data.html_url && /^https:\/\/github\.com\//.test(String(data.html_url)))
-? String(data.html_url)
-: `https://github.com/${THEME_PACK_REPO}/releases/latest`;
+const url = resolveTrustedReleaseUrl(data.html_url);
 const info = {
 checkedAt: Date.now(),
 localVersion: THEME_PACK_VERSION,
@@ -1417,7 +1436,7 @@ transition: background-color 0.15s ease;
 `;
 applyNoDragStyle(updateBanner);
 function openUpdateBanner(restoreFocus) {
-const targetUrl = updateBanner.dataset.releaseUrl || `https://github.com/${THEME_PACK_REPO}/releases/latest`;
+const targetUrl = resolveTrustedReleaseUrl(updateBanner.dataset.releaseUrl);
 try { window.open(targetUrl, '_blank', 'noopener,noreferrer'); } catch (err) {}
 setDropdownOpenState(dropdown, false, btn, restoreFocus ? { restoreFocus: true } : undefined);
 }

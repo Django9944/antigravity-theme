@@ -919,4 +919,57 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     dd2.dispatchEvent(new winWithoutUpdate.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
     expect(winWithoutUpdate.document.activeElement).toBe(items2[items2.length - 1]);
   });
+
+  it('revalidates cached and dataset release URLs and falls back to the repository releases page (Task 28)', () => {
+    const defaultReleaseUrl = 'https://github.com/Django9944/antigravity-theme/releases/latest';
+    const openCalls: unknown[][] = [];
+    const win = createWindow((w) => {
+      w.document.body.innerHTML =
+        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.localStorage.setItem(
+        'ag_custom_theme_update_cache_v1',
+        JSON.stringify({
+          checkedAt: Date.now(),
+          localVersion: ROOT_MANIFEST.version,
+          tag: 'v9.9.9',
+          url: 'javascript:alert(1)',
+          hasUpdate: true,
+        }),
+      );
+      Object.defineProperty(w, 'open', {
+        configurable: true,
+        writable: true,
+        value: (...args: unknown[]) => {
+          openCalls.push(args);
+          return null;
+        },
+      });
+    });
+
+    win.eval(RUNTIME_JS);
+
+    const banner = win.document.getElementById('antigravity-theme-update-banner') as unknown as {
+      dataset: { releaseUrl?: string };
+      click(): void;
+    };
+
+    expect(banner.dataset.releaseUrl).toBe(defaultReleaseUrl);
+    banner.click();
+    expect(openCalls[0]).toEqual([defaultReleaseUrl, '_blank', 'noopener,noreferrer']);
+
+    for (const tampered of [
+      'https://evil.example/phish',
+      'https://github.com/other/repo/releases/tag/v1.0.0',
+      'https://github.com/Django9944/antigravity-theme/releases-evil',
+    ]) {
+      banner.dataset.releaseUrl = tampered;
+      banner.click();
+      expect(openCalls[openCalls.length - 1]).toEqual([defaultReleaseUrl, '_blank', 'noopener,noreferrer']);
+    }
+
+    const validReleaseUrl = 'https://github.com/Django9944/antigravity-theme/releases/tag/v9.9.9';
+    banner.dataset.releaseUrl = validReleaseUrl;
+    banner.click();
+    expect(openCalls[openCalls.length - 1]).toEqual([validReleaseUrl, '_blank', 'noopener,noreferrer']);
+  });
 });
