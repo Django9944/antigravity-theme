@@ -274,6 +274,33 @@ function Register-AutoHealScheduledTask {
 }
 #endregion AutoHealTaskRegistration
 
+#region UpdatePermissionHelpers
+# Self-contained: walks up to the nearest existing ancestor dir and verifies real file creation before downloading.
+function Test-DirectoryWritable {
+    param([Parameter(Mandatory = $true)][string]$DirPath)
+    $probeDir = $DirPath
+    while ($probeDir -and -not (Test-Path -LiteralPath $probeDir -PathType Container)) {
+        $parent = Split-Path -Parent $probeDir
+        if (-not $parent -or ($parent -eq $probeDir)) {
+            $probeDir = $null
+            break
+        }
+        $probeDir = $parent
+    }
+    if (-not $probeDir) { return $false }
+    $probeFile = Join-Path $probeDir ('.agt-write-probe-' + [System.Guid]::NewGuid().ToString('N'))
+    try {
+        $stream = [System.IO.File]::Open($probeFile, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        $stream.Dispose()
+        Remove-Item -LiteralPath $probeFile -Force -ErrorAction SilentlyContinue
+        return $true
+    } catch {
+        if (Test-Path -LiteralPath $probeFile) { Remove-Item -LiteralPath $probeFile -Force -ErrorAction SilentlyContinue }
+        return $false
+    }
+}
+#endregion UpdatePermissionHelpers
+
 if (-not (Test-Path -LiteralPath $ManifestPath)) {
     Die "缺少清单文件 manifest.json —— 请在完整的主题包目录内运行本脚本。"
 }
@@ -1125,6 +1152,15 @@ if ($Update) {
         Write-Host "`n本次版本更新描述 ($chkRemoteTag)：" -ForegroundColor Yellow
         Write-Host ($chkSummaryLines -join "`n") -ForegroundColor Gray
         Write-Host ""
+    }
+
+    $dirsToCheck = @($ScriptDir) + @($ThemeDirs)
+    if ($EngineOpsAllowed) { $dirsToCheck += $EngineDir }
+    foreach ($d in $dirsToCheck) {
+        if (-not (Test-DirectoryWritable -DirPath $d)) {
+            Write-Host "[X] 目标目录不可写，无法执行在线更新（已终止，未开始下载）：$d" -ForegroundColor Red
+            exit 3
+        }
     }
 
     Info "发现新版本 $chkRemoteTag，正在下载并校验签名与 SHA256SUMS.txt..."
