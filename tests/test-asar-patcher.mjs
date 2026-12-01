@@ -36,6 +36,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const PATCHER = path.join(ROOT, 'core', 'asar-patcher.js');
+const PY_PATCHER = path.join(ROOT, 'core', 'asar_patcher.py');
+const HOOK_BODY_PATH = path.join(ROOT, 'core', 'hook-body.js');
 const UPDATER = path.join(ROOT, 'core', 'updater.js');
 const MANIFEST_PATH = path.join(ROOT, 'manifest.json');
 
@@ -139,14 +141,6 @@ function python3Available() {
     return !res.error && res.status === 0;
 }
 
-function extractPythonEngine(destPath) {
-    const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
-    const pyMatch = shText.match(/<<'PY_EOF'\r?\n([\s\S]*?)\r?\nPY_EOF/);
-    assert.ok(pyMatch, 'install.sh must contain Python fallback block');
-    fs.writeFileSync(destPath, pyMatch[1], 'utf8');
-    return destPath;
-}
-
 function writeFakeInfoPlist(appDir, shortVersion) {
     fs.mkdirSync(path.join(appDir, 'Contents'), { recursive: true });
     fs.writeFileSync(
@@ -184,7 +178,7 @@ function assertStockBackupMetadata(metaPath, stockBuf, expectedHostVersion) {
 // HEAL-01..04 / WIN-03 fixtures: the stable engine directory, auto-heal agents and the result log.
 const LAUNCH_AGENT_LABEL = 'com.django9944.antigravity-theme.autoheal';
 const LEGACY_LAUNCH_AGENT_LABEL = 'com.django9944.antigravity-custom-themes.autoheal';
-const ENGINE_SHARED_FILES = ['manifest.json', 'core/asar-patcher.js', 'core/updater.js', 'core/package.json', 'dist/runtime/current.css', 'dist/runtime/current.js'];
+const ENGINE_SHARED_FILES = ['manifest.json', 'core/asar-patcher.js', 'core/hook-body.js', 'core/updater.js', 'core/package.json', 'dist/runtime/current.css', 'dist/runtime/current.js'];
 const AUTOHEAL_RESULT_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}([+-]\d{2}:\d{2})) (OK|HEALED|DEFERRED|ANCHOR_MISSING|PERMISSION_DENIED|ERROR) host=(\S+) hook=(\S+) theme=(\S+)$/;
 const INSPECT_ATTEMPT_RE = /inspect [1-3]\/3/g;
 
@@ -218,7 +212,10 @@ function assertAutoHealResults(logPath, expected) {
 
 /** The engine dir holds byte-identical copies of the running bundle and the swap leaves no temp siblings. */
 function assertEngineDir(engineDir, installScript) {
-    for (const rel of [installScript, ...ENGINE_SHARED_FILES]) {
+    const files = installScript === 'install.sh'
+        ? [installScript, 'core/asar_patcher.py', ...ENGINE_SHARED_FILES]
+        : [installScript, ...ENGINE_SHARED_FILES];
+    for (const rel of files) {
         const copy = path.join(engineDir, ...rel.split('/'));
         assert.ok(fs.existsSync(copy), `engine dir must contain ${rel}`);
         assert.equal(sha256(fs.readFileSync(copy)), sha256(fs.readFileSync(path.join(ROOT, ...rel.split('/')))), `engine copy of ${rel} must match the bundle`);
@@ -355,6 +352,7 @@ try {
         for (const rel of [
             path.join('dist', 'runtime', 'current.js'),
             path.join('core', 'asar-patcher.js'),
+            path.join('core', 'hook-body.js'),
             path.join('core', 'updater.js'),
             path.join('scripts', 'check-host-compat.mjs'),
             path.join('scripts', 'check-antigravity-upstream.mjs'),
@@ -967,10 +965,9 @@ try {
             console.log('[SKIP] python3 unavailable: Python fallback inspect --json parity');
             return;
         }
-        const pyScript = extractPythonEngine(path.join(tmpDir, 'ij-fallback.py'));
         // Windows text-mode stdout turns \n into \r\n; the Python engine only ever runs from install.sh on macOS.
         const normalizeEol = (s) => (process.platform === 'win32' ? s.replace(/\r\n/g, '\n') : s);
-        const runPy = (args) => spawnSync('python3', [pyScript, MANIFEST_PATH, ...args], { encoding: 'utf8' });
+        const runPy = (args) => spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, ...args], { encoding: 'utf8' });
         for (const fx of fixtures) {
             const js = jsOutputs.get(fx.name);
             const pyPlain = runPy(['inspect', fx.file]);
@@ -1454,6 +1451,8 @@ try {
             fs.mkdirSync(updStageRuntime, { recursive: true });
             fs.copyFileSync(path.join(ROOT, 'install.sh'), path.join(updPkg, 'install.sh'));
             fs.copyFileSync(path.join(ROOT, 'core', 'asar-patcher.js'), path.join(updCore, 'asar-patcher.js'));
+            fs.copyFileSync(path.join(ROOT, 'core', 'asar_patcher.py'), path.join(updCore, 'asar_patcher.py'));
+            fs.copyFileSync(path.join(ROOT, 'core', 'hook-body.js'), path.join(updCore, 'hook-body.js'));
             fs.copyFileSync(path.join(ROOT, 'core', 'package.json'), path.join(updCore, 'package.json'));
             fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.css'), path.join(updRuntime, 'current.css'));
             fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.js'), path.join(updRuntime, 'current.js'));
@@ -1592,25 +1591,26 @@ try {
             assert.ok(shText.includes('${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}'), 'install.sh must guard empty ORIG_ARGS for macOS Bash 3.2');
 
             // F19: Python fallback matches JS patcher lifecycle, bounds checks, and read-back verify
-            const pyMatch = shText.match(/<<'PY_EOF'\r?\n([\s\S]*?)\r?\nPY_EOF/);
-            assert.ok(pyMatch, 'install.sh must contain Python fallback block');
-            const pyScriptPath = path.join(tmpDir, 'fallback.py');
-            fs.writeFileSync(pyScriptPath, pyMatch[1], 'utf8');
-            const pyClean = path.join(tmpDir, 'py-clean.asar');
-            const pyPatched = path.join(tmpDir, 'py-patched.asar');
-            const pyStripped = path.join(tmpDir, 'py-stripped.asar');
-            fs.writeFileSync(pyClean, stockBuf);
+            assert.ok(!shText.includes("<<'PY_EOF'"), 'install.sh must delegate Python fallback to core/asar_patcher.py');
+            assert.ok(fs.existsSync(PY_PATCHER), 'core/asar_patcher.py must exist');
+            if (!python3Available()) {
+                console.log('[SKIP] python3 unavailable: F19 Python lifecycle check');
+            } else {
+                const pyClean = path.join(tmpDir, 'py-clean.asar');
+                const pyPatched = path.join(tmpDir, 'py-patched.asar');
+                const pyStripped = path.join(tmpDir, 'py-stripped.asar');
+                fs.writeFileSync(pyClean, stockBuf);
 
-            let pyRes = spawnSync('python3', [pyScriptPath, MANIFEST_PATH, 'inspect', pyClean], { encoding: 'utf8' });
-            if (pyRes.status === 0) {
+                let pyRes = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inspect', pyClean], { encoding: 'utf8' });
+                assert.equal(pyRes.status, 0, `Python inspect failed: ${pyRes.stderr}`);
                 assert.equal(pyRes.stdout.trim(), 'CLEAN');
-                pyRes = spawnSync('python3', [pyScriptPath, MANIFEST_PATH, 'inject', pyClean, pyPatched], { encoding: 'utf8' });
+                pyRes = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inject', pyClean, pyPatched], { encoding: 'utf8' });
                 assert.equal(pyRes.status, 0, pyRes.stderr);
-                assert.equal(spawnSync('python3', [pyScriptPath, MANIFEST_PATH, 'verify-patched', pyPatched], { encoding: 'utf8' }).status, 0);
-                const pyDoc = spawnSync('python3', [pyScriptPath, MANIFEST_PATH, 'doctor', pyPatched], { encoding: 'utf8' });
+                assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'verify-patched', pyPatched], { encoding: 'utf8' }).status, 0);
+                const pyDoc = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'doctor', pyPatched], { encoding: 'utf8' });
                 assert.equal(pyDoc.status, 0, pyDoc.stderr);
                 assert.ok(pyDoc.stdout.includes('Bounds OK      : True'));
-                pyRes = spawnSync('python3', [pyScriptPath, MANIFEST_PATH, 'strip', pyPatched, pyStripped], { encoding: 'utf8' });
+                pyRes = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'strip', pyPatched, pyStripped], { encoding: 'utf8' });
                 assert.equal(pyRes.status, 0, pyRes.stderr);
                 assert.equal(sha256(fs.readFileSync(pyStripped)), sha256(stockBuf));
             }
@@ -2211,14 +2211,12 @@ try {
         assert.ok(gitAttributes.includes('*.ps1 text eol=lf'), '.gitattributes must protect *.ps1 LF');
 
         const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
-        const pyMatch = shText.match(/<<'PY_EOF'\r?\n([\s\S]*?)\r?\nPY_EOF/);
-        assert.ok(pyMatch, 'install.sh must contain Python fallback block');
+        assert.ok(!shText.includes("<<'PY_EOF'"), 'install.sh must not inline Python engine');
+        assert.ok(fs.existsSync(PY_PATCHER), 'core/asar_patcher.py must exist');
 
-        const pyCheck = spawnSync('python3', ['--version'], { encoding: 'utf8' });
-        if (pyCheck.status === 0) {
-            const pyScriptPath = path.join(tmpDir, 'b3-fallback.py');
-            fs.writeFileSync(pyScriptPath, pyMatch[1], 'utf8');
-
+        if (!python3Available()) {
+            console.log('[SKIP] python3 unavailable: Batch 3 Python parity and FuseBlocked checks');
+        } else {
             const stockCode = 'function openHub(win, url) {\n    void loadHubWindowUrl(win, url, { skipBootstrapMint });\n    return win;\n}\n';
             const stockBuf = createSyntheticAsar(stockCode);
             const stockPath = path.join(tmpDir, 'b3-stock.asar');
@@ -2227,7 +2225,7 @@ try {
             fs.writeFileSync(stockPath, stockBuf);
 
             assert.equal(runPatcher(['inject', stockPath, jsPatched]).status, 0);
-            const pyInj = spawnSync('python3', [pyScriptPath, MANIFEST_PATH, 'inject', stockPath, pyPatched], { encoding: 'utf8' });
+            const pyInj = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inject', stockPath, pyPatched], { encoding: 'utf8' });
             assert.equal(pyInj.status, 0, pyInj.stderr);
 
             const readUtils = (asarFile) => {
@@ -2265,11 +2263,11 @@ try {
                 'utf8'
             );
 
-            const pyDoc = spawnSync('python3', [pyScriptPath, MANIFEST_PATH, 'doctor', blockedAsar], { encoding: 'utf8' });
+            const pyDoc = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'doctor', blockedAsar], { encoding: 'utf8' });
             assert.equal(pyDoc.status, 2, 'Python fallback doctor must exit 2 when Fuse is enabled');
             assert.ok(pyDoc.stdout.includes('Enabled (BLOCKED)'), pyDoc.stdout);
 
-            const pyRefused = spawnSync('python3', [pyScriptPath, MANIFEST_PATH, 'inject', blockedAsar, path.join(tmpDir, 'b3-refused.asar')], { encoding: 'utf8' });
+            const pyRefused = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inject', blockedAsar, path.join(tmpDir, 'b3-refused.asar')], { encoding: 'utf8' });
             assert.notEqual(pyRefused.status, 0, 'Python fallback inject must refuse when Fuse is enabled');
             assert.ok(pyRefused.stderr.includes('EnableEmbeddedAsarIntegrityValidation'), pyRefused.stderr);
         }
@@ -2758,6 +2756,197 @@ try {
                 assert.notEqual(res.status, 0, `${label} ${args[0]} must exit non-zero`);
             }
             assert.equal(sha256(fs.readFileSync(p)), before, `${label} must remain unmodified`);
+        }
+    });
+
+    test('core/asar-patcher.js exports pure helpers cleanly, loads shared core/hook-body.js without hardcoded marker defaults, and preserves exact HOOK_BLOCK bytes', () => {
+        assert.ok(fs.existsSync(HOOK_BODY_PATH), 'core/hook-body.js must exist');
+        assert.ok(fs.existsSync(PY_PATCHER), 'core/asar_patcher.py must exist');
+
+        const patcherSrc = fs.readFileSync(PATCHER, 'utf8');
+        assert.ok(!patcherSrc.includes('/* === Antigravity Custom Theme Hook'), 'asar-patcher.js must not hardcode hook marker fallbacks');
+        assert.ok(!patcherSrc.includes('custom-theme injection hook'), 'asar-patcher.js must not hardcode legacy marker fallbacks');
+
+        const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+        assert.ok(!shText.includes("<<'PY_EOF'"), 'install.sh must not inline Python fallback script');
+        assert.ok(shText.includes('xcode-select -p'), 'install.sh must check xcode-select -p before using /usr/bin/python3 on macOS');
+
+        const patcher = require(PATCHER);
+        for (const fn of ['loadManifest', 'loadHookBody', 'buildHookBlock', 'getEngineConfig', 'findAnchor', 'stripHooksFromText', 'parseAsar', 'verifyNodeIntegrity', 'verifyAllBounds', 'writeRebuiltAsar', 'inspectHostFuses', 'runCli', 'main']) {
+            assert.equal(typeof patcher[fn], 'function', `core/asar-patcher.js must export ${fn}`);
+        }
+
+        const manifest = patcher.loadManifest(MANIFEST_PATH);
+        const hookBody = patcher.loadHookBody(HOOK_BODY_PATH);
+        const hookBlock = patcher.buildHookBlock(manifest, hookBody);
+        assert.equal(Buffer.byteLength(hookBlock, 'utf8'), 2953, 'HOOK_BLOCK length must remain identical');
+        assert.equal(
+            sha256(Buffer.from(hookBlock, 'utf8')),
+            'f3e85e13dcf2f967c91d10b42b72f8dd798b56147bc16dfecb674697b89ddf6a',
+            'HOOK_BLOCK must remain byte-for-byte identical across the refactor'
+        );
+    });
+
+    test('JS and Python ASAR engines match byte-for-byte across 200 seeded utils.js variants and malformed ASAR fixtures', () => {
+        if (!python3Available()) {
+            console.log('[SKIP] python3 unavailable: JS/Python 200-seed parity suite');
+            return;
+        }
+        const patcher = require(PATCHER);
+        const normalizeEol = (s) => (process.platform === 'win32' ? s.replace(/\r\n/g, '\n') : s);
+
+        // 1) Corrupted / malformed ASAR headers & bounds via real CLI processes
+        const corruptDir = fs.mkdtempSync(path.join(tmpDir, 'parity-corrupt-'));
+        const corruptCases = [
+            ['truncated-8b', Buffer.alloc(8, 0)],
+            ['bad-magic-u0', (() => { const b = Buffer.alloc(32, 0); b.writeUInt32LE(99, 0); return b; })()],
+            ['zero-json-len', (() => { const b = Buffer.alloc(32, 0); b.writeUInt32LE(4, 0); return b; })()],
+            ['oversized-header', (() => { const b = Buffer.alloc(32, 0); b.writeUInt32LE(4, 0); b.writeUInt32LE(99999, 4); b.writeUInt32LE(99995, 8); b.writeUInt32LE(50, 12); return b; })()],
+            ['corrupt-json', (() => { const j = Buffer.from('{bad json'); const b = Buffer.alloc(16 + j.length); b.writeUInt32LE(4, 0); b.writeUInt32LE(8 + j.length, 4); b.writeUInt32LE(4 + j.length, 8); b.writeUInt32LE(j.length, 12); j.copy(b, 16); return b; })()],
+            ['missing-utils', (() => { const j = Buffer.from(JSON.stringify({ files: { 'package.json': { size: 2, offset: '0' } } })); const b = Buffer.alloc(16 + j.length + 2); b.writeUInt32LE(4, 0); b.writeUInt32LE(8 + j.length, 4); b.writeUInt32LE(4 + j.length, 8); b.writeUInt32LE(j.length, 12); j.copy(b, 16); Buffer.from('{}').copy(b, 16 + j.length); return b; })()],
+            ['oob-utils', (() => { const j = Buffer.from(JSON.stringify({ files: { dist: { files: { 'utils.js': { size: 9999, offset: '5000' } } } } })); const b = Buffer.alloc(16 + j.length); b.writeUInt32LE(4, 0); b.writeUInt32LE(8 + j.length, 4); b.writeUInt32LE(4 + j.length, 8); b.writeUInt32LE(j.length, 12); j.copy(b, 16); return b; })()]
+        ];
+        for (const [label, buf] of corruptCases) {
+            const target = path.join(corruptDir, `${label}.asar`);
+            fs.writeFileSync(target, buf);
+            for (const sub of [['inspect'], ['inspect', '--json'], ['verify-patched'], ['verify-clean'], ['inject', path.join(corruptDir, `${label}.js.inj`)], ['strip', path.join(corruptDir, `${label}.js.str`)]]) {
+                const jsArgs = sub;
+                const pyArgs = sub.length === 2 && !sub[1].startsWith('--')
+                    ? [sub[0], target, `${sub[1]}.py`]
+                    : sub.length === 2
+                        ? [sub[0], target, sub[1]]
+                        : [sub[0], target];
+                const jsFixed = sub.length === 2 && !sub[1].startsWith('--') ? [sub[0], target, sub[1]] : [sub[0], target, ...(sub[1] ? [sub[1]] : [])];
+                const jsRes = runPatcher(jsFixed);
+                const pyRes = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, ...pyArgs], { encoding: 'utf8' });
+                assert.equal(pyRes.status, jsRes.status, `${label} ${jsArgs.join(' ')}: exit mismatch js=${jsRes.status} py=${pyRes.status}`);
+                assert.notEqual(jsRes.status, 0, `${label} ${jsArgs.join(' ')} must exit non-zero`);
+                assert.equal(normalizeEol(pyRes.stdout), jsRes.stdout, `${label} ${jsArgs.join(' ')}: stdout mismatch`);
+            }
+        }
+
+        // 2) 200 seeded utils.js variants across all 6 core operations
+        let seed = 20261201;
+        const nextRand = () => {
+            seed = (seed + 0x6d2b79f5) | 0;
+            let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+        const pick = (arr) => arr[Math.floor(nextRand() * arr.length)];
+        const anchors = [
+            'void loadHubWindowUrl(win, url, { skipBootstrapMint });',
+            'void win.loadURL(url);',
+            'void loadHubWindowUrl(win, nextUrl, { extra: "$&" });',
+            'void win.loadURL(buildUrl(target, "$$"));',
+            '// anchor absent in this build'
+        ];
+        const hooks = [
+            '',
+            '\n/* === Antigravity Custom Theme Hook v1 === */\nconsole.log("v1");\n/* === End Antigravity Custom Theme Hook === */',
+            `\n${INS01_MANIFEST.hookStartMarker}\nconsole.log("cur");\n${INS01_MANIFEST.hookEndMarker}`,
+            '  // === Antigravity custom-theme injection hook (start) ===\nconsole.log("leg");\n// === Antigravity custom-theme injection hook (end) ===\n'
+        ];
+        const prefixes = ['// header-a\n', '/* 中文注释 */ "use strict";\n', 'function init() { return "$&$$"; }\n'];
+        const suffixes = ['', '\n// footer\n', '\nmodule.exports = { ok: true };\n'];
+
+        const seedWork = fs.mkdtempSync(path.join(tmpDir, 'parity-200-'));
+        const manifestList = [];
+        for (let i = 0; i < 200; i++) {
+            const utilsStr = `${pick(prefixes)}function boot${i}(win, url, skipBootstrapMint) {\n    ${pick(anchors)}${pick(hooks)}\n    return ${i};\n}${pick(suffixes)}`;
+            const target = path.join(seedWork, `case-${i}.asar`);
+            fs.writeFileSync(target, createSyntheticAsar(utilsStr));
+            manifestList.push({
+                id: i,
+                target,
+                jsInj: path.join(seedWork, `case-${i}.js.inj`),
+                jsStr: path.join(seedWork, `case-${i}.js.str`),
+                pyInj: path.join(seedWork, `case-${i}.py.inj`),
+                pyStr: path.join(seedWork, `case-${i}.py.str`)
+            });
+        }
+
+        const runJsCli = (args) => {
+            let out = '';
+            let err = '';
+            const io = {
+                log: (m = '') => { out += `${String(m)}\n`; },
+                error: (m = '') => { err += `${String(m)}\n`; }
+            };
+            const code = patcher.runCli(args, io);
+            return { status: code, stdout: out, stderr: err };
+        };
+
+        const jsResults = manifestList.map((item) => {
+            const inspectPlain = runJsCli(['inspect', item.target]);
+            const inspectJson = runJsCli(['inspect', item.target, '--json']);
+            const injectRes = runJsCli(['inject', item.target, item.jsInj]);
+            const verifyPatched = fs.existsSync(item.jsInj) ? runJsCli(['verify-patched', item.jsInj]) : null;
+            const stripRes = runJsCli(['strip', item.target, item.jsStr]);
+            const verifyClean = fs.existsSync(item.jsStr) ? runJsCli(['verify-clean', item.jsStr]) : null;
+            return {
+                inspectPlain,
+                inspectJson,
+                injectRes,
+                verifyPatched,
+                stripRes,
+                verifyClean,
+                injSha: fs.existsSync(item.jsInj) ? sha256(fs.readFileSync(item.jsInj)) : null,
+                strSha: fs.existsSync(item.jsStr) ? sha256(fs.readFileSync(item.jsStr)) : null
+            };
+        });
+
+        const pyDriver = path.join(seedWork, 'run_parity.py');
+        const batchInput = path.join(seedWork, 'cases.json');
+        fs.writeFileSync(batchInput, JSON.stringify(manifestList), 'utf8');
+        fs.writeFileSync(
+            pyDriver,
+            [
+                'import importlib.util, io, json, sys, contextlib',
+                'spec = importlib.util.spec_from_file_location("asar_patcher", sys.argv[1])',
+                'mod = importlib.util.module_from_spec(spec)',
+                'spec.loader.exec_module(mod)',
+                'cases = json.load(open(sys.argv[2], "r", encoding="utf-8"))',
+                'manifest = sys.argv[3]',
+                'def call(argv):',
+                '    out, err = io.StringIO(), io.StringIO()',
+                '    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):',
+                '        code = mod.run_cli([manifest] + argv)',
+                '    return {"status": code, "stdout": out.getvalue(), "stderr": err.getvalue()}',
+                'results = []',
+                'for c in cases:',
+                '    import os, hashlib',
+                '    ip = call(["inspect", c["target"]])',
+                '    ij = call(["inspect", c["target"], "--json"])',
+                '    inj = call(["inject", c["target"], c["pyInj"]])',
+                '    vp = call(["verify-patched", c["pyInj"]]) if os.path.exists(c["pyInj"]) else None',
+                '    st = call(["strip", c["target"], c["pyStr"]])',
+                '    vc = call(["verify-clean", c["pyStr"]]) if os.path.exists(c["pyStr"]) else None',
+                '    inj_sha = hashlib.sha256(open(c["pyInj"], "rb").read()).hexdigest() if os.path.exists(c["pyInj"]) else None',
+                '    str_sha = hashlib.sha256(open(c["pyStr"], "rb").read()).hexdigest() if os.path.exists(c["pyStr"]) else None',
+                '    results.append({"inspectPlain": ip, "inspectJson": ij, "injectRes": inj, "verifyPatched": vp, "stripRes": st, "verifyClean": vc, "injSha": inj_sha, "strSha": str_sha})',
+                'sys.stdout.write(json.dumps(results))'
+            ].join('\n'),
+            'utf8'
+        );
+        const pyBatch = spawnSync('python3', [pyDriver, PY_PATCHER, batchInput, MANIFEST_PATH], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+        assert.equal(pyBatch.status, 0, `Python 200-case parity driver failed:\n${pyBatch.stderr}`);
+        const pyResults = JSON.parse(pyBatch.stdout);
+        assert.equal(pyResults.length, 200);
+
+        for (let i = 0; i < 200; i++) {
+            const j = jsResults[i];
+            const p = pyResults[i];
+            for (const stepName of ['inspectPlain', 'inspectJson', 'injectRes', 'verifyPatched', 'stripRes', 'verifyClean']) {
+                if (j[stepName] === null || p[stepName] === null) {
+                    assert.equal(p[stepName], j[stepName], `case ${i} ${stepName}: existence mismatch`);
+                } else {
+                    assert.equal(p[stepName].status, j[stepName].status, `case ${i} ${stepName}: exit code mismatch (js=${j[stepName].status}, py=${p[stepName].status}, jsErr=${j[stepName].stderr}, pyErr=${p[stepName].stderr})`);
+                    assert.equal(normalizeEol(p[stepName].stdout), j[stepName].stdout, `case ${i} ${stepName}: stdout mismatch`);
+                }
+            }
+            assert.equal(p.injSha, j.injSha, `case ${i}: injected ASAR SHA-256 mismatch between JS and Python`);
+            assert.equal(p.strSha, j.strSha, `case ${i}: stripped ASAR SHA-256 mismatch between JS and Python`);
         }
     });
 

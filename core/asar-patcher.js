@@ -1,110 +1,109 @@
 #!/usr/bin/env node
 'use strict';
 
-// Ensure Electron's built-in ASAR filesystem intercept never hijacks fs calls
-process.noAsar = true;
+// Ensure Electron's built-in ASAR filesystem intercept never hijacks fs calls when run directly
+if (require.main === module) {
+    process.noAsar = true;
+}
 
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
 const MANIFEST_PATH = path.resolve(__dirname, '..', 'manifest.json');
-
-function loadManifest() {
-    if (!fs.existsSync(MANIFEST_PATH)) {
-        throw new Error(`找不到清单文件: ${MANIFEST_PATH}`);
-    }
-    const raw = fs.readFileSync(MANIFEST_PATH, 'utf8');
-    return JSON.parse(raw);
-}
-
-const MANIFEST = loadManifest();
-const ANCHORS = Array.isArray(MANIFEST.anchors) ? MANIFEST.anchors : [];
-const ANCHOR_FALLBACK_RE = MANIFEST.anchorFallbackRegex
-    ? new RegExp(MANIFEST.anchorFallbackRegex)
-    : null;
-const HOOK_VERSION = MANIFEST.hookVersion || 'v2';
-const HOOK_START = MANIFEST.hookStartMarker || `/* === Antigravity Custom Theme Hook ${HOOK_VERSION} === */`;
-const HOOK_END = MANIFEST.hookEndMarker || '/* === End Antigravity Custom Theme Hook === */';
-const LEGACY_MARKER = MANIFEST.legacyMarker || 'custom-theme injection hook';
-const CURRENT_PATCH_STATUS = `PATCHED_${String(HOOK_VERSION).toUpperCase()}`;
-const OUTDATED_HOOK_RE = /\/\* === Antigravity Custom Theme Hook v\d+ === \*\//;
+const HOOK_BODY_PATH = path.resolve(__dirname, 'hook-body.js');
 const FUSE_SENTINEL_BUF = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii');
 
-const HOOK_BLOCK = `
-${HOOK_START}
-try {
-    const path_ = require('path');
-    const fs_ = require('fs');
-    const _ctCandidates = [
-        path_.join(process.resourcesPath || '', 'custom-theme'),
-        (typeof electron_1 !== 'undefined' && electron_1.app && typeof electron_1.app.getPath === 'function')
-            ? path_.join(electron_1.app.getPath('userData'), 'custom-theme') : '',
-        path_.join(process.env.HOME || '', 'Library', 'Application Support', 'Antigravity', 'custom-theme'),
-        path_.join(process.env.APPDATA || '', 'Antigravity', 'custom-theme')
-    ].filter(Boolean);
-    const _ctFileCache = Object.create(null);
-    const _ctRead = (name) => {
-        for (const _d of _ctCandidates) {
-            try {
-                const _f = path_.join(_d, name);
-                const _st = fs_.statSync(_f);
-                const _prev = _ctFileCache[name];
-                if (_prev && _prev.path === _f && _prev.mtimeMs === _st.mtimeMs && _prev.size === _st.size) {
-                    return _prev.content;
-                }
-                const _content = fs_.readFileSync(_f, 'utf8');
-                _ctFileCache[name] = { path: _f, mtimeMs: _st.mtimeMs, size: _st.size, content: _content };
-                return _content;
-            } catch (e) {}
-        }
-        delete _ctFileCache[name];
-        return null;
-    };
-    let _ctNavSeq = 1;
-    let _ctInjectedNav = 0;
-    let _ctCssKey = null;
-    const _ctInject = () => {
-        try {
-            if (win.isDestroyed?.() || win.webContents?.isDestroyed?.()) return;
-            if (_ctInjectedNav === _ctNavSeq) return;
-            _ctInjectedNav = _ctNavSeq;
-            const _nav = _ctNavSeq;
-            const _css = _ctRead('current.css');
-            if (_css && _css.trim()) {
-                const _oldKey = _ctCssKey;
-                _ctCssKey = null;
-                if (_oldKey && typeof win.webContents.removeInsertedCSS === 'function') {
-                    win.webContents.removeInsertedCSS(_oldKey).catch(() => {});
-                }
-                win.webContents.insertCSS(_css).then((k) => {
-                    if (_ctNavSeq === _nav) _ctCssKey = k;
-                }).catch(() => {});
-            }
-            const _js = _ctRead('current.js');
-            if (_js && _js.trim()) win.webContents.executeJavaScript(_js, true).catch(() => {});
-        } catch (e) {}
-    };
-    win.webContents.on('did-start-navigation', (ev, _u, inPlace, isMain) => {
-        const _isMain = (ev && typeof ev === 'object' && 'isMainFrame' in ev) ? ev.isMainFrame : isMain;
-        const _isInPlace = (ev && typeof ev === 'object' && 'isInPlace' in ev) ? ev.isInPlace : inPlace;
-        if (_isMain !== false && !_isInPlace) {
-            _ctNavSeq++;
-            _ctInjectedNav = 0;
-            _ctCssKey = null;
-        }
-    });
-    win.webContents.on('dom-ready', _ctInject);
-} catch (e) {}
-${HOOK_END}`;
+function escapeRegExp(text) {
+    return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
-function findAnchor(text) {
+function loadManifest(manifestPath = MANIFEST_PATH) {
+    if (!fs.existsSync(manifestPath)) {
+        throw new Error(`找不到清单文件: ${manifestPath}`);
+    }
+    const raw = fs.readFileSync(manifestPath, 'utf8');
+    const manifest = JSON.parse(raw);
+    for (const key of ['hookVersion', 'hookStartMarker', 'hookEndMarker', 'legacyMarker']) {
+        if (typeof manifest[key] !== 'string' || !manifest[key].trim()) {
+            throw new Error(`清单文件缺少必要字段: ${key}`);
+        }
+    }
+    if (!Array.isArray(manifest.anchors)) {
+        throw new Error('清单文件缺少必要字段: anchors');
+    }
+    return manifest;
+}
+
+function loadHookBody(hookBodyPath = HOOK_BODY_PATH) {
+    if (!fs.existsSync(hookBodyPath)) {
+        throw new Error(`找不到 Hook 模板文件: ${hookBodyPath}`);
+    }
+    return fs.readFileSync(hookBodyPath, 'utf8').replace(/\r\n/g, '\n').trimEnd();
+}
+
+function buildHookBlock(manifest, hookBody) {
+    const normalizedBody = String(hookBody).replace(/\r\n/g, '\n').trimEnd();
+    return `\n${manifest.hookStartMarker}\n${normalizedBody}\n${manifest.hookEndMarker}`;
+}
+
+function buildHookPatterns(manifest) {
+    const startEsc = escapeRegExp(manifest.hookStartMarker);
+    const verEsc = escapeRegExp(manifest.hookVersion);
+    const endEsc = escapeRegExp(manifest.hookEndMarker);
+    const legacyEsc = escapeRegExp(manifest.legacyMarker);
+    const startAnyVer = verEsc && startEsc.includes(verEsc)
+        ? startEsc.replace(verEsc, 'v\\d+')
+        : startEsc;
+    return {
+        outdatedHookRe: new RegExp(startAnyVer),
+        blockLeadingNewlineRe: new RegExp(`\\r?\\n${startAnyVer}[\\s\\S]*?${endEsc}`, 'g'),
+        blockTrailingNewlineRe: new RegExp(`${startAnyVer}[\\s\\S]*?${endEsc}\\r?\\n?`, 'g'),
+        legacyBlockRe: new RegExp(
+            `[ \\t]*// === Antigravity ${legacyEsc}(?: v\\d+)? \\(start\\) ===[\\s\\S]*?// === Antigravity ${legacyEsc}(?: v\\d+)? \\(end\\) ===\\r?\\n?`,
+            'g'
+        )
+    };
+}
+
+let cachedConfigKey = null;
+let cachedConfigValue = null;
+
+function getEngineConfig(manifestPath = MANIFEST_PATH, hookBodyPath = HOOK_BODY_PATH) {
+    const resolvedManifest = path.resolve(manifestPath);
+    const resolvedBody = path.resolve(hookBodyPath);
+    const cacheKey = `${resolvedManifest}\0${resolvedBody}`;
+    if (cachedConfigKey === cacheKey && cachedConfigValue) {
+        return cachedConfigValue;
+    }
+    const manifest = loadManifest(resolvedManifest);
+    const hookBody = loadHookBody(resolvedBody);
+    const patterns = buildHookPatterns(manifest);
+    const cfg = {
+        manifest,
+        hookBody,
+        hookBlock: buildHookBlock(manifest, hookBody),
+        anchors: manifest.anchors,
+        anchorFallbackRe: manifest.anchorFallbackRegex ? new RegExp(manifest.anchorFallbackRegex) : null,
+        hookVersion: manifest.hookVersion,
+        hookStartMarker: manifest.hookStartMarker,
+        hookEndMarker: manifest.hookEndMarker,
+        legacyMarker: manifest.legacyMarker,
+        currentPatchStatus: `PATCHED_${String(manifest.hookVersion).toUpperCase()}`,
+        ...patterns
+    };
+    cachedConfigKey = cacheKey;
+    cachedConfigValue = cfg;
+    return cfg;
+}
+
+function findAnchor(text, cfg = getEngineConfig()) {
     if (!text) return null;
-    for (const candidate of ANCHORS) {
+    for (const candidate of cfg.anchors) {
         if (text.includes(candidate)) return candidate;
     }
-    if (ANCHOR_FALLBACK_RE) {
-        const match = text.match(ANCHOR_FALLBACK_RE);
+    if (cfg.anchorFallbackRe) {
+        const match = text.match(cfg.anchorFallbackRe);
         if (match) return match[0];
     }
     return null;
@@ -118,11 +117,11 @@ function collectUtilsEntries(root) {
         }
         for (const [name, child] of Object.entries(node.files)) {
             if (!child || typeof child !== 'object') continue;
-            const nextPath = relPath ? `${relPath}/${name}` : name;
+            const nextRel = relPath ? `${relPath}/${name}` : name;
             if (child.files) {
-                walk(child, nextPath);
+                walk(child, nextRel);
             } else if (name === 'utils.js' && child.offset !== undefined && child.size !== undefined) {
-                entries.push({ relPath: nextPath, node: child });
+                entries.push({ relPath: nextRel, node: child });
             }
         }
     }
@@ -136,16 +135,16 @@ function collectUtilsEntries(root) {
 }
 
 function readExact(fd, length, position) {
-    const out = Buffer.allocUnsafe(length);
-    let offset = 0;
-    while (offset < length) {
-        const n = fs.readSync(fd, out, offset, length - offset, position + offset);
+    const buf = Buffer.allocUnsafe(length);
+    let totalRead = 0;
+    while (totalRead < length) {
+        const n = fs.readSync(fd, buf, totalRead, length - totalRead, position + totalRead);
         if (n <= 0) {
-            throw new Error(`读取 ASAR 数据意外到达文件末尾 (offset=${position + offset}, expected=${length})`);
+            throw new Error(`ASAR 读取越界: 期望 ${length} 字节，实际仅读取 ${totalRead} 字节`);
         }
-        offset += n;
+        totalRead += n;
     }
-    return out;
+    return buf;
 }
 
 function writeAll(fd, buf) {
@@ -196,7 +195,7 @@ function streamSha256Hex(filePath) {
     return hash.digest('hex');
 }
 
-function parseAsar(filePath) {
+function parseAsar(filePath, cfg = getEngineConfig()) {
     if (!fs.existsSync(filePath)) {
         throw new Error(`ASAR 文件不存在: ${filePath}`);
     }
@@ -227,12 +226,12 @@ function parseAsar(filePath) {
         for (const item of candidates) {
             const offset = Number(item.node.offset);
             const size = Number(item.node.size);
-            if (offset < 0 || size <= 0 || dataStart + offset + size > fileSize) {
+            if (!Number.isFinite(offset) || !Number.isFinite(size) || offset < 0 || size <= 0 || dataStart + offset + size > fileSize) {
                 continue;
             }
             const utilsBuf = readExact(fd, size, dataStart + offset);
             const content = utilsBuf.toString('utf8');
-            if (findAnchor(content) || content.includes(HOOK_START) || content.includes(LEGACY_MARKER)) {
+            if (findAnchor(content, cfg) || content.includes(cfg.hookStartMarker) || content.includes(cfg.legacyMarker)) {
                 selected = { ...item, offset, size, utilsBuf, content };
                 break;
             }
@@ -266,27 +265,18 @@ function parseAsar(filePath) {
     }
 }
 
-function stripHooksFromText(text) {
+function stripHooksFromText(text, cfg = getEngineConfig()) {
     let out = text;
-    out = out.replace(
-        /\r?\n\/\* === Antigravity Custom Theme Hook v\d+ === \*\/[\s\S]*?\/\* === End Antigravity Custom Theme Hook === \*\//g,
-        ''
-    );
-    out = out.replace(
-        /\/\* === Antigravity Custom Theme Hook v\d+ === \*\/[\s\S]*?\/\* === End Antigravity Custom Theme Hook === \*\/\r?\n?/g,
-        ''
-    );
-    out = out.replace(
-        /[ \t]*\/\/ === Antigravity custom-theme injection hook(?: v\d+)? \(start\) ===[\s\S]*?\/\/ === Antigravity custom-theme injection hook(?: v\d+)? \(end\) ===\r?\n?/g,
-        ''
-    );
+    out = out.replace(cfg.blockLeadingNewlineRe, '');
+    out = out.replace(cfg.blockTrailingNewlineRe, '');
+    out = out.replace(cfg.legacyBlockRe, '');
     return out;
 }
 
 function verifyNodeIntegrity(parsed, node) {
     const off = Number(node.offset);
     const sz = Number(node.size);
-    if (off < 0 || sz < 0 || parsed.dataStart + off + sz > parsed.fileSize) return false;
+    if (!Number.isFinite(off) || !Number.isFinite(sz) || off < 0 || sz < 0 || parsed.dataStart + off + sz > parsed.fileSize) return false;
     if (!node.integrity) return true;
     let slice = null;
     if (node === parsed.utilsNode && parsed.utilsBuf && parsed.utilsBuf.length === sz) {
@@ -318,12 +308,13 @@ function verifyAllBounds(parsed, root) {
     function walk(n) {
         if (!n || !n.files) return;
         for (const v of Object.values(n.files)) {
+            if (!v || typeof v !== 'object') continue;
             if (v.files) {
                 walk(v);
             } else if (v.offset !== undefined && v.size !== undefined) {
                 const off = Number(v.offset);
                 const sz = Number(v.size);
-                if (off < 0 || sz < 0 || parsed.dataStart + off + sz > parsed.fileSize) {
+                if (!Number.isFinite(off) || !Number.isFinite(sz) || off < 0 || sz < 0 || parsed.dataStart + off + sz > parsed.fileSize) {
                     ok = false;
                 }
             }
@@ -358,6 +349,7 @@ function writeRebuiltAsar(parsed, newUtilsStr, outputAsar) {
     function shiftOffsets(node) {
         if (!node || !node.files) return;
         for (const v of Object.values(node.files)) {
+            if (!v || typeof v !== 'object') continue;
             if (v.files) {
                 shiftOffsets(v);
             } else if (v.offset !== undefined && Number(v.offset) > oldOff) {
@@ -435,19 +427,19 @@ function readFuseWireFromBinary(binPath) {
                 if (tailRead >= 34 && tail.subarray(0, 32).equals(FUSE_SENTINEL_BUF)) {
                     const fuseVersion = tail[32];
                     const fuseCount = tail[33];
-                    const readFuseFlag = (idx) => {
+                    const readFlag = (idx) => {
                         if (idx >= fuseCount || 34 + idx >= tailRead) return null;
-                        const byteVal = tail[34 + idx];
-                        if (byteVal === 0x31) return true;
-                        if (byteVal === 0x30) return false;
+                        const b = tail[34 + idx];
+                        if (b === 0x31) return true;
+                        if (b === 0x30) return false;
                         return null;
                     };
                     return {
                         fuseVersion,
                         fuseCount,
-                        runAsNodeEnabled: readFuseFlag(0),
-                        asarIntegrityValidationEnabled: readFuseFlag(4),
-                        onlyLoadAppFromAsarEnabled: readFuseFlag(5)
+                        runAsNodeEnabled: readFlag(0),
+                        asarIntegrityValidationEnabled: readFlag(4),
+                        onlyLoadAppFromAsarEnabled: readFlag(5)
                     };
                 }
             }
@@ -464,9 +456,9 @@ function inspectHostFuses(targetAsar, parsed) {
     const absAsar = path.resolve(targetAsar);
     const resDir = path.dirname(absAsar);
     const parentDir = path.dirname(resDir);
-    const isMacBundle =
-        path.basename(resDir) === 'Resources' && path.basename(parentDir) === 'Contents';
-    const candidateBins = isMacBundle
+    const isMacBundle = path.basename(resDir) === 'Resources' && path.basename(parentDir) === 'Contents';
+
+    const candidates = isMacBundle
         ? [
               path.join(parentDir, 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'),
               path.join(parentDir, 'Frameworks', 'Electron Framework.framework', 'Electron Framework')
@@ -479,44 +471,39 @@ function inspectHostFuses(targetAsar, parsed) {
 
     let binaryPath = null;
     let wire = null;
-    for (const cand of candidateBins) {
-        try {
-            if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
-                binaryPath = cand;
-                wire = readFuseWireFromBinary(cand);
-                if (wire) break;
-            }
-        } catch {}
+    for (const c of candidates) {
+        if (fs.existsSync(c) && fs.statSync(c).isFile()) {
+            binaryPath = c;
+            wire = readFuseWireFromBinary(c);
+            if (wire) break;
+        }
     }
 
-    const actualHeaderSha256 = crypto
-        .createHash('sha256')
-        .update(parsed.headerJsonBuf)
-        .digest('hex');
-
+    const actualHeaderSha256 = crypto.createHash('sha256').update(parsed.headerJsonBuf).digest('hex');
     let plistExpectedHeaderSha256 = null;
     let plistHeaderMatch = null;
     if (isMacBundle) {
         const plistPath = path.join(parentDir, 'Info.plist');
-        try {
-            if (fs.existsSync(plistPath)) {
+        if (fs.existsSync(plistPath)) {
+            try {
                 const plistText = fs.readFileSync(plistPath, 'utf8');
                 const integrityIdx = plistText.indexOf('<key>ElectronAsarIntegrity</key>');
                 if (integrityIdx !== -1) {
-                    const asarBase = path.basename(absAsar).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                     const sub = plistText.slice(integrityIdx);
-                    const re = new RegExp(
-                        `<key>Resources/${asarBase}</key>\\s*<dict>(?:(?!</dict>)[\\s\\S])*?<key>hash</key>\\s*<string>([a-fA-F0-9]{64})</string>`,
-                        'i'
+                    const asarBase = path.basename(absAsar).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                    const m = sub.match(
+                        new RegExp(
+                            `<key>Resources/${asarBase}</key>\\s*<dict>(?:(?!</dict>)[\\s\\S])*?<key>hash</key>\\s*<string>([a-fA-F0-9]{64})</string>`,
+                            'i'
+                        )
                     );
-                    const m = sub.match(re);
                     if (m) {
                         plistExpectedHeaderSha256 = m[1].toLowerCase();
                         plistHeaderMatch = plistExpectedHeaderSha256 === actualHeaderSha256;
                     }
                 }
-            }
-        } catch {}
+            } catch {}
+        }
     }
 
     return {
@@ -533,212 +520,238 @@ function inspectHostFuses(targetAsar, parsed) {
     };
 }
 
-function main() {
-    const [action, targetAsar, outputAsar] = process.argv.slice(2);
+function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIFEST_PATH, hookBodyPath = HOOK_BODY_PATH) {
+    try {
+        const [action, targetAsar, outputAsar] = argv;
 
-    if (!action) {
-        console.error('用法: asar-patcher.js <inspect [--json]|verify-patched|verify-clean|inject|strip|doctor|meta> [args...]');
-        process.exit(1);
-    }
+        if (!action) {
+            io.error('用法: asar-patcher.js <inspect [--json]|verify-patched|verify-clean|inject|strip|doctor|meta> [args...]');
+            return 1;
+        }
 
-    if (action === 'meta') {
-        const key = targetAsar;
-        if (!key) {
-            console.log(JSON.stringify(MANIFEST, null, 2));
-            process.exit(0);
-        }
-        const val = MANIFEST[key];
-        if (val === undefined) {
-            console.error(`manifest.json 中不存在字段: ${key}`);
-            process.exit(1);
-        }
-        console.log(typeof val === 'string' ? val : JSON.stringify(val));
-        process.exit(0);
-    }
+        const cfg = getEngineConfig(manifestPath, hookBodyPath);
 
-    if (!targetAsar) {
-        console.error(`操作 ${action} 需要提供目标 app.asar 路径`);
-        process.exit(1);
-    }
+        if (action === 'meta') {
+            const key = targetAsar;
+            if (!key) {
+                io.log(JSON.stringify(cfg.manifest, null, 2));
+                return 0;
+            }
+            const val = cfg.manifest[key];
+            if (val === undefined) {
+                io.error(`manifest.json 中不存在字段: ${key}`);
+                return 1;
+            }
+            io.log(typeof val === 'string' ? val : JSON.stringify(val));
+            return 0;
+        }
 
-    const parsed = parseAsar(targetAsar);
-    const hasCurrentHook = parsed.content.includes(HOOK_START) && parsed.content.includes(HOOK_END);
-    const hasOutdatedHook = !hasCurrentHook && OUTDATED_HOOK_RE.test(parsed.content);
-    const hasLegacyHook = parsed.content.includes(LEGACY_MARKER);
-    const matchedAnchor = findAnchor(parsed.content);
-    const hasAnchor = Boolean(matchedAnchor);
-    const status = !hasAnchor
-        ? 'ANCHOR_MISSING'
-        : hasCurrentHook
-            ? CURRENT_PATCH_STATUS
-            : (hasOutdatedHook || hasLegacyHook)
-                ? 'PATCHED_LEGACY'
-                : 'CLEAN';
+        if (!targetAsar) {
+            io.error(`操作 ${action} 需要提供目标 app.asar 路径`);
+            return 1;
+        }
 
-    if (action === 'inspect') {
-        if (outputAsar === '--json') {
-            // Exit 0 whenever the archive parses; callers decide from the hook markers, not the anchor.
-            console.log(JSON.stringify({ status, hasCurrentHook, hasOutdatedHook, hasLegacyHook, hasAnchor }));
-            process.exit(0);
-        }
-        if (!hasAnchor) {
-            console.error('ANCHOR_MISSING');
-            process.exit(2);
-        }
-        if (hasCurrentHook) {
-            console.log(CURRENT_PATCH_STATUS);
-        } else if (hasOutdatedHook || hasLegacyHook) {
-            console.log('PATCHED_LEGACY');
-        } else {
-            console.log('CLEAN');
-        }
-        process.exit(0);
-    }
+        const parsed = parseAsar(targetAsar, cfg);
+        const hasCurrentHook = parsed.content.includes(cfg.hookStartMarker) && parsed.content.includes(cfg.hookEndMarker);
+        const hasOutdatedHook = !hasCurrentHook && cfg.outdatedHookRe.test(parsed.content);
+        const hasLegacyHook = parsed.content.includes(cfg.legacyMarker);
+        const matchedAnchor = findAnchor(parsed.content, cfg);
+        const hasAnchor = Boolean(matchedAnchor);
+        const status = !hasAnchor
+            ? 'ANCHOR_MISSING'
+            : hasCurrentHook
+                ? cfg.currentPatchStatus
+                : (hasOutdatedHook || hasLegacyHook)
+                    ? 'PATCHED_LEGACY'
+                    : 'CLEAN';
 
-    if (action === 'doctor') {
-        const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
-        const boundsOk = verifyAllBounds(parsed, parsed.tree);
-        const fuses = inspectHostFuses(targetAsar, parsed);
-        const report = {
-            manifestVersion: MANIFEST.version,
-            repo: MANIFEST.repo,
-            hookVersion: HOOK_VERSION,
-            platform: process.platform,
-            arch: process.arch,
-            nodeVersion: process.version,
-            asarSize: parsed.fileSize,
-            asarSha256: streamSha256Hex(targetAsar).slice(0, 16),
-            utilsPath: parsed.utilsPath,
-            utilsSize: parsed.size,
-            status,
-            matchedAnchor: matchedAnchor || null,
-            hasCurrentHook,
-            hasOutdatedHook,
-            hasLegacyHook,
-            integrityOk,
-            boundsOk,
-            fuses
-        };
-        if (outputAsar === '--json') {
-            console.log(JSON.stringify(report, null, 2));
-        } else {
-            const runAsNodeLabel =
-                fuses.runAsNodeEnabled === true
-                    ? 'Enabled'
-                    : fuses.runAsNodeEnabled === false
-                        ? 'Disabled'
-                        : 'Unavailable';
-            const fuseLabel =
-                fuses.asarIntegrityValidationEnabled === true
-                    ? 'Enabled (BLOCKED)'
-                    : fuses.asarIntegrityValidationEnabled === false
-                        ? 'Disabled (safe)'
-                        : 'Unavailable';
-            const plistLabel =
-                fuses.plistHeaderMatch === true
-                    ? 'Match'
-                    : fuses.plistHeaderMatch === false
-                        ? 'Mismatch'
-                        : 'N/A';
-            console.log('--- Antigravity Theme Doctor ---');
-            console.log(`Theme Version  : ${report.manifestVersion} (${report.repo})`);
-            console.log(`Platform       : ${report.platform}/${report.arch} (Node ${report.nodeVersion})`);
-            console.log(`ASAR Size      : ${report.asarSize} bytes (sha256:${report.asarSha256}...)`);
-            console.log(`Utils Entry    : ${report.utilsPath} (${report.utilsSize} bytes)`);
-            console.log(`Patch Status   : ${report.status}`);
-            console.log(`Matched Anchor : ${report.matchedAnchor || '<NONE>'}`);
-            console.log(`Integrity OK   : ${report.integrityOk}`);
-            console.log(`Bounds OK      : ${report.boundsOk}`);
-            console.log(`Fuse RunAsNode : ${runAsNodeLabel}`);
-            console.log(`Fuse Integrity : ${fuseLabel}`);
-            console.log(`Plist Hash     : ${plistLabel}`);
-            console.log('--------------------------------');
+        if (action === 'inspect') {
+            if (outputAsar === '--json') {
+                // Exit 0 whenever the archive parses; callers decide from the hook markers, not the anchor.
+                io.log(JSON.stringify({ status, hasCurrentHook, hasOutdatedHook, hasLegacyHook, hasAnchor }));
+                return 0;
+            }
+            if (!hasAnchor) {
+                io.error('ANCHOR_MISSING');
+                return 2;
+            }
+            if (hasCurrentHook) {
+                io.log(cfg.currentPatchStatus);
+            } else if (hasOutdatedHook || hasLegacyHook) {
+                io.log('PATCHED_LEGACY');
+            } else {
+                io.log('CLEAN');
+            }
+            return 0;
         }
-        const fuseSafe = fuses.asarIntegrityValidationEnabled !== true;
-        process.exit(hasAnchor && integrityOk && boundsOk && fuseSafe ? 0 : 2);
-    }
 
-    if (action === 'verify-patched') {
-        const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
-        const boundsOk = verifyAllBounds(parsed, parsed.tree);
-        const hasCandidates =
-            parsed.content.includes('_ctCandidates') &&
-            parsed.content.includes("require('path')") &&
-            parsed.content.includes("app.getPath('userData')");
-        if (hasCurrentHook && hasAnchor && hasCandidates && integrityOk && boundsOk) {
-            console.log('VERIFY_OK');
-            process.exit(0);
+        if (action === 'doctor') {
+            const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
+            const boundsOk = verifyAllBounds(parsed, parsed.tree);
+            const fuses = inspectHostFuses(targetAsar, parsed);
+            const report = {
+                manifestVersion: cfg.manifest.version,
+                repo: cfg.manifest.repo,
+                hookVersion: cfg.hookVersion,
+                platform: process.platform,
+                arch: process.arch,
+                nodeVersion: process.version,
+                asarSize: parsed.fileSize,
+                asarSha256: streamSha256Hex(targetAsar).slice(0, 16),
+                utilsPath: parsed.utilsPath,
+                utilsSize: parsed.size,
+                status,
+                matchedAnchor: matchedAnchor || null,
+                hasCurrentHook,
+                hasOutdatedHook,
+                hasLegacyHook,
+                integrityOk,
+                boundsOk,
+                fuses
+            };
+            if (outputAsar === '--json') {
+                io.log(JSON.stringify(report, null, 2));
+            } else {
+                const runAsNodeLabel =
+                    fuses.runAsNodeEnabled === true
+                        ? 'Enabled'
+                        : fuses.runAsNodeEnabled === false
+                            ? 'Disabled'
+                            : 'Unavailable';
+                const fuseLabel =
+                    fuses.asarIntegrityValidationEnabled === true
+                        ? 'Enabled (BLOCKED)'
+                        : fuses.asarIntegrityValidationEnabled === false
+                            ? 'Disabled (safe)'
+                            : 'Unavailable';
+                const plistLabel =
+                    fuses.plistHeaderMatch === true
+                        ? 'Match'
+                        : fuses.plistHeaderMatch === false
+                            ? 'Mismatch'
+                            : 'N/A';
+                io.log('--- Antigravity Theme Doctor ---');
+                io.log(`Theme Version  : ${report.manifestVersion} (${report.repo})`);
+                io.log(`Platform       : ${report.platform}/${report.arch} (Node ${report.nodeVersion})`);
+                io.log(`ASAR Size      : ${report.asarSize} bytes (sha256:${report.asarSha256}...)`);
+                io.log(`Utils Entry    : ${report.utilsPath} (${report.utilsSize} bytes)`);
+                io.log(`Patch Status   : ${report.status}`);
+                io.log(`Matched Anchor : ${report.matchedAnchor || '<NONE>'}`);
+                io.log(`Integrity OK   : ${report.integrityOk}`);
+                io.log(`Bounds OK      : ${report.boundsOk}`);
+                io.log(`Fuse RunAsNode : ${runAsNodeLabel}`);
+                io.log(`Fuse Integrity : ${fuseLabel}`);
+                io.log(`Plist Hash     : ${plistLabel}`);
+                io.log('--------------------------------');
+            }
+            const fuseSafe = fuses.asarIntegrityValidationEnabled !== true;
+            return hasAnchor && integrityOk && boundsOk && fuseSafe ? 0 : 2;
         }
-        console.error(
-            `VERIFY_FAILED: hook=${hasCurrentHook} anchor=${hasAnchor} candidates=${hasCandidates} integrity=${integrityOk} bounds=${boundsOk}`
-        );
-        process.exit(1);
-    }
 
-    if (action === 'verify-clean') {
-        const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
-        const boundsOk = verifyAllBounds(parsed, parsed.tree);
-        if (!hasCurrentHook && !hasOutdatedHook && !hasLegacyHook && hasAnchor && integrityOk && boundsOk) {
-            console.log('CLEAN_OK');
-            process.exit(0);
-        }
-        console.error(
-            `CLEAN_VERIFY_FAILED: current=${hasCurrentHook} outdated=${hasOutdatedHook} legacy=${hasLegacyHook} anchor=${hasAnchor} integrity=${integrityOk} bounds=${boundsOk}`
-        );
-        process.exit(1);
-    }
-
-    if (action === 'strip') {
-        if (!outputAsar) throw new Error('strip 需要提供输出文件路径');
-        const cleanUtils = stripHooksFromText(parsed.content);
-        if (cleanUtils.includes(HOOK_START) || OUTDATED_HOOK_RE.test(cleanUtils) || cleanUtils.includes(LEGACY_MARKER)) {
-            throw new Error('剥离旧版钩子失败，内容仍有残留标记');
-        }
-        writeRebuiltAsar(parsed, cleanUtils, outputAsar);
-        const check = parseAsar(outputAsar);
-        if (
-            !verifyNodeIntegrity(check, check.utilsNode) ||
-            !verifyAllBounds(check, check.tree)
-        ) {
-            throw new Error('剥离后的 ASAR 完整性校验未通过');
-        }
-        console.log('STRIP_OK');
-        process.exit(0);
-    }
-
-    if (action === 'inject') {
-        if (!outputAsar) throw new Error('inject 需要提供输出文件路径');
-        const fuses = inspectHostFuses(targetAsar, parsed);
-        if (fuses.asarIntegrityValidationEnabled === true) {
-            throw new Error(
-                '检测到宿主启用了 Electron EnableEmbeddedAsarIntegrityValidation Fuse，修改 app.asar 将导致应用无法启动，已安全拒绝注入。'
+        if (action === 'verify-patched') {
+            const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
+            const boundsOk = verifyAllBounds(parsed, parsed.tree);
+            const hasCandidates =
+                parsed.content.includes('_ctCandidates') &&
+                parsed.content.includes("require('path')") &&
+                parsed.content.includes("app.getPath('userData')");
+            if (hasCurrentHook && hasAnchor && hasCandidates && integrityOk && boundsOk) {
+                io.log('VERIFY_OK');
+                return 0;
+            }
+            io.error(
+                `VERIFY_FAILED: hook=${hasCurrentHook} anchor=${hasAnchor} candidates=${hasCandidates} integrity=${integrityOk} bounds=${boundsOk}`
             );
+            return 1;
         }
-        const cleanUtils = stripHooksFromText(parsed.content);
-        const anchorToUse = findAnchor(cleanUtils);
-        if (!anchorToUse) {
-            throw new Error('未找到注入锚点（loadHubWindowUrl / win.loadURL）');
+
+        if (action === 'verify-clean') {
+            const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
+            const boundsOk = verifyAllBounds(parsed, parsed.tree);
+            if (!hasCurrentHook && !hasOutdatedHook && !hasLegacyHook && hasAnchor && integrityOk && boundsOk) {
+                io.log('CLEAN_OK');
+                return 0;
+            }
+            io.error(
+                `CLEAN_VERIFY_FAILED: current=${hasCurrentHook} outdated=${hasOutdatedHook} legacy=${hasLegacyHook} anchor=${hasAnchor} integrity=${integrityOk} bounds=${boundsOk}`
+            );
+            return 1;
         }
-        const newUtils = cleanUtils.replace(anchorToUse, () => anchorToUse + HOOK_BLOCK);
-        const outSize = writeRebuiltAsar(parsed, newUtils, outputAsar);
-        const check = parseAsar(outputAsar);
-        if (
-            !check.content.includes(HOOK_START) ||
-            !verifyNodeIntegrity(check, check.utilsNode) ||
-            !verifyAllBounds(check, check.tree)
-        ) {
-            throw new Error('注入后的临时 ASAR 完整性校验未通过');
+
+        if (action === 'strip') {
+            if (!outputAsar) throw new Error('strip 需要提供输出文件路径');
+            const cleanUtils = stripHooksFromText(parsed.content, cfg);
+            if (cleanUtils.includes(cfg.hookStartMarker) || cfg.outdatedHookRe.test(cleanUtils) || cleanUtils.includes(cfg.legacyMarker)) {
+                throw new Error('剥离旧版钩子失败，内容仍有残留标记');
+            }
+            writeRebuiltAsar(parsed, cleanUtils, outputAsar);
+            const check = parseAsar(outputAsar, cfg);
+            if (
+                !verifyNodeIntegrity(check, check.utilsNode) ||
+                !verifyAllBounds(check, check.tree)
+            ) {
+                throw new Error('剥离后的 ASAR 完整性校验未通过');
+            }
+            io.log('STRIP_OK');
+            return 0;
         }
-        console.log(`INJECT_OK:${outSize - parsed.fileSize}`);
-        process.exit(0);
+
+        if (action === 'inject') {
+            if (!outputAsar) throw new Error('inject 需要提供输出文件路径');
+            const fuses = inspectHostFuses(targetAsar, parsed);
+            if (fuses.asarIntegrityValidationEnabled === true) {
+                throw new Error(
+                    '检测到宿主启用了 Electron EnableEmbeddedAsarIntegrityValidation Fuse，修改 app.asar 将导致应用无法启动，已安全拒绝注入。'
+                );
+            }
+            const cleanUtils = stripHooksFromText(parsed.content, cfg);
+            const anchorToUse = findAnchor(cleanUtils, cfg);
+            if (!anchorToUse) {
+                throw new Error('未找到注入锚点（loadHubWindowUrl / win.loadURL）');
+            }
+            const newUtils = cleanUtils.replace(anchorToUse, () => anchorToUse + cfg.hookBlock);
+            const outSize = writeRebuiltAsar(parsed, newUtils, outputAsar);
+            const check = parseAsar(outputAsar, cfg);
+            if (
+                !check.content.includes(cfg.hookStartMarker) ||
+                !verifyNodeIntegrity(check, check.utilsNode) ||
+                !verifyAllBounds(check, check.tree)
+            ) {
+                throw new Error('注入后的临时 ASAR 完整性校验未通过');
+            }
+            io.log(`INJECT_OK:${outSize - parsed.fileSize}`);
+            return 0;
+        }
+
+        throw new Error(`未知操作: ${action}`);
+    } catch (err) {
+        io.error(err && err.message ? err.message : String(err));
+        return 1;
     }
-
-    throw new Error(`未知操作: ${action}`);
 }
 
-try {
-    main();
-} catch (err) {
-    console.error(err && err.message ? err.message : String(err));
-    process.exit(1);
+function main(argv = process.argv.slice(2)) {
+    return runCli(argv, console, MANIFEST_PATH, HOOK_BODY_PATH);
 }
+
+if (require.main === module) {
+    process.exitCode = main(process.argv.slice(2));
+}
+
+module.exports = {
+    MANIFEST_PATH,
+    HOOK_BODY_PATH,
+    loadManifest,
+    loadHookBody,
+    buildHookBlock,
+    getEngineConfig,
+    findAnchor,
+    stripHooksFromText,
+    parseAsar,
+    verifyNodeIntegrity,
+    verifyAllBounds,
+    writeRebuiltAsar,
+    inspectHostFuses,
+    runCli,
+    main
+};

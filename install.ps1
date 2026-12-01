@@ -35,7 +35,7 @@ $EngineDir            = if ($env:AG_ENGINE_DIR) { $env:AG_ENGINE_DIR.TrimEnd('\'
 $EngineScript         = Join-Path $EngineDir 'install.ps1'
 # Only directories carrying this marker (or empty ones) are ever replaced or deleted.
 $EngineMarker         = '.antigravity-theme-engine'
-$EngineFiles          = @('install.ps1', 'manifest.json', 'core\asar-patcher.js', 'core\updater.js', 'core\package.json')
+$EngineFiles          = @('install.ps1', 'manifest.json', 'core\asar-patcher.js', 'core\hook-body.js', 'core\updater.js', 'core\package.json')
 $ResDir               = $null
 $script:AutoHealLogged = $false
 

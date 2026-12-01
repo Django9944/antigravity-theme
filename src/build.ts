@@ -16,6 +16,11 @@ const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_DIR = resolve(ROOT_DIR, 'dist');
 const STAGE_DIR = resolve(ROOT_DIR, '.dist-staging');
 
+const HOOK_VERSION = 'v2';
+const HOOK_START_MARKER = `/* === Antigravity Custom Theme Hook ${HOOK_VERSION} === */`;
+const HOOK_END_MARKER = '/* === End Antigravity Custom Theme Hook === */';
+const LEGACY_MARKER = 'custom-theme injection hook';
+
 function readPackageMeta(): { name: string; version: string } {
   const pkgRaw = readFileSync(resolve(ROOT_DIR, 'package.json'), 'utf8');
   const pkg = JSON.parse(pkgRaw) as { name?: unknown; version?: unknown };
@@ -137,10 +142,10 @@ export function buildAllThemes(): void {
       repo: 'Django9944/antigravity-theme',
       hostUpdaterUrl: 'https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest',
       verifiedHostVersion: existingVerifiedHostVersion,
-      hookVersion: 'v2',
-      hookStartMarker: '/* === Antigravity Custom Theme Hook v2 === */',
-      hookEndMarker: '/* === End Antigravity Custom Theme Hook === */',
-      legacyMarker: 'custom-theme injection hook',
+      hookVersion: HOOK_VERSION,
+      hookStartMarker: HOOK_START_MARKER,
+      hookEndMarker: HOOK_END_MARKER,
+      legacyMarker: LEGACY_MARKER,
       anchors: [
         'void loadHubWindowUrl(win, url, { skipBootstrapMint });',
         'void win.loadURL(url);',
