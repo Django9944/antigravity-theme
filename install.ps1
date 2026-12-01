@@ -664,7 +664,7 @@ function Resolve-PayloadFile([string]$FileName) {
 
 #region RuntimeProbeHelpers
 function Format-CmdArg([string]$Arg) {
-    if ($null -eq $Arg) { return '""' }
+    if ([string]::IsNullOrEmpty($Arg)) { return '""' }
     if ($Arg -notmatch '[\s"]') { return $Arg }
     return '"' + ($Arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
 }
