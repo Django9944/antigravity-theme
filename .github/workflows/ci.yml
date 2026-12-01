@@ -56,7 +56,7 @@ jobs:
             exit 1
           fi
 
-      - name: Run Schema, Contrast, Shiki, Script & ASAR Tests
+      - name: Run Schema, Contrast, Shiki & Script Tests
         run: pnpm test
 
       - name: Lint Unix shell scripts (shellcheck v0.11.0)

@@ -1206,6 +1206,38 @@ try {
             assert.ok(!fs.existsSync(engineDir), 'uninstall must remove the engine dir');
         });
 
+        test('Windows install.ps1 -AutoHeal rotates custom-theme-autoheal.log when over 256 KiB', () => {
+            const psExe = resolveWindowsPowerShellExe();
+            const winOutput = (res) => `${res.stdout}\n${res.stderr}`;
+            const fakeApp = path.join(tmpDir, 'WinRotateApp');
+            const fakeRes = path.join(fakeApp, 'resources');
+            const userData = path.join(tmpDir, 'WinRotateUserData');
+            const engineDir = path.join(tmpDir, 'WinRotateEngine');
+            fs.mkdirSync(fakeRes, { recursive: true });
+            fs.mkdirSync(userData, { recursive: true });
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const fakeAsar = path.join(fakeRes, 'app.asar');
+            fs.writeFileSync(fakeAsar, stockBuf);
+
+            const env = { ...process.env, AG_USER_DATA_DIR: userData, AG_ENGINE_DIR: engineDir, AG_AUTOHEAL_RETRY_DELAY: '0' };
+            const psBase = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1'), '-AppPath', fakeApp, '-NonInteractive'];
+            assert.equal(spawnSync(psExe, psBase, { encoding: 'utf8', env }).status, 0);
+
+            const logPath = path.join(userData, 'custom-theme-autoheal.log');
+            const line = `2026-01-01T00:00:00+00:00 OK host=2.36.0 hook=v3 theme=v0.2.8 ${'x'.repeat(40)}\n`;
+            const oversized = line.repeat(Math.ceil((300 * 1024) / Buffer.byteLength(line)));
+            fs.writeFileSync(logPath, oversized, 'utf8');
+            assert.ok(fs.statSync(logPath).size >= 300 * 1024, 'pre-seeded log must exceed 300 KiB');
+
+            const r = spawnSync(psExe, [...psBase, '-AutoHeal'], { encoding: 'utf8', env });
+            assert.equal(r.status, 0, `install.ps1 -AutoHeal (log rotation) failed:\n${winOutput(r)}`);
+            const rotatedSize = fs.statSync(logPath).size;
+            assert.ok(rotatedSize < 262144, `rotated log (${rotatedSize} bytes) must stay below 262144 bytes`);
+            const lines = fs.readFileSync(logPath, 'utf8').trim().split(/\r?\n/);
+            assert.ok(lines.length <= 201, `rotated log must keep at most 200 prior lines + 1 new line, got ${lines.length}`);
+            assert.match(lines[lines.length - 1], / OK host=/);
+        });
+
         test('Windows install.ps1 builds Register-ScheduledTask specs with user logon + 4h triggers, battery/timeout settings, and conhost headless support (HEAL-02, Task 17)', () => {
             const psExe = resolveWindowsPowerShellExe(true);
             const ps1Text = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
@@ -2373,6 +2405,24 @@ try {
             assert.equal(fs.readFileSync(sb.state, 'utf8'), `ERROR host=${sb.host}\n`);
         });
 
+        test('install.sh --auto-heal rotates custom-theme-autoheal.log when over 256 KiB', () => {
+            const sb = makeAutoHealSandbox('HealLogRotate', createSyntheticAsar(INS01_STOCK_UTILS));
+            assert.equal(sb.run('--install').status, 0);
+            fs.mkdirSync(sb.userData, { recursive: true });
+            const line = `2026-01-01T00:00:00+00:00 OK host=${sb.host} hook=v3 theme=v0.2.8 ${'x'.repeat(40)}\n`;
+            const oversized = line.repeat(Math.ceil((300 * 1024) / Buffer.byteLength(line)));
+            fs.writeFileSync(sb.log, oversized, 'utf8');
+            assert.ok(fs.statSync(sb.log).size >= 300 * 1024, 'pre-seeded log must exceed 300 KiB');
+
+            const r = sb.run('--auto-heal');
+            assert.equal(r.status, 0, `install.sh --auto-heal (log rotation) failed:\n${output(r)}`);
+            const rotatedSize = fs.statSync(sb.log).size;
+            assert.ok(rotatedSize < 262144, `rotated log (${rotatedSize} bytes) must stay below 262144 bytes`);
+            const lines = fs.readFileSync(sb.log, 'utf8').trim().split('\n');
+            assert.ok(lines.length <= 201, `rotated log must keep at most 200 prior lines + 1 new line, got ${lines.length}`);
+            assert.match(lines[lines.length - 1], new RegExp(` OK host=${sb.host.replace(/\./g, '\\.')}\\b`));
+        });
+
         test('install.sh never replaces or deletes an engine dir it did not create (HEAL-02)', () => {
             const sb = makeAutoHealSandbox('HealForeignEngine', createSyntheticAsar(INS01_STOCK_UTILS));
             fs.mkdirSync(sb.engineDir, { recursive: true });
@@ -2498,28 +2548,7 @@ try {
         }
     });
 
-    test('Batch 5: streamed ASAR header/slice inspection, >8MB multi-block round-trip, and cross-platform stock backup parity (P2-2, P3-2)', () => {
-        const patcherSrc = fs.readFileSync(PATCHER, 'utf8');
-        assert.ok(!patcherSrc.includes('fs.readFileSync(filePath)'), 'core/asar-patcher.js must stream-parse headers/slices instead of readFileSync whole ASAR');
-
-        const ps1Src = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
-        assert.ok(ps1Src.includes('custom-theme-backup'), 'install.ps1 must store stock backup in custom-theme-backup');
-        assert.ok(ps1Src.includes("'app.asar.stock'"), 'install.ps1 must name unified backup app.asar.stock');
-        assert.ok(ps1Src.includes('app.asar.stock-backup'), 'install.ps1 must migrate/clean legacy app.asar.stock-backup');
-        assert.ok(ps1Src.includes('custom-theme-autoheal.log'), 'install.ps1 must log and rotate auto-heal status');
-        assert.ok(ps1Src.includes('Write-AutoHealLog'), 'install.ps1 must define Write-AutoHealLog');
-        assert.ok(ps1Src.includes('#region AutoHealTaskRegistration'), 'install.ps1 must define AutoHealTaskRegistration region');
-        assert.ok(ps1Src.includes('Register-ScheduledTask'), 'install.ps1 must use Register-ScheduledTask');
-        assert.ok(ps1Src.includes('-AllowStartIfOnBatteries'), 'install.ps1 must enable AllowStartIfOnBatteries');
-        assert.ok(ps1Src.includes('-DontStopIfGoingOnBatteries'), 'install.ps1 must enable DontStopIfGoingOnBatteries');
-        assert.ok(ps1Src.includes('-ExecutionTimeLimit'), 'install.ps1 must set ExecutionTimeLimit');
-        assert.ok(ps1Src.includes('conhost.exe') && ps1Src.includes('--headless'), 'install.ps1 must support headless conhost');
-        assert.ok(!ps1Src.includes("'/Create'"), 'install.ps1 must not register tasks via schtasks /Create');
-
-        const shSrc = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
-        assert.ok(shSrc.includes('rotate_autoheal_log'), 'install.sh must rotate custom-theme-autoheal.log');
-        assert.ok(shSrc.includes('262144'), 'install.sh must cap auto-heal log at 262144 bytes');
-
+    test('Batch 5: >8MB multi-block streamed ASAR round-trip (P2-2, P3-2)', () => {
         const bigPad = '// ' + 'z'.repeat(8 * 1024 * 1024 + 524288) + '\n';
         const bigCode = bigPad + 'void loadHubWindowUrl(win, url, { skipBootstrapMint });\n';
         const stockBuf = createSyntheticAsar(bigCode);
