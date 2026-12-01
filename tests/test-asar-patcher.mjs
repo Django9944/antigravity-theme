@@ -391,7 +391,9 @@ try {
 
         assert.equal(updater.decideUpdateMode({ oldHookVersion: 'v1', newHookVersion: 'v1', asarState: 'PATCHED_V1' }), 'hot');
         assert.equal(updater.decideUpdateMode({ oldHookVersion: 'v2', newHookVersion: 'v2', asarState: 'PATCHED_V2' }), 'hot');
+        assert.equal(updater.decideUpdateMode({ oldHookVersion: 'v3', newHookVersion: 'v3', asarState: 'PATCHED_V3' }), 'hot');
         assert.equal(updater.decideUpdateMode({ oldHookVersion: 'v1', newHookVersion: 'v2', asarState: 'PATCHED_V1' }), 'full');
+        assert.equal(updater.decideUpdateMode({ oldHookVersion: 'v2', newHookVersion: 'v3', asarState: 'PATCHED_V2' }), 'full');
         assert.equal(updater.decideUpdateMode({ oldHookVersion: 'v2', newHookVersion: 'v2', asarState: 'CLEAN' }), 'full');
         assert.equal(updater.decideUpdateMode({ oldHookVersion: 'v2', newHookVersion: 'v2', asarState: 'PATCHED_LEGACY' }), 'full');
 
@@ -1249,6 +1251,35 @@ try {
             assert.equal(r.status, 0, `Windows task registration harness failed:\n${r.stdout}\n${r.stderr}`);
             assert.ok(r.stdout.includes('WIN_TASK_REG_OK'));
         });
+
+        test('Windows install.ps1 checks target write permissions before downloading during -Update (UPD-04)', () => {
+            const ps1Path = path.join(ROOT, 'install.ps1');
+            const ps1Text = fs.readFileSync(ps1Path, 'utf8');
+            const region = ps1Text.match(/#region UpdatePermissionHelpers\r?\n([\s\S]*?)\r?\n#endregion UpdatePermissionHelpers/);
+            assert.ok(region, 'install.ps1 must define self-contained UpdatePermissionHelpers region');
+            const checkIdx = ps1Text.indexOf('Test-DirectoryWritable');
+            const dlIdx = ps1Text.indexOf("'download'");
+            assert.ok(checkIdx > -1 && dlIdx > -1 && checkIdx < dlIdx, 'install.ps1 must run pre-download write check before updater download');
+
+            const permBox = path.join(tmpDir, 'WinUpdatePerm');
+            fs.mkdirSync(permBox, { recursive: true });
+            const harness = path.join(permBox, 'perm-harness.ps1');
+            fs.writeFileSync(
+                harness,
+                [
+                    '\uFEFF$ErrorActionPreference = "Stop"',
+                    region[1],
+                    `if (-not (Test-DirectoryWritable -DirPath '${permBox.replace(/'/g, "''")}')) { throw "Expected existing temp dir to be writable" }`,
+                    `if (-not (Test-DirectoryWritable -DirPath '${path.join(permBox, 'nested', 'newdir').replace(/'/g, "''")}')) { throw "Expected creatable nested dir to be writable" }`,
+                    'Write-Output "WIN_PERM_OK"'
+                ].join('\r\n'),
+                'utf8'
+            );
+            const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+            const r = spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', harness], { encoding: 'utf8' });
+            assert.equal(r.status, 0, `Windows UpdatePermissionHelpers harness failed:\n${r.stdout}\n${r.stderr}`);
+            assert.ok(r.stdout.includes('WIN_PERM_OK'));
+        });
     }
 
     if (process.platform === 'win32') {
@@ -1593,6 +1624,112 @@ try {
             assert.equal(updRes.status, 0, `install.sh --update failed:\n${updRes.stdout}\n${updRes.stderr}`);
             const nodeCalls = fs.readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean);
             assert.equal(nodeCalls.length, 4, `expected exactly 4 runtime calls (check, download, inspect, apply), got ${nodeCalls.length}:\n${nodeCalls.join('\n')}`);
+        });
+
+        test('Unix install.sh --update checks target write permissions before downloading and hot-updates v3 with read-only app bundle (UPD-03, UPD-04)', () => {
+            if (typeof process.getuid === 'function' && process.getuid() === 0) {
+                console.log('[SKIP] running as root: read-only directory checks skipped');
+                return;
+            }
+            const box = fs.mkdtempSync(path.join(tmpDir, 'upd-perm-'));
+            const fakeApp = path.join(box, 'Antigravity.app');
+            const fakeRes = path.join(fakeApp, 'Contents', 'Resources');
+            const fakeUserData = path.join(box, 'UserData');
+            const userThemeDir = path.join(fakeUserData, 'custom-theme');
+            const fakeHome = path.join(box, 'Home');
+            const engineDir = path.join(box, 'Engine');
+            const pkgDir = path.join(box, 'Pkg');
+            const pkgCore = path.join(pkgDir, 'core');
+            const pkgRuntime = path.join(pkgDir, 'dist', 'runtime');
+            const stageDir = path.join(box, 'Stage');
+            const stageCore = path.join(stageDir, 'core');
+            const stageRuntime = path.join(stageDir, 'dist', 'runtime');
+            for (const d of [fakeRes, userThemeDir, fakeHome, pkgCore, pkgRuntime, stageCore, stageRuntime]) {
+                fs.mkdirSync(d, { recursive: true });
+            }
+
+            const cleanBuf = createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n');
+            const cleanPath = path.join(box, 'clean.asar');
+            const fakeAsar = path.join(fakeRes, 'app.asar');
+            fs.writeFileSync(cleanPath, cleanBuf);
+            assert.equal(runPatcher(['inject', cleanPath, fakeAsar]).status, 0);
+            const patchedSha = sha256(fs.readFileSync(fakeAsar));
+
+            fs.copyFileSync(path.join(ROOT, 'install.sh'), path.join(pkgDir, 'install.sh'));
+            fs.chmodSync(path.join(pkgDir, 'install.sh'), 0o755);
+            for (const rel of ['core/asar-patcher.js', 'core/asar_patcher.py', 'core/hook-body.js', 'core/package.json', 'dist/runtime/current.css', 'dist/runtime/current.js']) {
+                fs.copyFileSync(path.join(ROOT, ...rel.split('/')), path.join(pkgDir, ...rel.split('/')));
+            }
+            const manifestObj = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+            fs.writeFileSync(path.join(pkgDir, 'manifest.json'), JSON.stringify({ ...manifestObj, version: 'v0.3.0', hookVersion: 'v3' }, null, 2));
+            fs.writeFileSync(path.join(stageDir, 'manifest.json'), JSON.stringify({ ...manifestObj, version: 'v0.3.1', hookVersion: 'v3' }, null, 2));
+            fs.copyFileSync(path.join(ROOT, 'install.sh'), path.join(stageDir, 'install.sh'));
+            fs.copyFileSync(path.join(ROOT, 'core', 'asar-patcher.js'), path.join(stageCore, 'asar-patcher.js'));
+            fs.copyFileSync(path.join(ROOT, 'core', 'asar_patcher.py'), path.join(stageCore, 'asar_patcher.py'));
+            fs.copyFileSync(path.join(ROOT, 'core', 'hook-body.js'), path.join(stageCore, 'hook-body.js'));
+            fs.copyFileSync(path.join(ROOT, 'core', 'package.json'), path.join(stageCore, 'package.json'));
+            fs.writeFileSync(path.join(stageRuntime, 'current.css'), '/* v0.3.1 css */');
+            fs.writeFileSync(path.join(stageRuntime, 'current.js'), '/* v0.3.1 js */');
+            fs.writeFileSync(path.join(userThemeDir, 'current.css'), '/* v0.3.0 css */');
+            fs.writeFileSync(path.join(userThemeDir, 'current.js'), '/* v0.3.0 js */');
+
+            const downloadMarker = path.join(box, 'download-called');
+            const stubUpdater = [
+                `'use strict';`,
+                `const fs = require('node:fs');`,
+                `const realUpdater = require(${JSON.stringify(UPDATER)});`,
+                `const args = process.argv.slice(2);`,
+                `const cmd = args[0];`,
+                `if (cmd === 'check') {`,
+                `  process.stdout.write(realUpdater.formatEnvLines({ REPO: 'Django9944/antigravity-theme', CURRENT_VERSION: 'v0.3.0', REMOTE_TAG: 'v0.3.1', HAS_UPDATE: true, SUMMARY_LINE: 'hot update' }));`,
+                `} else if (cmd === 'download') {`,
+                `  fs.writeFileSync(${JSON.stringify(downloadMarker)}, 'called');`,
+                `  process.stdout.write(realUpdater.formatEnvLines({ REMOTE_TAG: 'v0.3.1', OLD_VERSION: 'v0.3.0', NEW_VERSION: 'v0.3.1', OLD_HOOK_VERSION: 'v3', NEW_HOOK_VERSION: 'v3', HOOK_CHANGED: false, SIGNATURE_VERIFIED: true, SIGNING_KEY_ID: '2026-11', CHECKSUM_VERIFIED: true, STAGING_DIR: ${JSON.stringify(stageDir)} }));`,
+                `} else if (cmd === 'apply') {`,
+                `  const themeDirs = args.slice(5);`,
+                `  realUpdater.applyUpdate(args[3], args[4], themeDirs, { platform: 'macos' });`,
+                `  console.log('APPLY_OK');`,
+                `} else { process.exit(1); }`
+            ].join('\n');
+            fs.writeFileSync(path.join(pkgCore, 'updater.js'), stubUpdater);
+            fs.writeFileSync(path.join(stageCore, 'updater.js'), stubUpdater);
+
+            const runEnv = {
+                ...process.env,
+                HOME: fakeHome,
+                AG_USER_DATA_DIR: fakeUserData,
+                AG_ENGINE_DIR: engineDir,
+                AG_LAUNCHCTL_BIN: writeLaunchctlStub(path.join(box, 'launchctl')).stubPath,
+                AG_LAUNCH_AGENTS_DIR: path.join(fakeHome, 'Library', 'LaunchAgents')
+            };
+
+            // A) Unwritable userThemeDir fails exit 3 BEFORE download runs
+            fs.chmodSync(userThemeDir, 0o555);
+            try {
+                const blockedRes = spawnSync('bash', [path.join(pkgDir, 'install.sh'), '--update', '--app-path', fakeApp, '--non-interactive'], {
+                    encoding: 'utf8',
+                    env: runEnv
+                });
+                assert.equal(blockedRes.status, 3, `unwritable target must exit 3:\n${blockedRes.stdout}\n${blockedRes.stderr}`);
+                assert.equal(fs.existsSync(downloadMarker), false, 'download must not run when target dir is unwritable');
+            } finally {
+                fs.chmodSync(userThemeDir, 0o755);
+            }
+
+            // B) Read-only app bundle still lets v3 hot-update succeed without touching app.asar
+            fs.chmodSync(fakeRes, 0o555);
+            try {
+                const hotRes = spawnSync('bash', [path.join(pkgDir, 'install.sh'), '--update', '--app-path', fakeApp, '--non-interactive'], {
+                    encoding: 'utf8',
+                    env: runEnv
+                });
+                assert.equal(hotRes.status, 0, `v3 hot update with read-only app bundle failed:\n${hotRes.stdout}\n${hotRes.stderr}`);
+                assert.equal(fs.existsSync(downloadMarker), true, 'download should run when writable targets pass precheck');
+                assert.equal(fs.readFileSync(path.join(userThemeDir, 'current.css'), 'utf8'), '/* v0.3.1 css */');
+                assert.equal(sha256(fs.readFileSync(fakeAsar)), patchedSha, 'v3 hot update must not modify app.asar');
+            } finally {
+                fs.chmodSync(fakeRes, 0o755);
+            }
         });
 
         test('Unix install.sh end-to-end sandbox install -> doctor -> uninstall -> auto-heal', () => {
@@ -2816,6 +2953,80 @@ try {
             );
             assert.equal(fs.readFileSync(path.join(untouchedTheme, 'current.css'), 'utf8'), 'keep-me');
         }
+    });
+
+    test('core/updater.js applyUpdate commits manifest.json last and rolls back all modified files on mid-flight failure (UPD-03)', () => {
+        const updater = require(UPDATER);
+        const txWork = fs.mkdtempSync(path.join(tmpDir, 'updater-tx-'));
+        const repoDir = path.join(txWork, 'repo');
+        const userTheme = path.join(txWork, 'user-custom-theme');
+        const stageDir = path.join(txWork, 'staging');
+        for (const d of [path.join(repoDir, 'core'), path.join(repoDir, 'dist', 'runtime'), userTheme, path.join(stageDir, 'core'), path.join(stageDir, 'dist', 'runtime')]) {
+            fs.mkdirSync(d, { recursive: true });
+        }
+
+        const oldFiles = {
+            manifest: JSON.stringify({ version: 'v0.3.0', hookVersion: 'v3', payloadDir: 'dist/runtime', payloads: ['current.css', 'current.js'] }),
+            updater: '// updater v0.3.0\n',
+            css: '/* old css */',
+            js: '/* old js */',
+            license: 'MIT old'
+        };
+        const newFiles = {
+            manifest: JSON.stringify({ version: 'v0.3.1', hookVersion: 'v3', payloadDir: 'dist/runtime', payloads: ['current.css', 'current.js'] }),
+            updater: '// updater v0.3.1\n',
+            css: '/* new css */',
+            js: '/* new js */',
+            license: 'MIT new'
+        };
+
+        fs.writeFileSync(path.join(repoDir, 'manifest.json'), oldFiles.manifest);
+        fs.writeFileSync(path.join(repoDir, 'core', 'updater.js'), oldFiles.updater);
+        fs.writeFileSync(path.join(repoDir, 'dist', 'runtime', 'current.css'), oldFiles.css);
+        fs.writeFileSync(path.join(repoDir, 'dist', 'runtime', 'current.js'), oldFiles.js);
+        fs.writeFileSync(path.join(repoDir, 'LICENSE'), oldFiles.license);
+        fs.writeFileSync(path.join(userTheme, 'current.css'), oldFiles.css);
+        fs.writeFileSync(path.join(userTheme, 'current.js'), oldFiles.js);
+
+        fs.writeFileSync(path.join(stageDir, 'manifest.json'), newFiles.manifest);
+        fs.writeFileSync(path.join(stageDir, 'core', 'updater.js'), newFiles.updater);
+        fs.writeFileSync(path.join(stageDir, 'dist', 'runtime', 'current.css'), newFiles.css);
+        fs.writeFileSync(path.join(stageDir, 'dist', 'runtime', 'current.js'), newFiles.js);
+        fs.writeFileSync(path.join(stageDir, 'LICENSE'), newFiles.license);
+
+        // 1) Failure right before committing manifest.json must restore all earlier swapped files in repoDir & userTheme
+        assert.throws(
+            () => updater.applyUpdate(stageDir, repoDir, [userTheme], {
+                platform: 'macos',
+                onBeforeCommitFile: (op) => {
+                    if (op.relPath === 'manifest.json') throw new Error('simulated disk failure');
+                }
+            }),
+            /simulated disk failure/
+        );
+        assert.equal(fs.readFileSync(path.join(repoDir, 'manifest.json'), 'utf8'), oldFiles.manifest);
+        assert.equal(fs.readFileSync(path.join(repoDir, 'core', 'updater.js'), 'utf8'), oldFiles.updater);
+        assert.equal(fs.readFileSync(path.join(repoDir, 'dist', 'runtime', 'current.css'), 'utf8'), oldFiles.css);
+        assert.equal(fs.readFileSync(path.join(repoDir, 'LICENSE'), 'utf8'), oldFiles.license);
+        assert.equal(fs.readFileSync(path.join(userTheme, 'current.css'), 'utf8'), oldFiles.css);
+        assert.equal(fs.readFileSync(path.join(userTheme, 'current.js'), 'utf8'), oldFiles.js);
+        const listAll = (d) => fs.readdirSync(d, { recursive: true, encoding: 'utf8' });
+        assert.ok(!listAll(repoDir).some((n) => n.includes('.agt-stage-') || n.includes('.agt-bak-')), 'rollback must clean repo temp files');
+        assert.ok(!listAll(userTheme).some((n) => n.includes('.agt-stage-') || n.includes('.agt-bak-')), 'rollback must clean userTheme temp files');
+
+        // 2) Success path commits manifest.json strictly last and cleans all temp/backup files
+        const commitOrder = [];
+        const resManifest = updater.applyUpdate(stageDir, repoDir, [userTheme], {
+            platform: 'macos',
+            onBeforeCommitFile: (op) => commitOrder.push(op.relPath)
+        });
+        assert.equal(resManifest.version, 'v0.3.1');
+        assert.equal(commitOrder[commitOrder.length - 1], 'manifest.json', 'manifest.json must be committed last');
+        assert.equal(fs.readFileSync(path.join(repoDir, 'manifest.json'), 'utf8'), newFiles.manifest);
+        assert.equal(fs.readFileSync(path.join(repoDir, 'core', 'updater.js'), 'utf8'), newFiles.updater);
+        assert.equal(fs.readFileSync(path.join(userTheme, 'current.css'), 'utf8'), newFiles.css);
+        assert.ok(!listAll(repoDir).some((n) => n.includes('.agt-stage-') || n.includes('.agt-bak-')));
+        assert.ok(!listAll(userTheme).some((n) => n.includes('.agt-stage-') || n.includes('.agt-bak-')));
     });
 
     test('core/asar-patcher.js rejects truncated or corrupted ASAR headers cleanly', () => {

@@ -776,7 +776,31 @@ async function downloadRelease({ workDir, manifest, platform, requestFn = https.
     }
 }
 
-function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform } = {}) {
+function renameWithRetrySync(fromPath, toPath) {
+    const maxAttempts = process.platform === 'win32' ? 6 : 1;
+    let lastErr;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+            fs.renameSync(fromPath, toPath);
+            return;
+        } catch (err) {
+            lastErr = err;
+            if (
+                process.platform === 'win32' &&
+                attempt + 1 < maxAttempts &&
+                err &&
+                (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES')
+            ) {
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+                continue;
+            }
+            throw err;
+        }
+    }
+    throw lastErr;
+}
+
+function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform, onBeforeCommitFile } = {}) {
     assertSafeStagingTree(stagingDir);
     const allowlist = getPlatformAllowlist(platform, { allowDefaultOnLinux: true });
     assertStagingAllowlist(stagingDir, platform, { allowDefaultOnLinux: true });
@@ -799,15 +823,119 @@ function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform } = {}) {
         }
     }
 
-    copyDirContents(stagingDir, repoDir, allowlist);
+    const allowSet = new Set(allowlist);
+    const relFiles = listRelativeFiles(stagingDir).sort();
+    const ops = [];
+    for (const rel of relFiles) {
+        if (!allowSet.has(rel)) {
+            throw new VerificationError(`拒绝复制平台白名单之外的文件: ${rel}`);
+        }
+        if (rel === 'manifest.json') continue;
+        ops.push({
+            relPath: rel,
+            srcPath: path.join(stagingDir, ...rel.split('/')),
+            destPath: path.join(repoDir, ...rel.split('/')),
+            executableOnUnix: rel.endsWith('.sh') || rel.endsWith('.command'),
+            tmpPath: null,
+            backupPath: null
+        });
+    }
     for (const dir of themeDirs) {
-        fs.mkdirSync(dir, { recursive: true });
         for (const f of newManifest.payloads) {
-            const src = resolvePayloadSource(repoDir, newManifest, f);
-            if (!src) {
-                throw new VerificationError(`同步主题载荷失败，缺少文件: ${ALLOWED_PAYLOAD_DIR}/${f}`);
+            const stagedPayload = path.join(stagingDir, ALLOWED_PAYLOAD_DIR, f);
+            ops.push({
+                relPath: `${ALLOWED_PAYLOAD_DIR}/${f}`,
+                srcPath: stagedPayload,
+                destPath: path.join(dir, f),
+                executableOnUnix: false,
+                tmpPath: null,
+                backupPath: null
+            });
+        }
+    }
+    // Commit manifest.json strictly last so partially updated installs never claim the new version.
+    ops.push({
+        relPath: 'manifest.json',
+        srcPath: stagedManifestPath,
+        destPath: path.join(repoDir, 'manifest.json'),
+        executableOnUnix: false,
+        tmpPath: null,
+        backupPath: null
+    });
+
+    const txId = `${process.pid}.${Date.now()}`;
+    const stagedTemps = [];
+    try {
+        for (let i = 0; i < ops.length; i++) {
+            const op = ops[i];
+            const destDir = path.dirname(op.destPath);
+            fs.mkdirSync(destDir, { recursive: true });
+            const tmpPath = path.join(destDir, `.${path.basename(op.destPath)}.agt-stage-${txId}-${i}`);
+            const expectedHash = sha256File(op.srcPath);
+            fs.copyFileSync(op.srcPath, tmpPath);
+            stagedTemps.push(tmpPath);
+            if (op.executableOnUnix && process.platform !== 'win32') {
+                try {
+                    fs.chmodSync(tmpPath, 0o755);
+                } catch {}
             }
-            atomicCopyFile(src, path.join(dir, f));
+            if (sha256File(tmpPath) !== expectedHash) {
+                throw new VerificationError(`暂存文件校验失败: ${op.destPath}`);
+            }
+            op.tmpPath = tmpPath;
+        }
+    } catch (err) {
+        for (const t of stagedTemps) {
+            try { fs.rmSync(t, { force: true }); } catch {}
+        }
+        throw err;
+    }
+
+    const committed = [];
+    try {
+        for (let i = 0; i < ops.length; i++) {
+            const op = ops[i];
+            if (typeof onBeforeCommitFile === 'function') {
+                onBeforeCommitFile(op);
+            }
+            const existed = fs.existsSync(op.destPath);
+            const backupPath = existed
+                ? path.join(path.dirname(op.destPath), `.${path.basename(op.destPath)}.agt-bak-${txId}-${i}`)
+                : null;
+            if (existed) {
+                renameWithRetrySync(op.destPath, backupPath);
+            }
+            op.backupPath = backupPath;
+            committed.push({ destPath: op.destPath, backupPath, existed });
+            renameWithRetrySync(op.tmpPath, op.destPath);
+            op.tmpPath = null;
+        }
+    } catch (err) {
+        for (let i = committed.length - 1; i >= 0; i--) {
+            const entry = committed[i];
+            try {
+                if (fs.existsSync(entry.destPath)) {
+                    fs.rmSync(entry.destPath, { force: true });
+                }
+                if (entry.existed && entry.backupPath && fs.existsSync(entry.backupPath)) {
+                    renameWithRetrySync(entry.backupPath, entry.destPath);
+                }
+            } catch {}
+        }
+        for (const op of ops) {
+            if (op.tmpPath) {
+                try { fs.rmSync(op.tmpPath, { force: true }); } catch {}
+            }
+            if (op.backupPath) {
+                try { fs.rmSync(op.backupPath, { force: true }); } catch {}
+            }
+        }
+        throw err;
+    }
+
+    for (const op of ops) {
+        if (op.backupPath) {
+            try { fs.rmSync(op.backupPath, { force: true }); } catch {}
         }
     }
     return newManifest;

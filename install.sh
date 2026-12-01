@@ -1248,6 +1248,22 @@ probe_dir_write_error() {
 probe_dir_writable() {
     probe_dir_write_error "$1"
 }
+
+ensure_dir_writable_for_update() {
+    local target="$1"
+    local probe_dir="$target"
+    while [ ! -d "$probe_dir" ]; do
+        local parent
+        parent="$(dirname "$probe_dir")"
+        if [ "$parent" = "$probe_dir" ]; then
+            break
+        fi
+        probe_dir="$parent"
+    done
+    if [ ! -d "$probe_dir" ] || ! probe_dir_write_error "$probe_dir"; then
+        die_permission "${WRITE_PROBE_ERR:-EACCES}" "$target"
+    fi
+}
 #endregion WritePermissionHelpers
 
 if [ "$MODE" = "auto-heal" ]; then
@@ -1314,6 +1330,13 @@ if [ "$MODE" = "update" ]; then
     if [ -n "$SUMMARY_TEXT" ]; then
         printf "\n${C_YELLOW}本次版本更新描述 (${REMOTE_TAG})：${C_RESET}\n"
         printf "${C_GRAY}%s${C_RESET}\n\n" "$SUMMARY_TEXT"
+    fi
+
+    # Pre-download write check on user/package/engine targets (no app bundle check required before knowing hookChanged).
+    ensure_dir_writable_for_update "$SCRIPT_DIR"
+    ensure_dir_writable_for_update "$USER_THEME_DIR"
+    if engine_ops_allowed; then
+        ensure_dir_writable_for_update "$ENGINE_DIR"
     fi
 
     info "发现新版本 ${REMOTE_TAG}，正在下载并校验签名与 SHA256SUMS.txt..."
