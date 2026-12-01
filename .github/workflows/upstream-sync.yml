@@ -77,7 +77,7 @@ jobs:
           BOT_CHANGE_DIR: ${{ runner.temp }}/bot-change
         run: |
           mkdir -p "$BOT_CHANGE_DIR"
-          git add -A -- .upstream-baseline.json
+          git add -- .upstream-baseline.json
           git diff --cached --binary > "$BOT_CHANGE_DIR/changes.patch"
           git diff --cached --name-only > "$BOT_CHANGE_DIR/files.txt"
           cat "$BOT_CHANGE_DIR/files.txt"

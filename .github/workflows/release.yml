@@ -85,19 +85,21 @@ jobs:
           TAG="v${VERSION}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          GH_STATE="$(node .github/scripts/check-release-state.mjs github --repo "$GITHUB_REPOSITORY" --tag "$TAG")"
+          if [ "$GH_STATE" = "published" ]; then
             echo "needs_github_release=false" >> "$GITHUB_OUTPUT"
           else
             echo "needs_github_release=true" >> "$GITHUB_OUTPUT"
           fi
 
-          if npm view "${PKG_NAME}@${VERSION}" version >/dev/null 2>&1; then
+          NPM_STATE="$(node .github/scripts/check-release-state.mjs npm --package "$PKG_NAME" --version "$VERSION")"
+          if [ "$NPM_STATE" = "published" ]; then
             echo "needs_npm_publish=false" >> "$GITHUB_OUTPUT"
           else
             echo "needs_npm_publish=true" >> "$GITHUB_OUTPUT"
           fi
 
-          if [ "$count" -eq 0 ] && gh release view "$TAG" >/dev/null 2>&1; then
+          if [ "$count" -eq 0 ] && [ "$GH_STATE" = "published" ]; then
             PATCH_INFO="$(node scripts/prepare-auto-patch-changeset.mjs --check --json)"
             echo "$PATCH_INFO"
             SHOULD_PATCH="$(node -e "const d = JSON.parse(process.argv[1]); console.log(d.shouldRelease ? 'true' : 'false');" "$PATCH_INFO")"
@@ -151,7 +153,7 @@ jobs:
           pnpm ci:version
           NEXT_VER="$(node -p "require('./package.json').version")"
           echo "next_version=${NEXT_VER}" >> "$GITHUB_OUTPUT"
-          git add -A -- .changeset CHANGELOG.md package.json README.md README.zh-CN.md dist manifest.json
+          git add -- .changeset CHANGELOG.md package.json README.md README.zh-CN.md dist manifest.json
           git diff --cached --binary > "$BOT_CHANGE_DIR/changes.patch"
           git diff --cached --name-only > "$BOT_CHANGE_DIR/files.txt"
           cat "$BOT_CHANGE_DIR/files.txt"
@@ -406,7 +408,7 @@ jobs:
             const section = (next >= 0 ? rest.slice(0, next + 3) : rest).trim();
             fs.writeFileSync(process.argv[1], section + "\n");
           ' "$BOT_CHANGE_DIR/release-notes.md"
-          git add -A -- .changeset CHANGELOG.md package.json README.md README.zh-CN.md dist manifest.json
+          git add -- .changeset CHANGELOG.md package.json README.md README.zh-CN.md dist manifest.json
           git diff --cached --binary > "$BOT_CHANGE_DIR/changes.patch"
           git diff --cached --name-only > "$BOT_CHANGE_DIR/files.txt"
           cat "$BOT_CHANGE_DIR/files.txt"
@@ -734,6 +736,7 @@ jobs:
           persist-credentials: false
           ref: ${{ (github.event_name == 'workflow_dispatch' && inputs.replay_version != '') && format('refs/tags/v{0}', inputs.replay_version) || '' }}
           sparse-checkout: |
+            .github/scripts/check-release-state.mjs
             scripts/sign-release.mjs
             manifest.json
           sparse-checkout-cone-mode: false
@@ -784,18 +787,21 @@ jobs:
         run: |
           TAG="v${VERSION}"
           NOTES="artifacts/release-notes/RELEASE_NOTES.md"
-          if IS_DRAFT="$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
-            if [ "$IS_DRAFT" != "true" ]; then
-              echo "Release ${TAG} is already published; published assets are never replaced."
-              exit 0
-            fi
+          GH_STATE="$(node signer/.github/scripts/check-release-state.mjs github --repo "$GH_REPO" --tag "$TAG")"
+          if [ "$GH_STATE" = "published" ]; then
+            echo "Release ${TAG} is already published; published assets are never replaced."
+            exit 0
+          elif [ "$GH_STATE" = "draft" ]; then
             echo "Resuming unpublished draft ${TAG}; draft assets are replaced with this build."
             gh release upload "$TAG" artifacts/release/* --clobber
-          else
+          elif [ "$GH_STATE" = "missing" ]; then
             gh release create "$TAG" --draft --target "$TARGET_SHA" \
               --title "Antigravity Theme ${TAG}" \
               --notes-file "$NOTES"
             gh release upload "$TAG" artifacts/release/*
+          else
+            echo "::error::Unexpected GitHub release state: ${GH_STATE}"
+            exit 1
           fi
           gh release edit "$TAG" --draft=false --title "Antigravity Theme ${TAG}" --notes-file "$NOTES"
 
@@ -807,9 +813,13 @@ jobs:
           NPM_VER="$(npm -v)"
           echo "npm ${NPM_VER}"
           node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); if (a < 11 || (a === 11 && (b < 5 || (b === 5 && c < 1)))) { console.error("npm >= 11.5.1 is required for trusted publishing"); process.exit(1); }' "$NPM_VER"
-          if npm view "@django9944/antigravity-theme@${VERSION}" version >/dev/null 2>&1; then
+          NPM_STATE="$(node signer/.github/scripts/check-release-state.mjs npm --package "@django9944/antigravity-theme" --version "$VERSION")"
+          if [ "$NPM_STATE" = "published" ]; then
             echo "@django9944/antigravity-theme@${VERSION} is already on npm; skipping."
             exit 0
+          elif [ "$NPM_STATE" != "missing" ]; then
+            echo "::error::Unexpected npm package state: ${NPM_STATE}"
+            exit 1
           fi
           npm publish "artifacts/npm-pack/django9944-antigravity-theme-${VERSION}.tgz" --provenance --access public
 
