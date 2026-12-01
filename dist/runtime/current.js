@@ -5,7 +5,7 @@
 'use strict';
 if (window.__antigravityThemeEngineLoaded) return;
 window.__antigravityThemeEngineLoaded = true;
-const THEME_PACK_VERSION = "v0.2.8";
+const THEME_PACK_VERSION = "v0.3.0";
 const THEME_PACK_REPO = "Django9944/antigravity-theme";
 const DEFAULT_RELEASE_URL = `https://github.com/${THEME_PACK_REPO}/releases/latest`;
 const UPDATE_CACHE_KEY = 'ag_custom_theme_update_cache_v1';
