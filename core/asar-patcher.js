@@ -429,6 +429,7 @@ function readFuseWireFromBinary(binPath) {
                     return {
                         fuseVersion,
                         fuseCount,
+                        runAsNodeEnabled: readFuseFlag(0),
                         asarIntegrityValidationEnabled: readFuseFlag(4),
                         onlyLoadAppFromAsarEnabled: readFuseFlag(5)
                     };
@@ -507,6 +508,7 @@ function inspectHostFuses(targetAsar, parsed) {
         binaryPath,
         fuseVersion: wire ? wire.fuseVersion : null,
         fuseCount: wire ? wire.fuseCount : null,
+        runAsNodeEnabled: wire ? wire.runAsNodeEnabled : null,
         asarIntegrityValidationEnabled: wire ? wire.asarIntegrityValidationEnabled : null,
         onlyLoadAppFromAsarEnabled: wire ? wire.onlyLoadAppFromAsarEnabled : null,
         actualHeaderSha256,
@@ -604,6 +606,12 @@ function main() {
         if (outputAsar === '--json') {
             console.log(JSON.stringify(report, null, 2));
         } else {
+            const runAsNodeLabel =
+                fuses.runAsNodeEnabled === true
+                    ? 'Enabled'
+                    : fuses.runAsNodeEnabled === false
+                        ? 'Disabled'
+                        : 'Unavailable';
             const fuseLabel =
                 fuses.asarIntegrityValidationEnabled === true
                     ? 'Enabled (BLOCKED)'
@@ -625,6 +633,7 @@ function main() {
             console.log(`Matched Anchor : ${report.matchedAnchor || '<NONE>'}`);
             console.log(`Integrity OK   : ${report.integrityOk}`);
             console.log(`Bounds OK      : ${report.boundsOk}`);
+            console.log(`Fuse RunAsNode : ${runAsNodeLabel}`);
             console.log(`Fuse Integrity : ${fuseLabel}`);
             console.log(`Plist Hash     : ${plistLabel}`);
             console.log('--------------------------------');

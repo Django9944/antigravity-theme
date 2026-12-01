@@ -811,14 +811,60 @@ function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform } = {}) {
     return newManifest;
 }
 
+function sanitizeEnvVal(val) {
+    return String(val ?? '').replace(/[\r\n]+/g, ' ').trim();
+}
+
+function formatEnvLines(fields) {
+    const lines = [];
+    for (const [rawKey, rawVal] of Object.entries(fields || {})) {
+        if (!/^[A-Z0-9_]+$/.test(rawKey)) {
+            throw new Error(`Invalid env key: ${rawKey}`);
+        }
+        if (Array.isArray(rawVal)) {
+            for (const item of rawVal) {
+                lines.push(`${rawKey}=${sanitizeEnvVal(item)}`);
+            }
+        } else if (typeof rawVal === 'boolean') {
+            lines.push(`${rawKey}=${rawVal ? '1' : '0'}`);
+        } else {
+            lines.push(`${rawKey}=${sanitizeEnvVal(rawVal)}`);
+        }
+    }
+    return lines.length > 0 ? `${lines.join('\n')}\n` : '';
+}
+
+function parseCliFlags(args) {
+    let platform;
+    let format = 'json';
+    const positional = [];
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+        if (arg === '--platform') {
+            platform = args[++i];
+        } else if (arg.startsWith('--platform=')) {
+            platform = arg.slice('--platform='.length);
+        } else if (arg === '--format') {
+            format = String(args[++i] || '').trim().toLowerCase();
+        } else if (arg.startsWith('--format=')) {
+            format = arg.slice('--format='.length).trim().toLowerCase();
+        } else {
+            positional.push(arg);
+        }
+    }
+    if (format !== 'json' && format !== 'env') {
+        throw new Error(`不支持的输出格式: ${format}（仅支持 json / env）`);
+    }
+    return { platform, format, positional };
+}
+
 async function runCli() {
     const args = process.argv.slice(2);
     const cmd = args[0];
     const manifest = loadManifest();
+    const { platform: plat, format, positional } = parseCliFlags(args.slice(1));
 
     if (cmd === 'check') {
-        const platIdx = args.indexOf('--platform');
-        const plat = platIdx >= 0 ? args[platIdx + 1] : undefined;
         const rel = await fetchLatestRelease(manifest.repo, plat);
         const hasUpdate = Boolean(rel.tag) && compareSemver(rel.tag, manifest.version) > 0;
         const out = {
@@ -834,30 +880,50 @@ async function runCli() {
             signatureUrl: rel.signatureUrl,
             summary: extractReleaseSummary(rel.body, 8)
         };
-        console.log(JSON.stringify(out, null, 2));
+        if (format === 'env') {
+            process.stdout.write(formatEnvLines({
+                REPO: out.repo,
+                CURRENT_VERSION: out.currentVersion,
+                REMOTE_TAG: out.remoteTag,
+                HAS_UPDATE: out.hasUpdate,
+                PUBLISHED_AT: out.publishedAt,
+                HTML_URL: out.htmlUrl,
+                ASSET_NAME: out.assetName || '',
+                ASSET_URL: out.assetUrl || '',
+                CHECKSUM_URL: out.checksumUrl || '',
+                SIGNATURE_URL: out.signatureUrl || '',
+                SUMMARY_LINE: out.summary
+            }));
+        } else {
+            console.log(JSON.stringify(out, null, 2));
+        }
         return;
     }
 
     if (cmd === 'download') {
-        const workDir = args[1];
-        const platIdx = args.indexOf('--platform');
-        const plat = platIdx >= 0 ? args[platIdx + 1] : undefined;
+        const workDir = positional[0];
         const out = await downloadRelease({ workDir, manifest, platform: plat });
-        console.log(JSON.stringify(out, null, 2));
+        if (format === 'env') {
+            process.stdout.write(formatEnvLines({
+                REMOTE_TAG: out.remoteTag,
+                OLD_VERSION: out.oldVersion,
+                NEW_VERSION: out.newVersion,
+                OLD_HOOK_VERSION: out.oldHookVersion,
+                NEW_HOOK_VERSION: out.newHookVersion,
+                HOOK_CHANGED: out.hookChanged,
+                SIGNATURE_VERIFIED: out.signatureVerified,
+                SIGNING_KEY_ID: out.signingKeyId || '',
+                CHECKSUM_VERIFIED: out.checksumVerified,
+                ZIP_SHA256: out.zipSha256,
+                STAGING_DIR: out.stagingDir
+            }));
+        } else {
+            console.log(JSON.stringify(out, null, 2));
+        }
         return;
     }
 
     if (cmd === 'apply') {
-        const platIdx = args.indexOf('--platform');
-        const plat = platIdx >= 0 ? args[platIdx + 1] : undefined;
-        const positional = [];
-        for (let i = 1; i < args.length; i++) {
-            if (args[i] === '--platform') {
-                i++;
-                continue;
-            }
-            positional.push(args[i]);
-        }
         const stagingDir = positional[0];
         const repoDir = positional[1];
         const themeDirs = positional.slice(2).filter(Boolean);
@@ -910,6 +976,7 @@ if (require.main === module) {
         extractReleaseSummary,
         resolvePayloadSource,
         resolveStagingRoot,
+        formatEnvLines,
         downloadRelease,
         applyUpdate
     };
