@@ -942,4 +942,19 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       );
     }
   });
+
+  it('provides visible :focus-visible outline for #antigravity-theme-btn without inline outline:none (Task 27)', () => {
+    const companionCss = readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/companion.css'), 'utf8');
+    const engineJs = readFileSync(resolve(ROOT_DIR, 'src/runtime/engine-template.js'), 'utf8');
+
+    const focusRuleMatch = /#antigravity-theme-btn:focus-visible\s*\{([^}]*)\}/.exec(companionCss);
+    expect(focusRuleMatch, 'companion.css must define #antigravity-theme-btn:focus-visible').not.toBeNull();
+    const outlineMatch = /outline\s*:\s*([^;\n}]+)/i.exec(focusRuleMatch![1]!);
+    expect(outlineMatch, '#antigravity-theme-btn:focus-visible must set an outline').not.toBeNull();
+    expect(outlineMatch![1]!.replace(/\s*!important\s*$/i, '').trim()).not.toBe('none');
+
+    const btnCssMatch = /btn\.style\.cssText\s*=\s*`([\s\S]*?)`;/.exec(engineJs);
+    expect(btnCssMatch, 'engine-template.js must define btn.style.cssText').not.toBeNull();
+    expect(btnCssMatch![1]!).not.toMatch(/outline\s*:\s*none/i);
+  });
 });

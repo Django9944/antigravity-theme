@@ -1295,9 +1295,19 @@
         } catch (e) {}
     }
 
+    function getDropdownMenuItems(dropdown) {
+        if (!dropdown) return [];
+        const items = Array.from(dropdown.querySelectorAll('.antigravity-theme-item'));
+        const banner = dropdown.querySelector('#antigravity-theme-update-banner');
+        if (banner && banner.style.display !== 'none') {
+            items.push(banner);
+        }
+        return items;
+    }
+
     function focusDropdownItem(dropdown, targetIndex) {
         if (!dropdown) return;
-        const items = Array.from(dropdown.querySelectorAll('.antigravity-theme-item'));
+        const items = getDropdownMenuItems(dropdown);
         if (!items.length) return;
         const safeIdx = ((targetIndex % items.length) + items.length) % items.length;
         items.forEach((el, idx) => {
@@ -1328,7 +1338,7 @@
             dropdown.style.display = 'block';
             dropdown.setAttribute('data-browser-occluder', 'true');
             if (opts && opts.focusActive) {
-                const items = Array.from(dropdown.querySelectorAll('.antigravity-theme-item'));
+                const items = getDropdownMenuItems(dropdown);
                 let idx = items.findIndex((el) => el.dataset.themeId === activeThemeId());
                 if (opts.focusEdge === 'first') idx = 0;
                 else if (opts.focusEdge === 'last') idx = items.length - 1;
@@ -1392,7 +1402,6 @@
             box-shadow: none;
             cursor: pointer;
             transition: opacity 0.15s ease, filter 0.15s ease, background-color 0.15s ease;
-            outline: none;
             font-family: inherit;
             line-height: 1;
             flex: 0 0 auto;
@@ -1514,6 +1523,8 @@
 
         const updateBanner = document.createElement('div');
         updateBanner.id = 'antigravity-theme-update-banner';
+        updateBanner.setAttribute('role', 'menuitem');
+        updateBanner.setAttribute('tabindex', '-1');
         updateBanner.style.cssText = `
             display: none;
             align-items: center;
@@ -1532,12 +1543,15 @@
             transition: background-color 0.15s ease;
         `;
         applyNoDragStyle(updateBanner);
+        function openUpdateBanner(restoreFocus) {
+            const targetUrl = updateBanner.dataset.releaseUrl || `https://github.com/${THEME_PACK_REPO}/releases/latest`;
+            try { window.open(targetUrl, '_blank', 'noopener,noreferrer'); } catch (err) {}
+            setDropdownOpenState(dropdown, false, btn, restoreFocus ? { restoreFocus: true } : undefined);
+        }
         updateBanner.onclick = (e) => {
             e.preventDefault();
             e.stopPropagation();
-            const targetUrl = updateBanner.dataset.releaseUrl || `https://github.com/${THEME_PACK_REPO}/releases/latest`;
-            try { window.open(targetUrl, '_blank', 'noopener,noreferrer'); } catch (err) {}
-            setDropdownOpenState(dropdown, false);
+            openUpdateBanner(false);
         };
         dropdown.appendChild(updateBanner);
 
@@ -1561,7 +1575,7 @@
         };
 
         dropdown.onkeydown = (e) => {
-            const items = Array.from(dropdown.querySelectorAll('.antigravity-theme-item'));
+            const items = getDropdownMenuItems(dropdown);
             if (!items.length) return;
             const curIdx = items.indexOf(document.activeElement);
             if (e.key === 'ArrowDown') {
@@ -1579,6 +1593,10 @@
             } else if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 const focusedItem = items[curIdx >= 0 ? curIdx : 0];
+                if (focusedItem && focusedItem.id === 'antigravity-theme-update-banner') {
+                    openUpdateBanner(true);
+                    return;
+                }
                 if (focusedItem && focusedItem.dataset.themeId) {
                     applyTheme(focusedItem.dataset.themeId);
                 }
