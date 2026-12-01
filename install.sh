@@ -558,7 +558,11 @@ rotate_autoheal_log() {
         sz="$(wc -c < "$AUTOHEAL_LOG" 2>/dev/null | tr -d ' ' || echo 0)"
         if [ "${sz:-0}" -gt 262144 ]; then
             local tmp_log="${AUTOHEAL_LOG}.tmp"
-            tail -n 200 "$AUTOHEAL_LOG" > "$tmp_log" 2>/dev/null && mv -f "$tmp_log" "$AUTOHEAL_LOG" || rm -f "$tmp_log"
+            if tail -n 200 "$AUTOHEAL_LOG" > "$tmp_log" 2>/dev/null; then
+                mv -f "$tmp_log" "$AUTOHEAL_LOG" || rm -f "$tmp_log"
+            else
+                rm -f "$tmp_log"
+            fi
         fi
     fi
 }
@@ -767,18 +771,18 @@ if [ "$MODE" = "check-update" ]; then
 
     if [ -z "$REMOTE_TAG" ]; then
         warn "检查更新失败（无法获取远端版本信息，或仓库尚未发布正式 Release）。"
-        printf "${C_GRAY}    您也可以随时直接在浏览器中访问：${C_RESET}\n"
-        printf "${C_CYAN}    %s${C_RESET}\n" "$RELEASES_URL"
+        printf '%s    您也可以随时直接在浏览器中访问：%s\n' "$C_GRAY" "$C_RESET"
+        printf '%s    %s%s\n' "$C_CYAN" "$RELEASES_URL" "$C_RESET"
         exit 0
     fi
 
     if [ "$HAS_UPDATE" = "1" ]; then
         echo ""
         ok "发现新版本：${REMOTE_TAG} （当前版本：${CURRENT_VERSION}）"
-        printf "${C_GRAY}    发布时间：%s${C_RESET}\n" "$PUBLISHED_AT"
+        printf '%s    发布时间：%s%s\n' "$C_GRAY" "$PUBLISHED_AT" "$C_RESET"
         if [ -n "$SUMMARY_TEXT" ]; then
-            printf "\n${C_YELLOW}更新内容描述：${C_RESET}\n"
-            printf "${C_GRAY}%s${C_RESET}\n" "$SUMMARY_TEXT"
+            printf '\n%s更新内容描述：%s\n' "$C_YELLOW" "$C_RESET"
+            printf '%s%s%s\n' "$C_GRAY" "$SUMMARY_TEXT" "$C_RESET"
         fi
         echo ""
         if [ "$NON_INTERACTIVE" -eq 0 ]; then
@@ -801,13 +805,13 @@ normalize_app_path() {
     local input="$1"
     input="${input%/}"
     if [ -f "$input" ] && [ "$(basename "$input")" = "app.asar" ]; then
-        echo "$(cd "$(dirname "$input")/../.." && pwd)"
+        (cd "$(dirname "$input")/../.." && pwd)
         return 0
     elif [ -d "$input" ] && [ -f "$input/app.asar" ]; then
-        echo "$(cd "$input/../.." && pwd)"
+        (cd "$input/../.." && pwd)
         return 0
     elif [ -d "$input" ] && [ -f "$input/Contents/Resources/app.asar" ]; then
-        echo "$(cd "$input" && pwd)"
+        (cd "$input" && pwd)
         return 0
     fi
     return 1
@@ -1168,9 +1172,9 @@ if [ "$MODE" = "enable-auto-heal" ]; then
         ok "已迁移并移除旧版 LaunchAgent (${LEGACY_LAUNCH_AGENT_LABEL})"
     fi
     ok "已启用宿主升级自动恢复监听 (LaunchAgent: ${LAUNCH_AGENT_LABEL})"
-    printf "${C_GRAY}    监听目标: %s${C_RESET}\n" "$ASAR_PATH"
-    printf "${C_GRAY}    引擎脚本: %s${C_RESET}\n" "$ENGINE_SCRIPT"
-    printf "${C_GRAY}    停用命令: ./install.sh --disable-auto-heal${C_RESET}\n"
+    printf '%s    监听目标: %s%s\n' "$C_GRAY" "$ASAR_PATH" "$C_RESET"
+    printf '%s    引擎脚本: %s%s\n' "$C_GRAY" "$ENGINE_SCRIPT" "$C_RESET"
+    printf '%s    停用命令: ./install.sh --disable-auto-heal%s\n' "$C_GRAY" "$C_RESET"
     exit 0
 fi
 
@@ -1328,8 +1332,8 @@ if [ "$MODE" = "update" ]; then
     fi
 
     if [ -n "$SUMMARY_TEXT" ]; then
-        printf "\n${C_YELLOW}本次版本更新描述 (${REMOTE_TAG})：${C_RESET}\n"
-        printf "${C_GRAY}%s${C_RESET}\n\n" "$SUMMARY_TEXT"
+        printf '\n%s本次版本更新描述 (%s)：%s\n' "$C_YELLOW" "$REMOTE_TAG" "$C_RESET"
+        printf '%s%s%s\n\n' "$C_GRAY" "$SUMMARY_TEXT" "$C_RESET"
     fi
 
     # Pre-download write check on user/package/engine targets (no app bundle check required before knowing hookChanged).
@@ -1649,10 +1653,10 @@ fi
 AUTOHEAL_RESULT="HEALED"
 
 echo ""
-printf "${C_CYAN}================ 安装完成 ================${C_RESET}\n"
+printf '%s================ 安装完成 ================%s\n' "$C_CYAN" "$C_RESET"
 echo " 启动或重启 Antigravity，点击右上角主题按钮即可切换 7 大天体系列（Orbital / Prism / Zenith / Lagoon / Solar / Nova / Nebula）× 深浅共 14 款毛玻璃主题。"
 echo " 卸载方式：双击 uninstall.command 或运行 ./install.sh --uninstall"
-printf "${C_CYAN}==========================================${C_RESET}\n"
+printf '%s==========================================%s\n' "$C_CYAN" "$C_RESET"
 
 if [ "$NON_INTERACTIVE" -eq 0 ] && [ "$WAS_RUNNING" -eq 1 ]; then
     read -r -p "是否立即重新启动 Antigravity？(Y/N) [默认 Y]: " RELAUNCH_ANS || RELAUNCH_ANS="Y"
