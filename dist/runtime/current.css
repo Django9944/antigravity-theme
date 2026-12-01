@@ -7,6 +7,16 @@
    4. Low-distraction ghost icon toolbar switcher + native toolbar button feedback.
    5. OKLCH-verified per-family inline code capsules & Markdown reading hierarchy. */
 
+:root {
+  --ag-blur-sm: blur(12px);
+  --ag-blur-md: blur(14px);
+  --ag-blur-lg: blur(16px);
+  --ag-blur-lg-sat: blur(16px) saturate(112%);
+  --ag-blur-xl: blur(18px) saturate(150%);
+  --ag-blur-2xl: blur(20px);
+  --ag-blur-2xl-sat: blur(20px) saturate(120%);
+}
+
 /* ---------- 1. Media & Mermaid Lightbox Fullscreen + Dual Capsules ---------- */
 html[data-ag-custom-theme] [data-testid="media-modal"],
 html[data-ag-custom-theme] div[class*="animate-backdropFadeIn"]:has(~ * [data-testid="mermaid-lightbox-viewport"]) {
@@ -54,8 +64,8 @@ html[data-ag-custom-theme] [data-testid="media-modal-header"] > div {
   gap: 6px !important;
   padding: 0 10px !important;
   background: var(--media-capsule-bg, rgba(255, 255, 255, 0.16)) !important;
-  backdrop-filter: blur(20px) !important;
-  -webkit-backdrop-filter: blur(20px) !important;
+  backdrop-filter: var(--ag-blur-2xl) !important;
+  -webkit-backdrop-filter: var(--ag-blur-2xl) !important;
   border: 1px solid var(--media-capsule-border, rgba(255, 255, 255, 0.18)) !important;
   border-radius: 9999px !important;
   box-shadow: var(--media-capsule-shadow, 0 6px 20px rgba(0, 0, 0, 0.18)) !important;
@@ -98,8 +108,8 @@ html[data-ag-custom-theme] [data-testid="media-modal-zoom-controls"] {
   height: 40px !important;
   box-sizing: border-box !important;
   background: var(--media-capsule-bg, rgba(255, 255, 255, 0.16)) !important;
-  backdrop-filter: blur(20px) !important;
-  -webkit-backdrop-filter: blur(20px) !important;
+  backdrop-filter: var(--ag-blur-2xl) !important;
+  -webkit-backdrop-filter: var(--ag-blur-2xl) !important;
   border: 1px solid var(--media-capsule-border, rgba(255, 255, 255, 0.18)) !important;
   border-radius: 9999px !important;
   box-shadow: var(--media-capsule-shadow, 0 6px 20px rgba(0, 0, 0, 0.18)) !important;
@@ -436,8 +446,8 @@ html[data-ag-custom-theme]:is([data-ag-color-scheme="dark"], .dark, :has(> body.
 
 html[data-ag-custom-theme] :is(.agy-selection-pill, .selection-popup .agy-selection-pill):not(.settings-modal-container *):not([data-testid="media-modal"] *) {
   background-color: rgba(255, 255, 255, 0.90) !important;
-  backdrop-filter: blur(14px) !important;
-  -webkit-backdrop-filter: blur(14px) !important;
+  backdrop-filter: var(--ag-blur-md) !important;
+  -webkit-backdrop-filter: var(--ag-blur-md) !important;
   border: 1px solid rgba(15, 23, 42, 0.12) !important;
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12), 0 1px 4px rgba(15, 23, 42, 0.06) !important;
 }
@@ -551,6 +561,18 @@ html[data-ag-custom-theme]:is([data-ag-color-scheme="dark"], .dark, :has(> body.
 }
 
 @media (prefers-reduced-transparency: reduce) {
+  :root {
+    --ag-popover-backdrop: none;
+    --ag-blur-sm: none;
+    --ag-blur-md: none;
+    --ag-blur-lg: none;
+    --ag-blur-lg-sat: none;
+    --ag-blur-xl: none;
+    --ag-blur-2xl: none;
+    --ag-blur-2xl-sat: none;
+  }
+
+  #antigravity-theme-dropdown,
   html[data-ag-custom-theme] [data-testid="media-modal-header"] > div,
   html[data-ag-custom-theme] [data-testid="media-modal-zoom-controls"],
   html[data-ag-custom-theme] :is(.agy-selection-pill, .selection-popup .agy-selection-pill):not(.settings-modal-container *):not([data-testid="media-modal"] *) {

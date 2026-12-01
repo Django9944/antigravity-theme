@@ -301,8 +301,8 @@ div[class*="absolute"][class*="right-0"][class*="top-0"] button:hover {
   font-family: inherit !important;
   color: var(--foreground) !important;
   background: rgba(255, 255, 255, 0.72) !important;
-  backdrop-filter: blur(12px) !important;
-  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: var(--ag-blur-sm) !important;
+  -webkit-backdrop-filter: var(--ag-blur-sm) !important;
   border: 1px solid rgba(255, 255, 255, 0.92) !important;
   border-radius: 6px !important;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
@@ -328,8 +328,8 @@ div[class*="bg-card-border"]:has(textarea),
 .surface-composer:has([contenteditable="true"]),
 .surface-composer:has(textarea) {
   background: rgba(255, 255, 255, 0.78) !important;
-  backdrop-filter: blur(16px) saturate(112%) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(112%) !important;
+  backdrop-filter: var(--ag-blur-lg-sat) !important;
+  -webkit-backdrop-filter: var(--ag-blur-lg-sat) !important;
   border: 1px solid rgba(255, 255, 255, 0.85) !important;
   border-radius: 16px !important;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
@@ -780,7 +780,7 @@ button[aria-label*="bottom" i]:has(svg) {
   border: 1px solid var(--ag-popover-border) !important;
   border-radius: 9999px !important;
   box-shadow: var(--ag-shadow-floating) !important;
-  backdrop-filter: blur(12px) !important;
+  backdrop-filter: var(--ag-blur-sm) !important;
   z-index: 30 !important;
 }
 
@@ -1366,8 +1366,8 @@ button[data-tooltip-id="input-send-button-record-tooltip"][aria-pressed="true"] 
   border-bottom: 0 !important;
   border-radius: 16px 16px 0 0 !important;
   box-shadow: var(--voice-panel-shadow) !important;
-  -webkit-backdrop-filter: blur(18px) saturate(150%) !important;
-  backdrop-filter: blur(18px) saturate(150%) !important;
+  -webkit-backdrop-filter: var(--ag-blur-xl) !important;
+  backdrop-filter: var(--ag-blur-xl) !important;
 }
 
 [data-testid="live-docked"] div:has(> [data-testid="live-docked-scroll"]) {
@@ -1681,8 +1681,8 @@ button[data-tooltip-id="input-send-button-record-tooltip"][aria-pressed="true"] 
   background-image: none !important;
   border: 1px solid var(--voice-panel-border) !important;
   box-shadow: var(--voice-card-shadow) !important;
-  -webkit-backdrop-filter: blur(18px) saturate(150%) !important;
-  backdrop-filter: blur(18px) saturate(150%) !important;
+  -webkit-backdrop-filter: var(--ag-blur-xl) !important;
+  backdrop-filter: var(--ag-blur-xl) !important;
 }
 
 [data-testid="voice-dock-compose"],
@@ -1949,8 +1949,8 @@ div.border-b:has(.agy-aux-tab) {
 
 :is(.agy-aux-tab, button[data-tab-id])[class*="bg-secondary"] {
   background-color: rgba(255, 255, 255, 0.55) !important;
-  backdrop-filter: blur(12px) !important;
-  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: var(--ag-blur-sm) !important;
+  -webkit-backdrop-filter: var(--ag-blur-sm) !important;
   border-radius: 6px !important;
   color: var(--ag-fg) !important;
 }
@@ -2134,8 +2134,8 @@ div[class*="animate-modalFadeIn"]:has([data-testid="mermaid-lightbox-viewport"])
   gap: 4px !important;
   padding: 0 8px !important;
   background: var(--media-capsule-bg) !important;
-  backdrop-filter: blur(20px) saturate(120%) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(120%) !important;
+  backdrop-filter: var(--ag-blur-2xl-sat) !important;
+  -webkit-backdrop-filter: var(--ag-blur-2xl-sat) !important;
   border: 1px solid var(--media-capsule-border) !important;
   border-radius: 9999px !important;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12) !important;
@@ -2179,8 +2179,8 @@ div[class*="animate-modalFadeIn"]:has([data-testid="mermaid-lightbox-viewport"])
   gap: 2px !important;
   padding: 0 8px !important;
   background: var(--media-capsule-bg) !important;
-  backdrop-filter: blur(20px) saturate(120%) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(120%) !important;
+  backdrop-filter: var(--ag-blur-2xl-sat) !important;
+  -webkit-backdrop-filter: var(--ag-blur-2xl-sat) !important;
   border: 1px solid var(--media-capsule-border) !important;
   border-radius: 9999px !important;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12) !important;
@@ -2234,8 +2234,8 @@ div:has(> input[data-testid="history-search-input"]),
 div:has(> input[data-testid="customizations-search"]),
 [data-testid="sidecars-view"] div.relative:has(> input) {
   background: rgba(255, 255, 255, 0.82) !important;
-  backdrop-filter: blur(12px) !important;
-  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: var(--ag-blur-sm) !important;
+  -webkit-backdrop-filter: var(--ag-blur-sm) !important;
   border: 1px solid rgba(255, 255, 255, 0.92) !important;
   border-radius: 8px !important;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06) !important;
@@ -2251,8 +2251,8 @@ div:has(> input[data-testid="customizations-search"]):focus-within,
 
 [data-testid="sidecars-view"] button:is([data-testid="sidecar-create-with-prompt"], [data-testid="sidecar-new-button"]) {
   background: rgba(255, 255, 255, 0.72) !important;
-  backdrop-filter: blur(12px) !important;
-  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: var(--ag-blur-sm) !important;
+  -webkit-backdrop-filter: var(--ag-blur-sm) !important;
   border: 1px solid rgba(255, 255, 255, 0.92) !important;
   border-radius: 8px !important;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
@@ -2266,8 +2266,8 @@ div:has(> input[data-testid="customizations-search"]):focus-within,
 nav[data-testid="plugins-tabs"],
 div.inline-flex.rounded-full:has(> a[href*="/plugins"]) {
   background: rgba(255, 255, 255, 0.72) !important;
-  backdrop-filter: blur(12px) !important;
-  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: var(--ag-blur-sm) !important;
+  -webkit-backdrop-filter: var(--ag-blur-sm) !important;
   border: 1px solid rgba(255, 255, 255, 0.92) !important;
   border-radius: 8px !important;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
@@ -2290,8 +2290,8 @@ nav[data-testid="plugins-tabs"] [data-testid^="plugins-tab-"]:not([aria-current=
 
 div[class*="sticky"][class*="top-0"] div[class*="bg-card"]:has(svg):not([class*="user-input-buttons-container"]) {
   background-color: rgba(255, 255, 255, 0.88) !important;
-  backdrop-filter: blur(16px) !important;
-  -webkit-backdrop-filter: blur(16px) !important;
+  backdrop-filter: var(--ag-blur-lg) !important;
+  -webkit-backdrop-filter: var(--ag-blur-lg) !important;
   border: 1px solid var(--ag-popover-border) !important;
   border-radius: 10px !important;
   box-shadow: var(--ag-shadow-floating) !important;
@@ -2457,6 +2457,13 @@ textarea:focus-visible,
     --ag-surface-popover: var(--ag-surface-popover-opaque);
     --ag-surface-modal: var(--ag-surface-popover-opaque);
     --ag-popover-backdrop: none;
+    --ag-blur-sm: none;
+    --ag-blur-md: none;
+    --ag-blur-lg: none;
+    --ag-blur-lg-sat: none;
+    --ag-blur-xl: none;
+    --ag-blur-2xl: none;
+    --ag-blur-2xl-sat: none;
   }
 
   html:not([data-has-browser-hole="true"]):not(:has(> body[data-has-browser-hole="true"])),
@@ -2491,6 +2498,7 @@ textarea:focus-visible,
   [data-testid="voice-dock-compose"],
   [data-testid="voice-dock-composer"] > div,
   button[aria-label="Scroll to Bottom"],
+  #antigravity-theme-dropdown,
   [data-testid="media-modal-header"] > div,
   [data-testid="media-modal-zoom-controls"] {
     backdrop-filter: none !important;

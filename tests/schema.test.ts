@@ -859,4 +859,71 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       expect(reducedBody).toContain(token);
     }
   });
+
+  it('routes every non-none backdrop-filter through blur variables cleared under prefers-reduced-transparency (Task 26)', () => {
+    const extractMediaBlock = (css: string, mediaNeedle: string): string => {
+      const idx = css.indexOf(mediaNeedle);
+      if (idx < 0) return '';
+      const start = css.indexOf('{', idx);
+      if (start < 0) return '';
+      let depth = 0;
+      for (let i = start; i < css.length; i += 1) {
+        if (css[i] === '{') depth += 1;
+        else if (css[i] === '}') {
+          depth -= 1;
+          if (depth === 0) return css.slice(start + 1, i);
+        }
+      }
+      return '';
+    };
+
+    const files = [
+      'src/runtime/styles/host-surfaces.css',
+      'src/runtime/styles/host-dark-overrides.css',
+      'src/runtime/styles/companion.css',
+      'src/runtime/engine-template.js',
+    ] as const;
+
+    const usedBlurVars = new Set<string>();
+    const rawBlurViolations: string[] = [];
+
+    for (const rel of files) {
+      const raw = readFileSync(resolve(ROOT_DIR, rel), 'utf8');
+      const text = rel.endsWith('.css') ? raw.replace(/\/\*[\s\S]*?\*\//g, '') : raw;
+      const declRe = /(?:^|[;{\s])((?:-webkit-)?backdrop-filter)\s*:\s*([^;\n}]+)/gi;
+      let m: RegExpExecArray | null;
+      while ((m = declRe.exec(text)) !== null) {
+        const prop = m[1]!;
+        const val = m[2]!.replace(/\s*!important\s*$/i, '').trim();
+        if (val === 'none') continue;
+        const varMatch = /^var\((--ag-(?:popover-backdrop|(?:backdrop|blur)-[a-z0-9-]+))(?:,\s*[^)]+)?\)$/.exec(val);
+        if (!varMatch) {
+          rawBlurViolations.push(`${rel}: ${prop}: ${m[2]!.trim()}`);
+        } else {
+          usedBlurVars.add(varMatch[1]!);
+        }
+      }
+    }
+
+    expect(rawBlurViolations, 'Every non-none backdrop-filter must reference a blur custom property').toEqual([]);
+    expect(usedBlurVars.size).toBeGreaterThanOrEqual(2);
+
+    const companionCss = readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/companion.css'), 'utf8');
+    const hostSurfacesCss = readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/host-surfaces.css'), 'utf8');
+    const companionReduced = extractMediaBlock(companionCss, '@media (prefers-reduced-transparency: reduce)');
+    const hostReduced = extractMediaBlock(hostSurfacesCss, '@media (prefers-reduced-transparency: reduce)');
+
+    expect(companionReduced).toBeTruthy();
+    expect(hostReduced).toBeTruthy();
+    expect(companionReduced).toContain('#antigravity-theme-dropdown');
+
+    for (const varName of usedBlurVars) {
+      expect(companionReduced, `companion.css reduced-transparency must clear ${varName}`).toMatch(
+        new RegExp(`${varName}\\s*:\\s*none\\b`),
+      );
+      expect(hostReduced, `host-surfaces.css reduced-transparency must clear ${varName}`).toMatch(
+        new RegExp(`${varName}\\s*:\\s*none\\b`),
+      );
+    }
+  });
 });

@@ -752,8 +752,8 @@ div:has(> input[data-testid="customizations-search"]):focus-within,
 nav[data-testid="plugins-tabs"],
 div.inline-flex.rounded-full:has(> a[href*="/plugins"]) {
   background: rgba(255, 255, 255, 0.08) !important;
-  backdrop-filter: blur(12px) !important;
-  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: var(--ag-blur-sm) !important;
+  -webkit-backdrop-filter: var(--ag-blur-sm) !important;
   border: 1px solid var(--border) !important;
   border-radius: 8px !important;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.20) !important;
