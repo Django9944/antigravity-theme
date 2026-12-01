@@ -1228,11 +1228,19 @@ try {
             assert.ok(hr.stdout.includes('WIN_PROBE_OK'));
 
             // Non-engine mode (-DisableAutoHeal) must succeed even with no node on PATH
+            const sys32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+            const psDir = path.join(sys32, 'WindowsPowerShell', 'v1.0');
+            const noNodeEnv = { ...process.env };
+            for (const key of Object.keys(noNodeEnv)) {
+                if (key.toLowerCase() === 'path') delete noNodeEnv[key];
+            }
+            noNodeEnv.Path = `${sys32};${psDir}`;
             const disRes = spawnSync(
-                psExe,
+                path.join(psDir, 'powershell.exe'),
                 ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path, '-AppPath', appDir, '-DisableAutoHeal', '-NonInteractive'],
-                { encoding: 'utf8', env: { ...process.env, PATH: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32') } }
+                { encoding: 'utf8', env: noNodeEnv }
             );
+            assert.equal(disRes.error, undefined, `Windows -DisableAutoHeal spawn error: ${disRes.error?.message}`);
             assert.equal(disRes.status, 0, `Windows -DisableAutoHeal without node failed:\n${disRes.stdout}\n${disRes.stderr}`);
         });
     }
