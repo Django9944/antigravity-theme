@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
     classifyHostVersion,
@@ -1243,6 +1243,131 @@ try {
             assert.equal(disRes.error, undefined, `Windows -DisableAutoHeal spawn error: ${disRes.error?.message}`);
             assert.equal(disRes.status, 0, `Windows -DisableAutoHeal without node failed:\n${disRes.stdout}\n${disRes.stderr}`);
         });
+
+        await testAsync('Windows install.ps1 writes stock backup atomically, backfills missing metadata, and reports "无需回滚" when locked (INS-05, WIN-02, INS-01)', async () => {
+            const sys32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+            const psExe = path.join(sys32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+            const ps1Path = path.join(ROOT, 'install.ps1');
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+
+            const makeWinSandbox = (name, asarBuf) => {
+                const appDir = path.join(tmpDir, `${name}-App`);
+                const resDir = path.join(appDir, 'resources');
+                const userData = path.join(tmpDir, `${name}-UserData`);
+                fs.mkdirSync(resDir, { recursive: true });
+                fs.mkdirSync(userData, { recursive: true });
+                const asarPath = path.join(resDir, 'app.asar');
+                fs.writeFileSync(asarPath, asarBuf);
+                const backupPath = path.join(userData, 'custom-theme-backup', 'app.asar.stock');
+                const env = { ...process.env, AG_USER_DATA_DIR: userData, AG_AUTOHEAL_RETRY_DELAY: '0' };
+                const baseArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path, '-AppPath', appDir, '-NonInteractive'];
+                return {
+                    appDir,
+                    resDir,
+                    asarPath,
+                    userData,
+                    backupPath,
+                    backupMeta: `${backupPath}.json`,
+                    run: () => spawnSync(psExe, baseArgs, { encoding: 'utf8', env }),
+                    runAsync: () => new Promise((resolve, reject) => {
+                        const child = spawn(psExe, baseArgs, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+                        let stdout = '';
+                        let stderr = '';
+                        child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
+                        child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+                        child.on('error', reject);
+                        child.on('close', (status) => resolve({ status, stdout, stderr }));
+                    })
+                };
+            };
+
+            const withReadLock = async (targetPath, fn) => {
+                const lockScript = [
+                    '$ErrorActionPreference = "Stop"',
+                    '$stream = [System.IO.File]::Open($env:AGT_LOCK_TARGET, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)',
+                    'try {',
+                    '  Write-Output "LOCKED"',
+                    '  [Console]::Out.Flush()',
+                    '  [void][Console]::In.ReadLine()',
+                    '} finally {',
+                    '  $stream.Dispose()',
+                    '}'
+                ].join('; ');
+                const locker = spawn(psExe, ['-NoProfile', '-Command', lockScript], {
+                    env: { ...process.env, AGT_LOCK_TARGET: targetPath },
+                    stdio: ['pipe', 'pipe', 'pipe']
+                });
+                await new Promise((resolve, reject) => {
+                    let out = '';
+                    let err = '';
+                    const timer = setTimeout(() => reject(new Error(`Timed out waiting for Windows lock on ${targetPath}: out=${out} err=${err}`)), 10000);
+                    locker.stdout.on('data', (d) => {
+                        out += d.toString('utf8');
+                        if (out.includes('LOCKED')) {
+                            clearTimeout(timer);
+                            resolve();
+                        }
+                    });
+                    locker.stderr.on('data', (d) => { err += d.toString('utf8'); });
+                    locker.on('exit', (code) => {
+                        clearTimeout(timer);
+                        reject(new Error(`Lock helper exited early (${code}): out=${out} err=${err}`));
+                    });
+                });
+                try {
+                    return await fn();
+                } finally {
+                    await new Promise((resolve) => {
+                        locker.once('close', resolve);
+                        try { locker.stdin.write('unlock\n'); locker.stdin.end(); } catch { locker.kill(); resolve(); }
+                        setTimeout(() => { try { locker.kill(); } catch {} resolve(); }, 3000);
+                    });
+                }
+            };
+
+            // 1) Metadata backfill for pre-0.2.6 CLEAN app.asar.stock missing app.asar.stock.json.
+            const sbMeta = makeWinSandbox('WinBackfill', stockBuf);
+            let r = sbMeta.run();
+            assert.equal(r.status, 0, `initial Windows install failed:\n${r.stdout}\n${r.stderr}`);
+            fs.rmSync(sbMeta.backupMeta);
+            r = sbMeta.run();
+            assert.equal(r.status, 0, `Windows backfill (PATCHED_V2) failed:\n${r.stdout}\n${r.stderr}`);
+            assertStockBackupMetadata(sbMeta.backupMeta, stockBuf, 'unknown');
+
+            fs.writeFileSync(sbMeta.asarPath, stockBuf);
+            fs.rmSync(sbMeta.backupMeta);
+            r = sbMeta.run();
+            assert.equal(r.status, 0, `Windows backfill (CLEAN same hash) failed:\n${r.stdout}\n${r.stderr}`);
+            assertStockBackupMetadata(sbMeta.backupMeta, stockBuf, 'unknown');
+
+            // 2) Locked app.asar cannot be replaced -> must NOT roll back untouched app.asar and must report "无需回滚".
+            const sbLock = makeWinSandbox('WinAsarLock', stockBuf);
+            r = sbLock.run();
+            assert.equal(r.status, 0, `initial Windows install for lock test failed:\n${r.stdout}\n${r.stderr}`);
+            const patchedSha = sha256(fs.readFileSync(sbLock.asarPath));
+            const cleanBackupSha = sha256(fs.readFileSync(sbLock.backupPath));
+            assert.notEqual(patchedSha, cleanBackupSha);
+
+            const lockRes = await withReadLock(sbLock.asarPath, () => sbLock.runAsync());
+            const lockOut = `${lockRes.stdout}\n${lockRes.stderr}`;
+            assert.notEqual(lockRes.status, 0, `install.ps1 must fail when app.asar is locked:\n${lockOut}`);
+            assert.ok(lockOut.includes('无需回滚'), `locked app.asar failure must report "无需回滚":\n${lockOut}`);
+            assert.equal(sha256(fs.readFileSync(sbLock.asarPath)), patchedSha, 'locked app.asar must remain untouched (not overwritten by backup)');
+            assert.ok(!fs.readdirSync(sbLock.resDir).some((n) => n.includes('.tmp')), 'failed replace must clean up temp files');
+
+            // 3) Locked app.asar.stock backup write failure leaves existing backup untouched with no leftover .tmp files.
+            const updatedBuf = createSyntheticAsar(`${INS01_STOCK_UTILS}// host 2.38.0\n`);
+            const sbBakLock = makeWinSandbox('WinBackupLock', updatedBuf);
+            fs.mkdirSync(path.dirname(sbBakLock.backupPath), { recursive: true });
+            fs.writeFileSync(sbBakLock.backupPath, stockBuf);
+            const prevBakSha = sha256(stockBuf);
+
+            const bakRes = await withReadLock(sbBakLock.backupPath, () => sbBakLock.runAsync());
+            const bakOut = `${bakRes.stdout}\n${bakRes.stderr}`;
+            assert.notEqual(bakRes.status, 0, `install.ps1 must fail when app.asar.stock is locked:\n${bakOut}`);
+            assert.equal(sha256(fs.readFileSync(sbBakLock.backupPath)), prevBakSha, 'existing app.asar.stock must stay untouched when backup write fails');
+            assert.ok(!fs.readdirSync(path.dirname(sbBakLock.backupPath)).some((n) => n.includes('.tmp')), 'failed backup must clean up temp files');
+        });
     }
 
     if (process.platform === 'darwin' || process.platform === 'linux') {
@@ -1661,6 +1786,47 @@ try {
             assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(garbage), 'app.asar must stay untouched');
             assert.ok(fs.existsSync(sb.backup), 'backup must be kept');
             assert.ok(fs.existsSync(path.join(sb.fakeRes, 'custom-theme')), 'no further cleanup after an unparseable app.asar');
+        });
+
+        test('install.sh writes app.asar.stock atomically and backfills missing app.asar.stock.json for CLEAN backups (INS-05, INS-01)', () => {
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const sb = makeUnixSandbox('Ins05Atomic', stockBuf, '2.36.0');
+
+            // 1) Initial install creates CLEAN backup + metadata.
+            let r = sb.run('--install');
+            assert.equal(r.status, 0, `initial install failed:\n${output(r)}`);
+            assert.ok(fs.existsSync(sb.backupMeta));
+
+            // 2) Pre-0.2.6 CLEAN backup missing app.asar.stock.json: backfill when already PATCHED_V2...
+            fs.rmSync(sb.backupMeta);
+            r = sb.run('--install');
+            assert.equal(r.status, 0, `reinstall backfill (PATCHED_V2) failed:\n${output(r)}`);
+            assertStockBackupMetadata(sb.backupMeta, stockBuf, plistHostVersion('2.36.0'));
+
+            // ...and when app.asar is CLEAN with the same hash as app.asar.stock.
+            fs.writeFileSync(sb.fakeAsar, stockBuf);
+            fs.rmSync(sb.backupMeta);
+            r = sb.run('--install');
+            assert.equal(r.status, 0, `reinstall backfill (CLEAN same hash) failed:\n${output(r)}`);
+            assertStockBackupMetadata(sb.backupMeta, stockBuf, plistHostVersion('2.36.0'));
+
+            // 3) Backup copy failure must leave an existing app.asar.stock untouched with no leftover .tmp files.
+            const updatedBuf = createSyntheticAsar(`${INS01_STOCK_UTILS}// host 2.38.0\n`);
+            fs.writeFileSync(sb.fakeAsar, updatedBuf);
+            const backupDir = path.dirname(sb.backup);
+            const beforeBackupSha = sha256(fs.readFileSync(sb.backup));
+            fs.chmodSync(backupDir, 0o555);
+            try {
+                r = sb.run('--install');
+                // When running as root (uid 0) chmod 0555 does not block writes; only assert failure on non-root.
+                if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+                    assert.notEqual(r.status, 0, `install must fail when backup dir is read-only:\n${output(r)}`);
+                    assert.equal(sha256(fs.readFileSync(sb.backup)), beforeBackupSha, 'existing app.asar.stock must stay untouched on backup failure');
+                    assert.ok(!fs.readdirSync(backupDir).some((n) => n.includes('.tmp')), 'failed backup must not leave .tmp files');
+                }
+            } finally {
+                fs.chmodSync(backupDir, 0o755);
+            }
         });
 
         // HEAL-01..04 / CP-9: every path below is a sandbox; AG_LAUNCH_AGENTS_DIR + AG_LAUNCHCTL_BIN opt the
@@ -2086,6 +2252,45 @@ try {
         assert.equal(runPatcher(['strip', patchedPath, strippedPath]).status, 0);
         verifyNeighborIntact(strippedPath);
         assert.equal(sha256(fs.readFileSync(strippedPath)), stockHash);
+    });
+
+    test('core/asar-patcher.js calls fs.fsyncSync before closing rebuilt ASAR archives (INS-05)', () => {
+        const fsyncWork = fs.mkdtempSync(path.join(tmpDir, 'fsync-'));
+        const stockPath = path.join(fsyncWork, 'stock.asar');
+        const patchedPath = path.join(fsyncWork, 'patched.asar');
+        const strippedPath = path.join(fsyncWork, 'stripped.asar');
+        const logPath = path.join(fsyncWork, 'fsync.log');
+        const preloadPath = path.join(fsyncWork, 'preload.cjs');
+        fs.writeFileSync(stockPath, createSyntheticAsar(INS01_STOCK_UTILS));
+        fs.writeFileSync(
+            preloadPath,
+            [
+                `'use strict';`,
+                `const fs = require('node:fs');`,
+                `const orig = fs.fsyncSync.bind(fs);`,
+                `let count = 0;`,
+                `fs.fsyncSync = function patchedFsync(fd) { count++; return orig(fd); };`,
+                `process.on('exit', () => {`,
+                `  if (process.env.AGT_FSYNC_LOG) fs.appendFileSync(process.env.AGT_FSYNC_LOG, String(count) + '\\n');`,
+                `});`
+            ].join('\n'),
+            'utf8'
+        );
+
+        const runWithPreload = (args) => spawnSync(process.execPath, ['-r', preloadPath, PATCHER, ...args], {
+            encoding: 'utf8',
+            env: { ...process.env, ELECTRON_NO_ASAR: '1', AGT_FSYNC_LOG: logPath }
+        });
+
+        const inj = runWithPreload(['inject', stockPath, patchedPath]);
+        assert.equal(inj.status, 0, `inject with fsync preload failed:\n${inj.stderr}`);
+        const str = runWithPreload(['strip', patchedPath, strippedPath]);
+        assert.equal(str.status, 0, `strip with fsync preload failed:\n${str.stderr}`);
+
+        const counts = fs.readFileSync(logPath, 'utf8').trim().split(/\r?\n/).map((n) => Number(n));
+        assert.equal(counts.length, 2, 'expected two fsync count entries (inject and strip)');
+        assert.ok(counts[0] >= 1, `inject must call fs.fsyncSync before closing output archive (got ${counts[0]})`);
+        assert.ok(counts[1] >= 1, `strip must call fs.fsyncSync before closing output archive (got ${counts[1]})`);
     });
 
     await testAsync('core/updater.js httpGetBuffer validates redirect targets and enforces maxBytes caps', async () => {

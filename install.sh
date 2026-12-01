@@ -1336,6 +1336,8 @@ elif action == "strip":
     out = rebuild_asar(buf, data_start, tree, u_node, off, sz, clean_u)
     with open(output_asar, "wb") as f:
         f.write(out)
+        f.flush()
+        os.fsync(f.fileno())
     c_buf, c_ds, _, c_tree, _, c_node, _, _, _ = parse_asar(output_asar)
     if not verify_integrity(c_buf, c_ds, c_node) or not verify_all_bounds(c_buf, c_ds, c_tree):
         raise RuntimeError("剥离后的 ASAR 完整性校验未通过")
@@ -1355,6 +1357,8 @@ elif action == "inject":
     out = rebuild_asar(buf, data_start, tree, u_node, off, sz, new_u)
     with open(output_asar, "wb") as f:
         f.write(out)
+        f.flush()
+        os.fsync(f.fileno())
     c_buf, c_ds, _, c_tree, _, c_node, _, _, c_content = parse_asar(output_asar)
     if HOOK_START not in c_content or not verify_integrity(c_buf, c_ds, c_node) or not verify_all_bounds(c_buf, c_ds, c_tree):
         raise RuntimeError("注入后的临时 ASAR 完整性校验未通过")
@@ -1417,6 +1421,33 @@ write_stock_backup_metadata() {
 
 remove_stock_backup() {
     rm -f "$BACKUP_PATH" "$BACKUP_META_PATH"
+}
+
+write_stock_backup_atomically() {
+    local src="${1:-$ASAR_PATH}"
+    local sha_re='^[0-9a-f]{64}$'
+    local src_hash tmp_bak tmp_hash
+    src_hash="$(file_sha256 "$src" 2>/dev/null || true)"
+    if ! [[ $src_hash =~ $sha_re ]]; then
+        die "无法计算 ${src} 的 SHA-256，已取消写入原厂备份（原备份保持不变）。"
+    fi
+    tmp_bak="${BACKUP_PATH}.tmp.$$"
+    rm -f "$tmp_bak"
+    if ! cp -f "$src" "$tmp_bak" 2>/dev/null; then
+        rm -f "$tmp_bak"
+        die "写入原厂备份临时文件失败，原备份保持不变 (${BACKUP_PATH})。"
+    fi
+    tmp_hash="$(file_sha256 "$tmp_bak" 2>/dev/null || true)"
+    if [ "$tmp_hash" != "$src_hash" ]; then
+        rm -f "$tmp_bak"
+        die "原厂备份临时文件 SHA-256 校验不一致，已放弃替换（原备份保持不变）。"
+    fi
+    if ! mv -f "$tmp_bak" "$BACKUP_PATH"; then
+        rm -f "$tmp_bak"
+        die "原子替换原厂备份失败，原备份保持不变 (${BACKUP_PATH})。"
+    fi
+    fix_user_ownership "$BACKUP_PATH"
+    write_stock_backup_metadata
 }
 
 # strip 失败时，只有元数据确认属于当前客户端版本、SHA-256 一致且通过 verify-clean 的备份才可用于还原
@@ -1834,17 +1865,16 @@ if [ "$ASAR_STATE" = "CLEAN" ]; then
         CUR_HASH="$(file_sha256 "$ASAR_PATH")"
         BAK_HASH="$(file_sha256 "$BACKUP_PATH")"
         if [ "$CUR_HASH" != "$BAK_HASH" ]; then
-            cp -f "$ASAR_PATH" "$BACKUP_PATH"
-            fix_user_ownership "$BACKUP_PATH"
-            write_stock_backup_metadata
+            write_stock_backup_atomically "$ASAR_PATH"
             ok "检测到客户端版本已更新，已同步刷新原厂备份 -> ${BACKUP_PATH}"
         else
+            if [ ! -f "$BACKUP_META_PATH" ]; then
+                write_stock_backup_metadata
+            fi
             ok "原厂备份已存在且哈希一致 -> ${BACKUP_PATH}"
         fi
     else
-        cp -f "$ASAR_PATH" "$BACKUP_PATH"
-        fix_user_ownership "$BACKUP_PATH"
-        write_stock_backup_metadata
+        write_stock_backup_atomically "$ASAR_PATH"
         ok "已备份原版 app.asar -> ${BACKUP_PATH}"
     fi
 else
@@ -1860,13 +1890,25 @@ else
 
     if [ "$NEED_HEAL" -eq 1 ]; then
         info "检测到 app.asar 已注入但原厂备份缺失，正在执行逆向剥离自愈重建备份..."
-        TMP_STOCK="${BACKUP_PATH}.tmp"
-        run_asar_engine strip "$ASAR_PATH" "$TMP_STOCK" >/dev/null
-        mv -f "$TMP_STOCK" "$BACKUP_PATH"
-        fix_user_ownership "$BACKUP_PATH"
-        write_stock_backup_metadata
-        ok "已通过自愈引擎重建原厂纯净备份 -> ${BACKUP_PATH}"
+        TMP_STOCK="${BACKUP_PATH}.tmp.$$"
+        rm -f "$TMP_STOCK"
+        if run_asar_engine strip "$ASAR_PATH" "$TMP_STOCK" >/dev/null \
+            && run_asar_engine verify-clean "$TMP_STOCK" >/dev/null; then
+            if ! mv -f "$TMP_STOCK" "$BACKUP_PATH"; then
+                rm -f "$TMP_STOCK"
+                die "原子替换重建的原厂备份失败，原备份保持不变 (${BACKUP_PATH})。"
+            fi
+            fix_user_ownership "$BACKUP_PATH"
+            write_stock_backup_metadata
+            ok "已通过自愈引擎重建原厂纯净备份 -> ${BACKUP_PATH}"
+        else
+            rm -f "$TMP_STOCK"
+            die "逆向剥离重建原厂备份失败，已保持现有备份不变 (${BACKUP_PATH})。"
+        fi
     else
+        if [ ! -f "$BACKUP_META_PATH" ]; then
+            write_stock_backup_metadata
+        fi
         ok "原厂纯净备份校验正常 -> ${BACKUP_PATH}"
     fi
 fi
@@ -1885,21 +1927,25 @@ printf "${C_GRAY}    1) %s${C_RESET}\n" "$APP_THEME_DIR"
 printf "${C_GRAY}    2) %s${C_RESET}\n" "$USER_THEME_DIR"
 
 # ---------- 安装流程：4) 注入跨平台 Hook 到 app.asar (保留 Info.plist 与签名不动) ----------
-TMP_ASAR="${ASAR_PATH}.tmp"
+TMP_ASAR="${ASAR_PATH}.tmp.$$"
 rm -f "$TMP_ASAR"
 
 if INJECT_OUT="$(run_asar_engine inject "$ASAR_PATH" "$TMP_ASAR")"; then
     if run_asar_engine verify-patched "$TMP_ASAR" >/dev/null 2>&1; then
-        mv -f "$TMP_ASAR" "$ASAR_PATH"
-        DELTA_BYTES="${INJECT_OUT#INJECT_OK:}"
-        ok "app.asar 注入完成（净增 ${DELTA_BYTES} 字节，保留原始 Info.plist 与 Mach-O 签名）"
+        if mv -f "$TMP_ASAR" "$ASAR_PATH"; then
+            DELTA_BYTES="${INJECT_OUT#INJECT_OK:}"
+            ok "app.asar 注入完成（净增 ${DELTA_BYTES} 字节，保留原始 Info.plist 与 Mach-O 签名）"
+        else
+            rm -f "$TMP_ASAR"
+            die "替换 app.asar 失败（原 app.asar 未被改动，无需回滚）。"
+        fi
     else
         rm -f "$TMP_ASAR"
-        die "临时文件 app.asar.tmp 完整性自检失败，已取消替换。"
+        die "临时文件完整性自检失败，已取消替换（原 app.asar 未被改动，无需回滚）。"
     fi
 else
     rm -f "$TMP_ASAR"
-    die "构建 app.asar 补丁失败。"
+    die "构建 app.asar 补丁失败（原 app.asar 未被改动，无需回滚）。"
 fi
 
 # ---------- 安装流程：5) 最终线上只读自检 ----------
@@ -1907,10 +1953,21 @@ if run_asar_engine verify-patched "$ASAR_PATH" >/dev/null 2>&1; then
     ok "最终自检通过：跨平台 Hook 已就绪且 SHA256 整包与 4MB 分块哈希一致"
 else
     if [ -f "$BACKUP_PATH" ]; then
-        cp -f "$BACKUP_PATH" "$ASAR_PATH" || true
-        warn "已从原厂备份自动回滚 app.asar。"
+        TMP_ROLLBACK="${ASAR_PATH}.rollback.tmp.$$"
+        BAK_HASH="$(file_sha256 "$BACKUP_PATH" 2>/dev/null || true)"
+        rm -f "$TMP_ROLLBACK"
+        if cp -f "$BACKUP_PATH" "$TMP_ROLLBACK" \
+            && [ -n "$BAK_HASH" ] \
+            && [ "$(file_sha256 "$TMP_ROLLBACK" 2>/dev/null || true)" = "$BAK_HASH" ] \
+            && mv -f "$TMP_ROLLBACK" "$ASAR_PATH"; then
+            warn "已从原厂备份自动回滚 app.asar。"
+            die "最终自检未通过，已回滚修改。"
+        else
+            rm -f "$TMP_ROLLBACK"
+            die "最终自检未通过，且自动回滚失败。请手动执行: cp \"${BACKUP_PATH}\" \"${ASAR_PATH}\""
+        fi
     fi
-    die "最终自检未通过，已回滚修改。"
+    die "最终自检未通过（未找到原厂备份，请手动恢复 app.asar 或重新安装 Antigravity）。"
 fi
 
 # ---------- Install step 6: refresh the engine dir and repoint auto-heal agents at it ----------
