@@ -45,28 +45,72 @@
 
 For terminal power users, CI verification, or enabling silent auto-reapply after Antigravity host updates:
 
-**macOS (`install.sh` — `Hook v2`)**
+**macOS (`install.sh` — `Hook v3`)**
 
 ```bash
-./install.sh --install             # Backup stock app.asar, inject Hook v2, deploy dist/runtime/current.{css,js}
+./install.sh --install             # Backup stock app.asar, inject Hook v3, deploy dist/runtime/current.{css,js}
 ./install.sh --doctor              # Read-only ASAR compatibility, anchor & SHA-256 block integrity check
 ./install.sh --enable-auto-heal    # Enable LaunchAgent (re-injects automatically after host app upgrades)
-./install.sh --update              # Download latest release, verify SHA256SUMS.txt, hot-patch if hook unchanged
-./install.sh --uninstall           # Byte-exact stock restore & remove LaunchAgent
+./install.sh --disable-auto-heal   # Disable & unload LaunchAgent without removing the installed theme
+./install.sh --update              # Download latest release, verify SHA256SUMS.txt.sig, hot-patch if hook unchanged
+./install.sh --uninstall           # Byte-exact stock restore & remove LaunchAgent, engine dir, and theme dir
 ```
 
-**Windows (`install.ps1` — `Hook v2`)**
+**Windows (`install.ps1` — `Hook v3`)**
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1                     # Install & deploy payloads
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Doctor             # Read-only ASAR diagnostic
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -EnableAutoHeal     # Register logon + 4-hour periodic auto-heal tasks
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -DisableAutoHeal    # Remove scheduled auto-heal tasks without uninstalling
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Update             # Verified self-update
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall          # Restore stock & cleanup tasks
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall          # Restore stock & cleanup tasks, engine dir, and theme dir
 ```
 
 > [!TIP]
 > **Preference Persistence**: Theme and mode preferences selected via the top-right floating capsule persist across theme updates (`--update`) and host auto-heals.
+
+### First-Run Notes
+
+- **macOS Gatekeeper Quarantine**: Extracted release ZIPs carry `com.apple.quarantine`. Either Right-Click -> **Open** `install.command` on first launch, or clear quarantine on the extracted folder before running:
+  ```bash
+  xattr -dr com.apple.quarantine ./antigravity-theme-*-macos
+  ```
+- **macOS "App Management" Permission & Background Auto-Heal**: Modifying `/Applications/Antigravity.app` requires granting Terminal (or the launcher app) access under **System Settings -> Privacy & Security -> App Management**. macOS restricts background `LaunchAgent` processes from writing inside `/Applications/*.app`: if an Antigravity host upgrade resets `app.asar`, `--auto-heal` may log `PERMISSION_DENIED` rather than silently failing — double-click `install.command` or run `./install.sh --install` interactively to re-apply.
+- **Windows Mark-of-the-Web (SmartScreen / Execution Policy)**: Before extracting `antigravity-theme-v<ver>-windows.zip`, right-click the ZIP -> **Properties** -> check **Unblock** -> **OK** (or run `Unblock-File .\antigravity-theme-v*-windows.zip` in PowerShell).
+
+### Write Locations & Complete Removal
+
+Antigravity Theme (`Hook v3`) writes only to the locations below and never modifies `Info.plist` or `_CodeSignature`:
+
+| Artifact / Purpose | macOS Path | Windows Path |
+| :--- | :--- | :--- |
+| **Host Loader Entry (`app.asar`)** | `/Applications/Antigravity.app/Contents/Resources/app.asar` | `%LOCALAPPDATA%\Programs\Antigravity\resources\app.asar` |
+| **Theme Runtime Payloads (`current.{css,js}`)** | `~/Library/Application Support/Antigravity/custom-theme/` | `%APPDATA%\Antigravity\custom-theme\` |
+| **Stock Backup & Metadata (`app.asar.stock{,.json}`)** | `~/Library/Application Support/Antigravity/custom-theme-backup/` | `%APPDATA%\Antigravity\custom-theme-backup\` |
+| **Stable Auto-Heal Engine (`engine/`)** | `~/Library/Application Support/antigravity-theme/engine/` | `%LOCALAPPDATA%\antigravity-theme\engine\` |
+| **Auto-Heal Trigger** | `~/Library/LaunchAgents/com.django9944.antigravity-theme.autoheal.plist` | Scheduled Tasks: `AntigravityTheme-AutoHeal` & `AntigravityTheme-AutoHeal-Periodic` |
+| **Auto-Heal Logs & Alert State** | `~/Library/Application Support/Antigravity/custom-theme-autoheal.{log,state}` | `%APPDATA%\Antigravity\custom-theme-autoheal.log` |
+
+Running `--uninstall` (macOS) or `-Uninstall` (Windows) strips the hook cleanly from the current `app.asar` (falling back to `app.asar.stock` only when `app.asar.stock.json` confirms the matching host version and SHA-256), deletes the `custom-theme/` payloads, removes the `engine/` copy, and unregisters/deletes both current and legacy LaunchAgents / Scheduled Tasks. To also wipe leftover backups and logs manually after uninstalling:
+
+```bash
+# macOS optional cleanup of backup & auto-heal logs
+rm -rf ~/Library/Application\ Support/Antigravity/custom-theme-backup ~/Library/Application\ Support/Antigravity/custom-theme-autoheal.{log,state} ~/Library/Application\ Support/antigravity-theme
+```
+
+```powershell
+# Windows optional cleanup of backup & auto-heal logs
+Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$env:APPDATA\Antigravity\custom-theme-autoheal.log", "$env:LOCALAPPDATA\antigravity-theme" -ErrorAction SilentlyContinue
+```
+
+### Troubleshooting
+
+- **Start with a read-only check**: Run `./install.sh --doctor` (macOS) or `install.ps1 -Doctor` (Windows) to inspect patch status, anchor match, integrity bounds, fuse state, and recent auto-heal log lines without modifying files.
+- **`PERMISSION_DENIED` / `Operation not permitted` (exit code `3`)**: Grant **App Management** permission in macOS System Settings, close Antigravity if it holds a file lock on Windows, or move Antigravity out of a read-only DMG mount into `/Applications`.
+- **`ANCHOR_MISSING` (exit code `2`)**: A host Antigravity update changed the window bootstrap anchor. Run `--update` / `-Update` to pull an updated compatible theme release, or check [Releases](https://github.com/Django9944/antigravity-theme/releases).
+- **`Fuse Integrity: Enabled (BLOCKED)`**: Upstream enabled Electron ASAR integrity validation fuse; the installer refuses to patch to avoid crashing the host app. Uninstall/wait for an upstream-compatible strategy.
+- **Signature / checksum verification failed (exit code `4`)**: Do not apply partial/unverified downloads; re-download the matching platform ZIP, `SHA256SUMS.txt`, and `SHA256SUMS.txt.sig` from official [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and verify manually per [`SECURITY.md`](./SECURITY.md#release-signing-keys).
 
 ## Theme Families (7 Families × Dark / Light = 14 Variants + `Stock`)
 
@@ -86,7 +130,7 @@ Try every variant, toggle Aurora mesh backdrops, test `#FFFFFF` / `#000000` wors
 ## Why Antigravity Theme? (Architecture & Safety Highlights)
 
 - **Perceptual `OKLCH` + Quantitative `APCA`/`WCAG 2.1` Gates**: Every variant across all 14 palettes passes automated `APCA` (`L1 ≥ 75`, `L2 ≥ 60`, `L3 ≥ 45`) and `WCAG 2.1` checks against pure `#FFFFFF` / `#000000` worst-case backdrops, plus opaque `@media (prefers-reduced-transparency: reduce)` fallbacks.
-- **Zero-Resign ASAR Injection (`core/asar-patcher.js`, `Hook v2`)**: Rebuilds the ASAR header JSON and per-file / 4 MB multi-block SHA-256 integrity hashes cleanly while leaving `Info.plist` and `_CodeSignature` untouched so macOS Accessibility and Screen Recording permissions stay intact.
+- **Zero-Resign ASAR Injection (`core/asar-patcher.js`, `Hook v3`)**: Rebuilds the ASAR header JSON and per-file / 4 MB multi-block SHA-256 integrity hashes cleanly while leaving `Info.plist` and `_CodeSignature` untouched so macOS Accessibility and Screen Recording permissions stay intact.
 - **Self-Healing & Smart Updater (`core/updater.js`)**: Verifies `SHA256SUMS.txt` before applying updates, performs zero-restart hot CSS/JS swaps when `hookVersion` is unchanged, heals stale stock backups, and restores `app.asar.stock` byte-for-byte on `--uninstall`.
 - **Dual Upstream CI Watch**: `.github/workflows/upstream-sync.yml` tracks official Antigravity CSS variables weekly, while `.github/workflows/antigravity-watch.yml` tests real Electron `app.asar` compatibility daily.
 - **Single-Pipeline Design Token Exports (`@django9944/antigravity-theme`)**: Compiles deterministic `theme.json` (W3C DTCG), `variables.css` (`--color-*` & `--agy-*`), `code-theme.json` (Shiki), `mermaid.json`, and `dist/runtime/current.{css,js}` from one TypeScript `SemanticIR` source.
@@ -135,7 +179,7 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 pnpm install
 pnpm typecheck
 pnpm build            # Compile 14 OKLCH variants + dist/runtime/current.{css,js}
-pnpm test             # Run DTCG/CSS schema, APCA/WCAG contrast, Shiki & ASAR tests
+pnpm test             # Run DTCG/CSS schema, APCA/WCAG contrast, Shiki & script tests (Vitest)
 pnpm test:asar        # Run standalone cross-platform ASAR, updater & sandbox tests
 pnpm doctor           # Inspect local Antigravity.app ASAR compatibility
 pnpm check:host-compat -- --json

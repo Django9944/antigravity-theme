@@ -12,7 +12,7 @@
 >
 > **[产品愿景 (Vision)](./VISION.md) · [Agent 协作指南 (Agents)](./AGENTS.md) · [贡献指南 (Contributing)](./CONTRIBUTING.md) · [安全策略 (Security)](./SECURITY.md) · [行为准则 (Code of Conduct)](./CODE_OF_CONDUCT.md) · [社区讨论 (Discussions)](https://github.com/Django9944/antigravity-theme/discussions)**
 
-**Antigravity Theme**（`@django9944/antigravity-theme`）是一套专为 **Antigravity 2.0 Agent 桌面端应用** 打造的开源 **OKLCH 磨砂与极光玻璃主题系统 + 零重签跨平台桌面安装器**（覆盖 **7 大主题色系 × Dark/Light 共 14 款变体 + 一键还原 `Stock` 原版**，支持 `macOS` 与 `Windows`）。双击脚本即可无损安装，**绝不破坏苹果原生签名与 TCC 系统权限**，并可在应用右上角悬浮胶囊菜单随时实时切换色系或导出一整套标准 Design Token。
+**Antigravity Theme**（`@django9944/antigravity-theme`）是一套专为 **Antigravity 2.0 Agent 桌面端应用** 打造的开源 **OKLCH 磨砂与极光玻璃主题系统 + 零重签跨平台桌面安装器**（覆盖 **7 大主题色系 × Dark/Light 共 14 款变体 + 一键还原 `Stock` 原版**，支持 `macOS` 与 `Windows`）。双击脚本即可无损安装，**不改动 `Info.plist` 与 `_CodeSignature`，保留 macOS TCC 系统权限**，并可在应用右上角悬浮胶囊菜单随时实时切换色系或导出一整套标准 Design Token。
 
 > [!NOTE]
 > **适用范围边界**：本项目仅面向 **Antigravity 2.0 Agent 桌面端应用**（左侧边栏 · 对话画布 · 右侧辅助面板），并非代码编辑器主题（不包含 Antigravity IDE、VS Code 及其他编辑器）。
@@ -45,28 +45,72 @@
 
 适合终端进阶用户、只读兼容性排查，或在宿主客户端升级后自动恢复主题钩子：
 
-**macOS（`install.sh` — `Hook v2`）**
+**macOS（`install.sh` — `Hook v3`）**
 
 ```bash
-./install.sh --install             # 备份原厂 app.asar、注入 Hook v2 并分发 current.css / current.js
+./install.sh --install             # 备份原厂 app.asar、注入 Hook v3 并分发 current.css / current.js
 ./install.sh --doctor              # 只读诊断当前 Antigravity 的锚点兼容性与 SHA-256 完整性
 ./install.sh --enable-auto-heal    # 注册 LaunchAgent：宿主自动升级后静默恢复主题钩子
-./install.sh --update              # 拉取最新 Release、校验 SHA256SUMS.txt，智能热更新或重注入
-./install.sh --uninstall           # 字节级还原原厂 app.asar 并移除 LaunchAgent
+./install.sh --disable-auto-heal   # 关闭并移除自动修复 LaunchAgent（保留已安装主题）
+./install.sh --update              # 拉取最新 Release、校验 SHA256SUMS.txt.sig，智能热更新或重注入
+./install.sh --uninstall           # 字节级还原原厂 app.asar 并移除 LaunchAgent、引擎与主题目录
 ```
 
-**Windows（`install.ps1` — `Hook v2`）**
+**Windows（`install.ps1` — `Hook v3`）**
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1                     # 一键安装与分发载荷
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Doctor             # 只读 ASAR 兼容诊断
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -EnableAutoHeal     # 注册登录触发 + 每 4 小时巡检自愈计划任务
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Update             # 校验 SHA256 在线更新
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall          # 还原原厂 ASAR 并清理任务
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -DisableAutoHeal    # 仅移除自动自愈计划任务（保留已安装主题）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Update             # 校验签名与 SHA256 在线更新
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall          # 还原原厂 ASAR 并清理任务、引擎与主题目录
 ```
 
 > [!TIP]
 > **偏好记忆**：通过右上角悬浮胶囊选中的色系与明暗偏好会在 `--update` 更新及自动自愈后持续保留。
+
+### 首次运行说明
+
+- **macOS Gatekeeper 隔离属性**：从网络下载并解压的压缩包带有 `com.apple.quarantine` 标记。首次双击 `install.command` 可通过「右键 -> 打开」确认运行，或在终端对解压目录执行：
+  ```bash
+  xattr -dr com.apple.quarantine ./antigravity-theme-*-macos
+  ```
+- **macOS「App 管理」权限与后台自愈说明**：修改 `/Applications/Antigravity.app` 需要在 **系统设置 -> 隐私与安全性 -> App 管理** 中允许终端（或启动器）。此外，macOS 会限制后台 `LaunchAgent` 直接写入 `/Applications/*.app`：当 Antigravity 升级覆盖 `app.asar` 后，后台自愈若受限会在日志记录 `PERMISSION_DENIED`；此时重新双击 `install.command` 或运行 `./install.sh --install` 即可恢复。
+- **Windows 下载解除锁定（Mark-of-the-Web）**：解压 `antigravity-theme-v<ver>-windows.zip` **之前**，请右键压缩包 -> **属性** -> 勾选底部的 **解除锁定（Unblock）** -> 确定（或在 PowerShell 中运行 `Unblock-File .\antigravity-theme-v*-windows.zip`），避免触发反复权限确认或 SmartScreen 拦截。
+
+### 写入位置与完全卸载
+
+Antigravity Theme（`Hook v3`）仅写入以下位置，且绝不改动 `Info.plist` 与 `_CodeSignature`：
+
+| 写入内容 / 用途 | macOS 路径 | Windows 路径 |
+| :--- | :--- | :--- |
+| **宿主样式加载入口（`app.asar`）** | `/Applications/Antigravity.app/Contents/Resources/app.asar` | `%LOCALAPPDATA%\Programs\Antigravity\resources\app.asar` |
+| **主题运行时载荷（`current.{css,js}`）** | `~/Library/Application Support/Antigravity/custom-theme/` | `%APPDATA%\Antigravity\custom-theme\` |
+| **原厂纯净备份与元数据（`app.asar.stock{,.json}`）** | `~/Library/Application Support/Antigravity/custom-theme-backup/` | `%APPDATA%\Antigravity\custom-theme-backup\` |
+| **稳定自愈引擎副本（`engine/`）** | `~/Library/Application Support/antigravity-theme/engine/` | `%LOCALAPPDATA%\antigravity-theme\engine\` |
+| **后台自动恢复触发器** | `~/Library/LaunchAgents/com.django9944.antigravity-theme.autoheal.plist` | 计划任务：`AntigravityTheme-AutoHeal` 与 `AntigravityTheme-AutoHeal-Periodic` |
+| **自愈运行日志与通知状态** | `~/Library/Application Support/Antigravity/custom-theme-autoheal.{log,state}` | `%APPDATA%\Antigravity\custom-theme-autoheal.log` |
+
+运行 `--uninstall`（macOS）或 `-Uninstall`（Windows）会从当前 `app.asar` 剥离注入钩子（仅当 `app.asar.stock.json` 校验版本与 SHA-256 一致且剥离失败时才使用原厂备份回退，绝不用旧版备份覆盖新版客户端），同时自动清理 `custom-theme/`、自愈 `engine/` 目录以及新旧版 LaunchAgent / 计划任务。如需连同原厂备份与历史日志一并手动清除，可在卸载后执行：
+
+```bash
+# macOS 可选：清理原厂备份目录与自愈日志
+rm -rf ~/Library/Application\ Support/Antigravity/custom-theme-backup ~/Library/Application\ Support/Antigravity/custom-theme-autoheal.{log,state} ~/Library/Application\ Support/antigravity-theme
+```
+
+```powershell
+# Windows 可选：清理原厂备份目录与自愈日志
+Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$env:APPDATA\Antigravity\custom-theme-autoheal.log", "$env:LOCALAPPDATA\antigravity-theme" -ErrorAction SilentlyContinue
+```
+
+### 常见问题与排错
+
+- **第一步先做只读体检**：运行 `./install.sh --doctor`（macOS）或 `install.ps1 -Doctor`（Windows），只读检查注入状态、锚点匹配、4 MB 分块完整性、Fuse 状态以及最近 5 条自愈日志。
+- **遇到 `PERMISSION_DENIED` / `Operation not permitted`（退出码 `3`）**：请在 macOS「系统设置 -> 隐私与安全性 -> App 管理」中授权终端；Windows 请先完全退出 Antigravity 以释放 `app.asar` 文件占用；同时确保 Antigravity 安装在可写目录而非只读 DMG 挂载卷中。
+- **宿主升级后提示 `ANCHOR_MISSING`（退出码 `2`）**：说明新版 Antigravity 修改了窗口启动锚点。请运行 `--update` / `-Update` 更新适配版本，或查看 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases)。
+- **诊断输出 `Fuse Integrity: Enabled (BLOCKED)`**：说明官方客户端已启用 Electron ASAR 完整性 Fuse；为防止修改后应用闪退，安装器会主动拒绝注入。
+- **签名或校验和验证失败（退出码 `4`）**：系统会安全中止且不覆盖本地文件。请从官方 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 重新下载对应 ZIP、`SHA256SUMS.txt` 与 `SHA256SUMS.txt.sig`，并参照 [`SECURITY.md`](./SECURITY.md#release-signing-keys) 手动核验。
 
 ## 主题色系矩阵（7 大色系 × Dark / Light = 14 款变体 + `Stock`）
 
@@ -86,7 +130,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 ## 为什么选择 Antigravity Theme？（核心架构与安全亮点）
 
 - **科学对比度门禁（`OKLCH` + `APCA`/`WCAG 2.1`）**：全部 14 套变体均在纯白 `#FFFFFF` 与纯黑 `#000000` 极端壁纸下通过自动化 `APCA`（`L1 ≥ 75`、`L2 ≥ 60`、`L3 ≥ 45`）与 `WCAG 2.1` 校验，并提供不透明 `@media (prefers-reduced-transparency: reduce)` 降级保护。
-- **跨平台零重签 ASAR 引擎（`core/asar-patcher.js`，`Hook v2`）**：精确重算 ASAR 头部 JSON 偏移与文件级 / 4 MB 分块 `SHA-256` 校验和，绝不触碰 `Info.plist` 与 `_CodeSignature`，完整保留 macOS 辅助功能与录屏等 TCC 权限。
+- **跨平台零重签 ASAR 引擎（`core/asar-patcher.js`，`Hook v3`）**：精确重算 ASAR 头部 JSON 偏移与文件级 / 4 MB 分块 `SHA-256` 校验和，绝不触碰 `Info.plist` 与 `_CodeSignature`，完整保留 macOS 辅助功能与录屏等 TCC 权限。
 - **自动自愈与安全热更新（`core/updater.js`）**：更新前强制核验 `SHA256SUMS.txt`；当 `hookVersion` 不变时执行免重启热替换 `current.{css,js}`；执行 `--uninstall` 可字节级还原 `app.asar.stock`。
 - **双路官方上游自动巡检**：`.github/workflows/upstream-sync.yml` 每周监测官方更新日志 CSS 变量，`.github/workflows/antigravity-watch.yml` 每日拉取官方 Electron 安装包实测真实 `app.asar` 注入兼容性。
 - **单一管线多端 Design Token 导出（`@django9944/antigravity-theme`）**：同一份 TypeScript `SemanticIR` 确定性编译生成 `theme.json`（W3C DTCG）、`variables.css`（`--color-*` 与 `--agy-*`）、`code-theme.json`（Shiki）、`mermaid.json` 与桌面端运行时 `dist/runtime/current.{css,js}`。
@@ -135,7 +179,7 @@ gh attestation verify antigravity-theme-v<ver>-macos.zip --repo Django9944/antig
 pnpm install
 pnpm typecheck
 pnpm build            # 编译 14 套 OKLCH 主题与 dist/runtime/current.{css,js}
-pnpm test             # 运行 DTCG/CSS Schema、APCA/WCAG 对比度、Shiki 与 ASAR 回归测试
+pnpm test             # 运行 DTCG/CSS Schema、APCA/WCAG 对比度、Shiki 与脚本回归测试（Vitest）
 pnpm test:asar        # 运行零外部依赖的跨平台 ASAR 与沙盒安装器测试
 pnpm doctor           # 一键诊断本机 Antigravity 客户端 app.asar 兼容性
 pnpm check:host-compat -- --json
@@ -215,4 +259,4 @@ pnpm preview          # 在 http://127.0.0.1:4173/preview/ 启动三栏交互仿
 ## 开源协议
 
 - Copyright (c) 2026 Django9944 and Antigravity Theme Contributors（[MIT License](./LICENSE) · [第三方组件声明](./THIRD_PARTY_NOTICES.md)）。
-- **免责声明**：本项目为独立的非商业开源社区主题工具，与 Google 或 Antigravity 官方无关联。ASAR 补丁仅在本地无损注入样式入口且保持苹果原生应用签名实体不变，随时可通过 `--uninstall` 字节级恢复原厂状态。
+- **免责声明**：本项目为独立的非商业开源社区主题工具，与 Google 或 Antigravity 官方无关联。ASAR 补丁仅在本地修改 `app.asar` 样式入口且不改动 `Info.plist` 与 `_CodeSignature`，随时可通过 `--uninstall` 字节级恢复原厂状态。
