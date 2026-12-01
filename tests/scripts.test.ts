@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -35,6 +36,7 @@ import {
 } from '../scripts/sync-release-readme.js';
 import { blendOver, oklch } from '../src/core/color.js';
 import { apcaContrast, wcagContrast, worstCaseGlassContrast } from '../src/core/contrast.js';
+import { buildAllThemes } from '../src/build.js';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const tempDirs: string[] = [];
@@ -1263,5 +1265,60 @@ describe('CI Release State API Checks & Pages Symlink Guard', () => {
 
     const res = spawnSync('bash', ['-c', 'test -z "$(find "$1" -type l)"', '_', siteDir], { encoding: 'utf8' });
     expect(res.status).not.toBe(0);
+  });
+});
+
+describe('Build Manifest Integrity & Atomic dist/ Swap (Task 34)', () => {
+  function createBuildSandbox(manifestBody: string | null): {
+    rootDir: string;
+    distSentinel: string;
+    manifestPath: string;
+  } {
+    const rootDir = makeTempDir('agy-build-');
+    writeFileSync(join(rootDir, 'package.json'), readFileSync(resolve(ROOT_DIR, 'package.json'), 'utf8'), 'utf8');
+    const distDir = join(rootDir, 'dist');
+    mkdirSync(distDir, { recursive: true });
+    const distSentinel = join(distDir, 'sentinel.txt');
+    writeFileSync(distSentinel, 'previous-dist', 'utf8');
+    const manifestPath = join(rootDir, 'manifest.json');
+    if (manifestBody !== null) {
+      writeFileSync(manifestPath, manifestBody, 'utf8');
+    }
+    return { rootDir, distSentinel, manifestPath };
+  }
+
+  it('throws on corrupted or missing root manifest.json and preserves existing dist/', () => {
+    const corrupt = createBuildSandbox('{invalid json');
+    expect(() => buildAllThemes({ rootDir: corrupt.rootDir })).toThrow(/manifest\.json/i);
+    expect(readFileSync(corrupt.distSentinel, 'utf8')).toBe('previous-dist');
+
+    const badShape = createBuildSandbox(JSON.stringify({ name: 'antigravity-theme', verifiedHostVersion: '' }));
+    expect(() => buildAllThemes({ rootDir: badShape.rootDir })).toThrow(/verifiedHostVersion/);
+    expect(readFileSync(badShape.distSentinel, 'utf8')).toBe('previous-dist');
+
+    const missing = createBuildSandbox(null);
+    expect(() => buildAllThemes({ rootDir: missing.rootDir })).toThrow(/manifest\.json/i);
+    expect(readFileSync(missing.distSentinel, 'utf8')).toBe('previous-dist');
+  });
+
+  it('restores previous dist/, cleans temp dirs, and leaves root manifest.json untouched when dist swap fails', () => {
+    const originalManifest = readFileSync(resolve(ROOT_DIR, 'manifest.json'), 'utf8');
+    const sb = createBuildSandbox(originalManifest);
+
+    const failingRename: typeof renameSync = (fromPath, toPath) => {
+      if (basename(String(toPath)) === 'dist' && basename(String(fromPath)) === '.dist-staging') {
+        throw new Error('simulated EBUSY during dist swap');
+      }
+      return renameSync(fromPath, toPath);
+    };
+
+    expect(() => buildAllThemes({ rootDir: sb.rootDir, renameImpl: failingRename })).toThrow(
+      /simulated EBUSY during dist swap/,
+    );
+    expect(readFileSync(sb.distSentinel, 'utf8')).toBe('previous-dist');
+    expect(readFileSync(sb.manifestPath, 'utf8')).toBe(originalManifest);
+    expect(existsSync(join(sb.rootDir, '.dist-staging'))).toBe(false);
+    expect(existsSync(join(sb.rootDir, '.dist-backup'))).toBe(false);
+    expect(existsSync(join(sb.rootDir, 'manifest.json.tmp'))).toBe(false);
   });
 });
