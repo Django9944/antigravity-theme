@@ -73,11 +73,11 @@ function buildRuntimeTokenMap(
     : mixRgb(parseHex6(ir.surface.elevated), parseHex6(ir.runtime.titlebarColor), 0.10);
   const popoverOpaqueHex = rgbToHex(popoverRgb);
   const popoverGlassBg = isDark
-    ? `rgba(${popoverRgb.join(', ')}, 0.78)`
-    : `rgba(${popoverRgb.join(', ')}, 0.88)`;
+    ? `rgba(${popoverRgb.join(', ')}, 0.90)`
+    : `rgba(${popoverRgb.join(', ')}, 0.94)`;
   const modalGlassBg = isDark
-    ? `rgba(${popoverRgb.join(', ')}, 0.92)`
-    : `rgba(${popoverRgb.join(', ')}, 0.95)`;
+    ? `rgba(${popoverRgb.join(', ')}, 0.97)`
+    : `rgba(${popoverRgb.join(', ')}, 0.98)`;
   const popoverBorder = isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.10)';
 
   const rawEntries: Array<readonly [string, string]> = [

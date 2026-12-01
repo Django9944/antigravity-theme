@@ -957,4 +957,76 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     expect(btnCssMatch, 'engine-template.js must define btn.style.cssText').not.toBeNull();
     expect(btnCssMatch![1]!).not.toMatch(/outline\s*:\s*none/i);
   });
+
+  it('excludes dialog popups from [data-base-ui-portal] popover rules and keeps modal/popover opacity high', () => {
+    const requiredExclusions = [
+      ':not([role="dialog"])',
+      ':not([role="alertdialog"])',
+      ':not([aria-modal="true"])',
+      ':not([data-dialog-popup])',
+      ':not([data-alert-dialog-popup])',
+    ];
+
+    for (const rel of ['src/runtime/styles/host-surfaces.css', 'src/runtime/styles/host-dark-overrides.css']) {
+      const css = readFileSync(resolve(ROOT_DIR, rel), 'utf8');
+      const blockMatch =
+        /(\[data-base-ui-portal\]\s+\[data-base-ui-focusable\][\s\S]*?)\{([^}]*background-color:\s*var\(--ag-surface-popover\)[^}]*)\}/.exec(
+          css,
+        );
+      expect(blockMatch, `${rel} must contain the floating [data-base-ui-portal] popover block`).not.toBeNull();
+
+      const portalLines = blockMatch![1]!
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.includes('[data-base-ui-portal]'));
+      expect(portalLines.length).toBe(4);
+
+      for (const selectorLine of portalLines) {
+        for (const exclusion of requiredExclusions) {
+          expect(selectorLine, `${rel} selector "${selectorLine}" must exclude ${exclusion}`).toContain(exclusion);
+        }
+      }
+    }
+
+    const bundleTs = readFileSync(resolve(ROOT_DIR, 'src/adapters/runtime-bundle.ts'), 'utf8');
+    const modalDarkMatch = /const modalGlassBg = isDark\s*\?\s*`rgba\(\$\{popoverRgb\.join\(', '\)\},\s*([0-9.]+)\)`/.exec(
+      bundleTs,
+    );
+    const popoverDarkMatch =
+      /const popoverGlassBg = isDark\s*\?\s*`rgba\(\$\{popoverRgb\.join\(', '\)\},\s*([0-9.]+)\)`/.exec(bundleTs);
+
+    expect(modalDarkMatch, 'runtime-bundle.ts must define dark modalGlassBg alpha').not.toBeNull();
+    expect(popoverDarkMatch, 'runtime-bundle.ts must define dark popoverGlassBg alpha').not.toBeNull();
+    expect(Number(modalDarkMatch![1])).toBeGreaterThanOrEqual(0.95);
+    expect(Number(popoverDarkMatch![1])).toBeGreaterThanOrEqual(0.88);
+
+    const currentJs = readFileSync(resolve(ROOT_DIR, 'dist/runtime/current.js'), 'utf8');
+    const tokenKeysMatch = /const TOKEN_KEYS = (\[[^\n]+\]);/.exec(currentJs);
+    const themesMatch = /const THEMES = (\[[^\n]+\]);/.exec(currentJs);
+    expect(tokenKeysMatch, 'current.js must embed TOKEN_KEYS').not.toBeNull();
+    expect(themesMatch, 'current.js must embed THEMES').not.toBeNull();
+
+    const tokenKeys = JSON.parse(tokenKeysMatch![1]!) as string[];
+    const themes = JSON.parse(themesMatch![1]!) as Array<{ id: string; td?: string[] }>;
+    const modalIdx = tokenKeys.indexOf('--ag-surface-modal');
+    const popoverIdx = tokenKeys.indexOf('--ag-surface-popover');
+    expect(modalIdx).toBeGreaterThanOrEqual(0);
+    expect(popoverIdx).toBeGreaterThanOrEqual(0);
+
+    const parseRgbaAlpha = (value: string | undefined): number => {
+      const m = /^rgba\(\d+,\s*\d+,\s*\d+,\s*([0-9.]+)\)$/.exec(value ?? '');
+      return m ? Number(m[1]) : NaN;
+    };
+    const darkFamilies = themes.filter((t) => Array.isArray(t.td));
+    expect(darkFamilies.length).toBeGreaterThanOrEqual(7);
+    for (const family of darkFamilies) {
+      expect(parseRgbaAlpha(family.td![modalIdx]), `${family.id} dark --ag-surface-modal alpha`).toBeGreaterThanOrEqual(
+        0.95,
+      );
+      expect(
+        parseRgbaAlpha(family.td![popoverIdx]),
+        `${family.id} dark --ag-surface-popover alpha`,
+      ).toBeGreaterThanOrEqual(0.88);
+    }
+  });
 });
