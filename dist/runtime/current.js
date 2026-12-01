@@ -1009,14 +1009,15 @@ syncModalChrome();
 }
 updateSelectorUI(activeId);
 }
-function syncAuxPaneState() {
+const TOGGLE_MAXIMIZE_SELECTOR = '[data-testid="toggle-maximize-pane"]';
+function syncAuxPaneState(btnsInput) {
 try {
 const root = document.documentElement;
 if (!root.hasAttribute('data-ag-custom-theme')) {
 removeAttrIfPresent(root, 'data-aux-pane-maximized');
 return;
 }
-const btns = document.querySelectorAll('[data-testid="toggle-maximize-pane"]');
+const btns = btnsInput || document.querySelectorAll(TOGGLE_MAXIMIZE_SELECTOR);
 let maximized = false;
 for (const btn of btns) {
 if (btn.getAttribute('aria-label') === 'Restore Pane') { maximized = true; break; }
@@ -1030,7 +1031,7 @@ window.__antigravityAuxPaneListenersAttached = true;
 document.addEventListener('click', (e) => {
 if (activeThemeId() === 'stock') return;
 const target = e.target && e.target.closest
-? e.target.closest('[data-testid="toggle-maximize-pane"]')
+? e.target.closest(TOGGLE_MAXIMIZE_SELECTOR)
 : null;
 if (target) {
 auxPaneResizingUntil = performance.now() + 350;
@@ -1554,7 +1555,6 @@ else if (schemeQuery.addListener) schemeQuery.addListener(onSchemeChange);
 } catch (e) {}
 ensureSelectorMounted(true);
 if (activeThemeId() !== 'stock') syncModalChrome();
-syncAuxPaneState();
 let bodySchemeObserved = false;
 const schemeObs = new MutationObserver(() => {
 syncThemeState();
@@ -1577,8 +1577,8 @@ const observedMaximizeBtns = new WeakSet();
 const maximizeObs = new MutationObserver(() => {
 if (activeThemeId() !== 'stock') syncAuxPaneState();
 });
-function attachMaximizeBtnObservers() {
-const btns = document.querySelectorAll('[data-testid="toggle-maximize-pane"]');
+function attachMaximizeBtnObservers(btnsInput) {
+const btns = btnsInput || document.querySelectorAll(TOGGLE_MAXIMIZE_SELECTOR);
 for (const btn of btns) {
 if (observedMaximizeBtns.has(btn)) continue;
 observedMaximizeBtns.add(btn);
@@ -1588,26 +1588,64 @@ attributeFilter: ['aria-label']
 });
 }
 }
-attachMaximizeBtnObservers();
+function syncMaximizeControls(syncAux) {
+const btns = document.querySelectorAll(TOGGLE_MAXIMIZE_SELECTOR);
+if (syncAux) syncAuxPaneState(btns);
+else removeAttrIfPresent(document.documentElement, 'data-aux-pane-maximized');
+attachMaximizeBtnObservers(btns);
+}
+syncMaximizeControls(activeThemeId() !== 'stock');
+function nodeMatchesOrContains(node, selector) {
+if (!node || node.nodeType !== 1) return false;
+try {
+if (node.matches && node.matches(selector)) return true;
+return Boolean(node.querySelector && node.querySelector(selector));
+} catch (e) {
+return false;
+}
+}
+function mutationTouchesSelector(record, selector) {
+for (const n of record.addedNodes) {
+if (nodeMatchesOrContains(n, selector)) return true;
+}
+for (const n of record.removedNodes) {
+if (nodeMatchesOrContains(n, selector)) return true;
+}
+return false;
+}
 let structRafQueued = false;
+let pendingModalMutation = false;
+let pendingMaximizeMutation = false;
 const structObs = new MutationObserver((records) => {
-if (structRafQueued) return;
 let hasRelevantMutation = false;
 for (const r of records) {
 if (!r.addedNodes.length && !r.removedNodes.length) continue;
 if (isInsideXterm(r.target)) continue;
 hasRelevantMutation = true;
-break;
+if (!pendingModalMutation && mutationTouchesSelector(r, MODAL_SELECTOR)) {
+pendingModalMutation = true;
 }
-if (!hasRelevantMutation) return;
+if (!pendingMaximizeMutation && mutationTouchesSelector(r, TOGGLE_MAXIMIZE_SELECTOR)) {
+pendingMaximizeMutation = true;
+}
+}
+if (!hasRelevantMutation || structRafQueued) return;
 structRafQueued = true;
 scheduleFrame(() => {
 structRafQueued = false;
 ensureBodySchemeObserved();
 ensureSelectorMounted(false);
-if (activeThemeId() !== 'stock' && performance.now() >= auxPaneResizingUntil) syncModalChrome();
-if (activeThemeId() !== 'stock') syncAuxPaneState();
-attachMaximizeBtnObservers();
+const customActive = activeThemeId() !== 'stock';
+if (pendingModalMutation && customActive && performance.now() >= auxPaneResizingUntil) {
+pendingModalMutation = false;
+syncModalChrome();
+} else if (!customActive) {
+pendingModalMutation = false;
+}
+if (pendingMaximizeMutation) {
+pendingMaximizeMutation = false;
+syncMaximizeControls(customActive);
+}
 });
 });
 structObs.observe(document.documentElement, {
@@ -1623,15 +1661,12 @@ installTitleBarOverlayGuard();
 const activeId = activeThemeId();
 const theme = getTheme(activeId);
 ensureThemeAttributes(activeId);
-if (activeId !== 'stock') {
-syncAuxPaneState();
-}
+syncMaximizeControls(activeId !== 'stock');
 const recreated = syncThemeStyleSheets(theme, isEffectiveDark());
 if (recreated && activeId !== 'stock') {
 enforceTitleBarColor(true);
 }
 ensureSelectorMounted(false);
-attachMaximizeBtnObservers();
 } catch (e) {}
 }
 const selfHealTimerId = setInterval(selfHealTick, SELF_HEAL_INTERVAL_MS);

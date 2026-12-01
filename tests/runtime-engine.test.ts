@@ -396,6 +396,83 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     ).toBe(false);
   });
 
+  it('skips modal and maximize full-document queries during streaming frames and combines maximize queries (Task 29)', async () => {
+    const rafQueue: Array<() => void> = [];
+    const setOverlayCalls: unknown[] = [];
+    const win = createWindow((w) => {
+      (w as unknown as { electronNative: unknown }).electronNative = {
+        setTitleBarOverlay: (overlay: unknown) => {
+          setOverlayCalls.push(overlay);
+        },
+      };
+      w.document.body.innerHTML = [
+        '<div id="tb1" data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>',
+        '<div id="chat"></div>',
+      ].join('');
+      mockBox(w.document.getElementById('tb1')!, { left: 600, top: 0, width: 200, height: 30 });
+      Object.defineProperty(w, 'requestAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: (cb: () => void) => {
+          rafQueue.push(cb);
+          return rafQueue.length;
+        },
+      });
+    });
+
+    win.eval(RUNTIME_JS);
+    while (rafQueue.length > 0) rafQueue.shift()!();
+
+    const queriedSelectors: string[] = [];
+    const origQsa = win.document.querySelectorAll.bind(win.document);
+    Object.defineProperty(win.document, 'querySelectorAll', {
+      configurable: true,
+      value: (selector: string) => {
+        queriedSelectors.push(selector);
+        return origQsa(selector);
+      },
+    });
+
+    // 1) Pure streaming chunk appends in chat -> 0 modal or maximize queries.
+    const chat = win.document.getElementById('chat')!;
+    for (let i = 0; i < 10; i++) {
+      const chunk = win.document.createElement('div');
+      chunk.textContent = `stream-${i}`;
+      chat.appendChild(chunk);
+    }
+    await flushMicrotasks();
+    while (rafQueue.length > 0) rafQueue.shift()!();
+
+    expect(queriedSelectors.some((s) => s.includes('settings-modal-backdrop'))).toBe(false);
+    expect(queriedSelectors.some((s) => s.includes('toggle-maximize-pane'))).toBe(false);
+
+    // 2) Adding a toggle-maximize-pane button triggers at most ONE querySelectorAll for it per frame.
+    queriedSelectors.length = 0;
+    const maxBtn = win.document.createElement('button');
+    maxBtn.setAttribute('data-testid', 'toggle-maximize-pane');
+    maxBtn.setAttribute('aria-label', 'Maximize Pane');
+    win.document.body.appendChild(maxBtn);
+    await flushMicrotasks();
+    while (rafQueue.length > 0) rafQueue.shift()!();
+
+    const maximizeQueries = queriedSelectors.filter((s) => s.includes('toggle-maximize-pane'));
+    expect(maximizeQueries.length).toBe(1);
+    expect(queriedSelectors.some((s) => s.includes('settings-modal-backdrop'))).toBe(false);
+
+    // 3) Adding a modal element DOES sync modal chrome.
+    queriedSelectors.length = 0;
+    const modal = win.document.createElement('div');
+    modal.setAttribute('data-testid', 'media-modal');
+    modal.style.backgroundColor = 'rgb(20, 30, 40)';
+    mockBox(modal, { left: 0, top: 0, width: 1200, height: 800 });
+    win.document.body.appendChild(modal);
+    await flushMicrotasks();
+    while (rafQueue.length > 0) rafQueue.shift()!();
+
+    expect(queriedSelectors.some((s) => s.includes('settings-modal-backdrop'))).toBe(true);
+    expect(queriedSelectors.some((s) => s.includes('toggle-maximize-pane'))).toBe(false);
+  });
+
   it('avoids redundant root writes in selfHealTick, skips when hidden, and heals on visibilitychange (F4)', () => {
     let capturedTick: (() => void) | null = null;
     let capturedDelay: number | null = null;
