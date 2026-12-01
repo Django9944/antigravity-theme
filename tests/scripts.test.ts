@@ -16,7 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyUpstreamBaselineUpdate,
@@ -729,5 +729,379 @@ describe('Preview HTTP Server Security & Routing (P2-4)', () => {
     } finally {
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     }
+  });
+});
+
+interface RemoteCommitInfo {
+  readonly sha: string;
+  readonly authorName: string;
+  readonly authorEmail: string;
+  readonly subject: string;
+}
+
+interface PushDecision {
+  readonly action: 'push' | 'skip';
+  readonly reason:
+    | 'automation_skip_label'
+    | 'new_branch'
+    | 'unchanged_tree'
+    | 'non_bot_commits'
+    | 'update_bot_branch';
+  readonly nonBotCommits: readonly RemoteCommitInfo[];
+}
+
+interface BotBranchGuardModule {
+  isBotCommit(commit: RemoteCommitInfo): boolean;
+  decideBotBranchPush(input: {
+    remoteExists: boolean;
+    localTree: string;
+    remoteTree: string | null;
+    remoteCommits: readonly RemoteCommitInfo[];
+    prLabels: readonly string[];
+  }): PushDecision;
+  buildForceWithLeaseArgs(branch: string, remoteSha: string | null): string;
+  formatBotSkipComment(input: {
+    branch: string;
+    nonBotCommits: readonly RemoteCommitInfo[];
+  }): string;
+}
+
+interface AlertIssueSpec {
+  readonly title: string;
+  readonly body: string;
+  readonly marker: string;
+  readonly label: string;
+}
+
+interface GitHubIssueSummary {
+  readonly number: number;
+  readonly title: string;
+  readonly state: string;
+  readonly pull_request?: unknown;
+  readonly user?: {
+    readonly login?: string;
+    readonly type?: string;
+  };
+}
+
+interface WorkflowFailureAlertModule {
+  buildFailureAlertIssue(input: {
+    workflowName: string;
+    runUrl: string;
+    runId: string | number;
+    refName: string;
+    sha: string;
+    eventName: string;
+    failedJobs: readonly string[];
+  }): AlertIssueSpec;
+  findExistingAlertIssue(
+    issues: readonly GitHubIssueSummary[],
+    title: string,
+  ): GitHubIssueSummary | null;
+}
+
+const BOT_GUARD_SCRIPT = resolve(ROOT_DIR, '.github/scripts/bot-branch-guard.mjs');
+const FAILURE_ALERT_SCRIPT = resolve(ROOT_DIR, '.github/scripts/workflow-failure-alert.mjs');
+
+async function loadBotGuard(): Promise<BotBranchGuardModule> {
+  return (await import(pathToFileURL(BOT_GUARD_SCRIPT).href)) as BotBranchGuardModule;
+}
+
+async function loadFailureAlert(): Promise<WorkflowFailureAlertModule> {
+  return (await import(pathToFileURL(FAILURE_ALERT_SCRIPT).href)) as WorkflowFailureAlertModule;
+}
+
+describe('CI Automation Bot Branch Guard & Failure Alerts', () => {
+  it('skips pushing when automation:skip label is present, remote tree matches, or non-bot commits exist', async () => {
+    const guard = await loadBotGuard();
+
+    expect(
+      guard.decideBotBranchPush({
+        remoteExists: false,
+        localTree: 'treeA',
+        remoteTree: null,
+        remoteCommits: [],
+        prLabels: ['upstream-sync', 'automation:skip'],
+      }),
+    ).toEqual({
+      action: 'skip',
+      reason: 'automation_skip_label',
+      nonBotCommits: [],
+    });
+
+    expect(
+      guard.decideBotBranchPush({
+        remoteExists: false,
+        localTree: 'treeA',
+        remoteTree: null,
+        remoteCommits: [],
+        prLabels: [],
+      }),
+    ).toEqual({
+      action: 'push',
+      reason: 'new_branch',
+      nonBotCommits: [],
+    });
+
+    expect(
+      guard.decideBotBranchPush({
+        remoteExists: true,
+        localTree: 'treeA',
+        remoteTree: 'treeA',
+        remoteCommits: [
+          {
+            sha: '1111111111111111111111111111111111111111',
+            authorName: 'github-actions[bot]',
+            authorEmail: '41898282+github-actions[bot]@users.noreply.github.com',
+            subject: 'chore(host): sync verifiedHostVersion to 2.36.0',
+          },
+        ],
+        prLabels: [],
+      }),
+    ).toEqual({
+      action: 'skip',
+      reason: 'unchanged_tree',
+      nonBotCommits: [],
+    });
+
+    const humanCommit: RemoteCommitInfo = {
+      sha: '2222222222222222222222222222222222222222',
+      authorName: 'Django9944',
+      authorEmail: 'django@example.com',
+      subject: 'fix(tokens): map new host CSS var',
+    };
+    expect(
+      guard.decideBotBranchPush({
+        remoteExists: true,
+        localTree: 'treeB',
+        remoteTree: 'treeA',
+        remoteCommits: [
+          humanCommit,
+          {
+            sha: '1111111111111111111111111111111111111111',
+            authorName: 'github-actions[bot]',
+            authorEmail: '41898282+github-actions[bot]@users.noreply.github.com',
+            subject: 'chore(upstream): sync baseline',
+          },
+        ],
+        prLabels: [],
+      }),
+    ).toEqual({
+      action: 'skip',
+      reason: 'non_bot_commits',
+      nonBotCommits: [humanCommit],
+    });
+
+    expect(
+      guard.decideBotBranchPush({
+        remoteExists: true,
+        localTree: 'treeB',
+        remoteTree: 'treeA',
+        remoteCommits: [
+          {
+            sha: '1111111111111111111111111111111111111111',
+            authorName: 'github-actions[bot]',
+            authorEmail: '41898282+github-actions[bot]@users.noreply.github.com',
+            subject: 'chore(upstream): sync baseline',
+          },
+        ],
+        prLabels: [],
+      }),
+    ).toEqual({
+      action: 'push',
+      reason: 'update_bot_branch',
+      nonBotCommits: [],
+    });
+
+    expect(guard.buildForceWithLeaseArgs('chore/host-version-sync', 'abcdef123456')).toBe(
+      '--force-with-lease=refs/heads/chore/host-version-sync:abcdef123456',
+    );
+    expect(guard.buildForceWithLeaseArgs('chore/host-version-sync', null)).toBe(
+      '--force-with-lease=refs/heads/chore/host-version-sync:',
+    );
+
+    const comment = guard.formatBotSkipComment({
+      branch: 'chore/upstream-antigravity-sync',
+      nonBotCommits: [humanCommit],
+    });
+    expect(comment).toContain('2222222');
+    expect(comment).toContain('fix(tokens): map new host CSS var');
+    expect(comment).toContain('chore/upstream-antigravity-sync');
+  });
+
+  it('guards live git pushes via --force-with-lease, tree equality check, and human commit detection', () => {
+    const dir = makeTempDir('agy-bot-guard-');
+    const remoteDir = join(dir, 'remote.git');
+    const devDir = join(dir, 'dev');
+    const botDir = join(dir, 'bot');
+    const env = gitFixtureEnv(1767225600);
+    const git = (cwd: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}) =>
+      execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
+        cwd,
+        env: { ...env, ...extraEnv },
+        encoding: 'utf8',
+      }).trim();
+
+    execFileSync('git', ['init', '--bare', '-q', remoteDir], { env });
+    execFileSync('git', ['clone', '-q', remoteDir, devDir], { env });
+    git(devDir, ['checkout', '-b', 'main']);
+    writeFileSync(join(devDir, 'manifest.json'), '{"verifiedHostVersion":"2.36.0"}\n', 'utf8');
+    git(devDir, ['add', 'manifest.json']);
+    git(devDir, ['commit', '-q', '-m', 'chore: initial main']);
+    git(devDir, ['push', '-q', '-u', 'origin', 'main']);
+    git(remoteDir, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+
+    const branch = 'chore/host-version-sync';
+    const runGuard = (cwd: string, prLabels: string[] = []) => {
+      const res = spawnSync(
+        process.execPath,
+        [
+          BOT_GUARD_SCRIPT,
+          '--branch',
+          branch,
+          '--base-ref',
+          'HEAD~1',
+          '--remote-url',
+          remoteDir,
+          '--pr-labels-json',
+          JSON.stringify(prLabels),
+          '--push',
+        ],
+        { cwd, env, encoding: 'utf8' },
+      );
+      expect(res.status, res.stderr).toBe(0);
+      return JSON.parse(res.stdout) as PushDecision & {
+        readonly remoteExists: boolean;
+        readonly remoteSha: string | null;
+      };
+    };
+
+    // 1. Fresh bot commit pushes to new branch.
+    execFileSync('git', ['clone', '-q', '--branch', 'main', remoteDir, botDir], { env });
+    writeFileSync(join(botDir, 'manifest.json'), '{"verifiedHostVersion":"2.37.0"}\n', 'utf8');
+    git(botDir, ['add', 'manifest.json']);
+    git(
+      botDir,
+      [
+        '-c',
+        'user.name=github-actions[bot]',
+        '-c',
+        'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+        'commit',
+        '-q',
+        '-m',
+        'chore(host): sync 2.37.0',
+      ],
+      {
+        GIT_AUTHOR_NAME: 'github-actions[bot]',
+        GIT_AUTHOR_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com',
+        GIT_COMMITTER_NAME: 'github-actions[bot]',
+        GIT_COMMITTER_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com',
+      },
+    );
+    const firstPush = runGuard(botDir);
+    expect(firstPush.action).toBe('push');
+    expect(firstPush.reason).toBe('new_branch');
+    const shaAfterFirst = git(remoteDir, ['rev-parse', `refs/heads/${branch}`]);
+
+    // 2. Identical tree on a subsequent run does not rewrite remote branch SHA.
+    const secondRun = runGuard(botDir);
+    expect(secondRun.action).toBe('skip');
+    expect(secondRun.reason).toBe('unchanged_tree');
+    expect(git(remoteDir, ['rev-parse', `refs/heads/${branch}`])).toBe(shaAfterFirst);
+
+    // 3. Updated bot commit with no human commits overwrites bot branch via --force-with-lease.
+    writeFileSync(join(botDir, 'manifest.json'), '{"verifiedHostVersion":"2.38.0"}\n', 'utf8');
+    git(botDir, ['add', 'manifest.json']);
+    git(
+      botDir,
+      [
+        '-c',
+        'user.name=github-actions[bot]',
+        '-c',
+        'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+        'commit',
+        '-q',
+        '--amend',
+        '-m',
+        'chore(host): sync 2.38.0',
+      ],
+      {
+        GIT_AUTHOR_NAME: 'github-actions[bot]',
+        GIT_AUTHOR_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com',
+        GIT_COMMITTER_NAME: 'github-actions[bot]',
+        GIT_COMMITTER_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com',
+      },
+    );
+    const botUpdate = runGuard(botDir);
+    expect(botUpdate.action).toBe('push');
+    expect(botUpdate.reason).toBe('update_bot_branch');
+    const shaAfterBotUpdate = git(remoteDir, ['rev-parse', `refs/heads/${branch}`]);
+    expect(shaAfterBotUpdate).not.toBe(shaAfterFirst);
+
+    // 4. A human pushes a manual commit onto the bot branch; next bot run refuses to overwrite.
+    git(devDir, ['fetch', '-q', 'origin', `${branch}:refs/remotes/origin/${branch}`]);
+    git(devDir, ['checkout', '-q', '-b', branch, `origin/${branch}`]);
+    writeFileSync(join(devDir, 'manual-fix.txt'), 'human edit\n', 'utf8');
+    git(devDir, ['add', 'manual-fix.txt']);
+    git(devDir, ['commit', '-q', '-m', 'fix: human follow-up']);
+    git(devDir, ['push', '-q', 'origin', branch]);
+    const shaWithHuman = git(remoteDir, ['rev-parse', `refs/heads/${branch}`]);
+
+    writeFileSync(join(botDir, 'manifest.json'), '{"verifiedHostVersion":"2.39.0"}\n', 'utf8');
+    git(botDir, ['add', 'manifest.json']);
+    git(botDir, ['commit', '-q', '--amend', '-m', 'chore(host): sync 2.39.0']);
+    const guarded = runGuard(botDir);
+    expect(guarded.action).toBe('skip');
+    expect(guarded.reason).toBe('non_bot_commits');
+    expect(guarded.nonBotCommits[0]?.subject).toBe('fix: human follow-up');
+    expect(git(remoteDir, ['rev-parse', `refs/heads/${branch}`])).toBe(shaWithHuman);
+  });
+
+  it('builds deterministic failure alert issues and finds only bot-authored open trackers', async () => {
+    const alert = await loadFailureAlert();
+
+    const spec = alert.buildFailureAlertIssue({
+      workflowName: 'Release',
+      runUrl: 'https://github.com/Django9944/antigravity-theme/actions/runs/12345',
+      runId: 12345,
+      refName: 'main',
+      sha: 'abcdef1234567890',
+      eventName: 'push',
+      failedJobs: ['build_release', 'publish_release'],
+    });
+    expect(spec.title).toBe('[Workflow Alert] Release');
+    expect(spec.label).toBe('automation-alert');
+    expect(spec.marker).toBe('<!-- workflow-alert:Release -->');
+    expect(spec.body).toContain(spec.marker);
+    expect(spec.body).toContain('https://github.com/Django9944/antigravity-theme/actions/runs/12345');
+    expect(spec.body).toContain('`build_release`');
+    expect(spec.body).toContain('`publish_release`');
+
+    const match = alert.findExistingAlertIssue(
+      [
+        {
+          number: 10,
+          title: '[Workflow Alert] Release',
+          state: 'open',
+          pull_request: { url: 'https://api.github.com/...' },
+          user: { login: 'github-actions[bot]', type: 'Bot' },
+        },
+        {
+          number: 11,
+          title: '[Workflow Alert] Release',
+          state: 'open',
+          user: { login: 'stranger', type: 'User' },
+        },
+        {
+          number: 12,
+          title: '[Workflow Alert] Release',
+          state: 'open',
+          user: { login: 'github-actions[bot]', type: 'Bot' },
+        },
+      ],
+      spec.title,
+    );
+    expect(match?.number).toBe(12);
   });
 });

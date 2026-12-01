@@ -177,7 +177,13 @@ jobs:
       - name: Checkout (no persisted credentials, no dependency install)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
 
       - name: Download generated changes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -195,10 +201,56 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "chore(release): prepare v${NEXT_VER}"
 
-      - name: Push release branch
+      - name: Look up open Auto-Patch Release PR & labels
+        id: lookup_pr
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          script: |
+            const branch = 'chore/auto-patch-release';
+            const openPrs = await github.rest.pulls.list({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              head: `${context.repo.owner}:${branch}`,
+              base: 'main',
+            });
+            if (openPrs.data.length > 0) {
+              const pr = openPrs.data[0];
+              core.setOutput('pr_number', String(pr.number));
+              core.setOutput('pr_labels_json', JSON.stringify((pr.labels || []).map((l) => l.name)));
+            } else {
+              core.setOutput('pr_number', '');
+              core.setOutput('pr_labels_json', '[]');
+            }
+
+      - name: Guard and push release branch
+        id: push_guard
         env:
           PUSH_TOKEN: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
-        run: git push --force "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/chore/auto-patch-release
+          PR_LABELS_JSON: ${{ steps.lookup_pr.outputs.pr_labels_json }}
+        run: |
+          set -euo pipefail
+          RES="$(node .github/scripts/bot-branch-guard.mjs \
+            --branch "chore/auto-patch-release" \
+            --base-ref "HEAD~1" \
+            --remote-url "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            --pr-labels-json "$PR_LABELS_JSON" \
+            --push)"
+          echo "$RES"
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const data = JSON.parse(process.argv[1]);
+            const outFile = process.env.GITHUB_OUTPUT;
+            const writeOutput = (key, val) => {
+              const delim = "EOF_" + crypto.randomBytes(12).toString("hex");
+              fs.appendFileSync(outFile, key + "<<" + delim + "\n" + String(val) + "\n" + delim + "\n");
+            };
+            writeOutput("push_action", data.action);
+            writeOutput("push_reason", data.reason);
+            writeOutput("non_bot_json", JSON.stringify(data.nonBotCommits || []));
+          ' "$RES"
 
       - name: Open or update Auto-Patch Release PR
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -206,14 +258,47 @@ jobs:
           NEXT_VER: ${{ needs.auto_patch_prepare.outputs.next_version }}
           BOT_CHANGE_DIR: ${{ runner.temp }}/bot-change
           HAS_AUTO_PR_TOKEN: ${{ secrets.AUTO_PR_TOKEN != '' }}
+          PUSH_ACTION: ${{ steps.push_guard.outputs.push_action }}
+          PUSH_REASON: ${{ steps.push_guard.outputs.push_reason }}
+          NON_BOT_JSON: ${{ steps.push_guard.outputs.non_bot_json }}
+          EXISTING_PR_NUMBER: ${{ steps.lookup_pr.outputs.pr_number }}
         with:
           github-token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
           script: |
             const fs = require('node:fs');
             const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+            const branch = 'chore/auto-patch-release';
+
+            if (process.env.PUSH_ACTION !== 'push') {
+              const existingNum = Number(process.env.EXISTING_PR_NUMBER || 0);
+              if (process.env.PUSH_REASON === 'non_bot_commits' && existingNum > 0) {
+                const { formatBotSkipComment } = await import(
+                  pathToFileURL(path.resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/bot-branch-guard.mjs')).href
+                );
+                const nonBotCommits = JSON.parse(process.env.NON_BOT_JSON || '[]');
+                const commentBody = formatBotSkipComment({ branch, nonBotCommits });
+                const marker = commentBody.split('\n')[0];
+                const { data: comments } = await github.rest.issues.listComments({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existingNum,
+                  per_page: 50,
+                });
+                if (!comments.some((c) => typeof c.body === 'string' && c.body.includes(marker))) {
+                  await github.rest.issues.createComment({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: existingNum,
+                    body: commentBody,
+                  });
+                }
+              }
+              return;
+            }
+
             const nextVer = process.env.NEXT_VER;
             const info = JSON.parse(fs.readFileSync(path.join(process.env.BOT_CHANGE_DIR, 'patch-info.json'), 'utf8'));
-            const branch = 'chore/auto-patch-release';
             const title = `chore(release): release v${nextVer}`;
             const commitLines = (info.commits || []).map((c) => `- ${c.subject} (\`${c.shortSha}\`)`).join('\n');
             const body = [
@@ -238,16 +323,18 @@ jobs:
               base: 'main',
             });
 
+            let prNumber = 0;
             if (openPrs.data.length > 0) {
+              prNumber = openPrs.data[0].number;
               await github.rest.pulls.update({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                pull_number: openPrs.data[0].number,
+                pull_number: prNumber,
                 title,
                 body,
               });
             } else {
-              await github.rest.pulls.create({
+              const created = await github.rest.pulls.create({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 title,
@@ -255,6 +342,7 @@ jobs:
                 base: 'main',
                 body,
               });
+              prNumber = created.data.number;
             }
 
             if (process.env.HAS_AUTO_PR_TOKEN !== 'true') {
@@ -263,6 +351,13 @@ jobs:
                 repo: context.repo.repo,
                 workflow_id: 'ci.yml',
                 ref: branch,
+              });
+              await github.rest.actions.createWorkflowDispatch({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                workflow_id: 'pr-title.yml',
+                ref: branch,
+                inputs: { pr_number: String(prNumber) },
               });
             }
 
@@ -337,7 +432,13 @@ jobs:
       - name: Checkout (no persisted credentials, no dependency install)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
 
       - name: Download generated changes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -355,10 +456,56 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "chore(release): version packages"
 
-      - name: Push version branch
+      - name: Look up open Changesets Version PR & labels
+        id: lookup_pr
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          script: |
+            const branch = 'changeset-release/main';
+            const openPrs = await github.rest.pulls.list({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              head: `${context.repo.owner}:${branch}`,
+              base: 'main',
+            });
+            if (openPrs.data.length > 0) {
+              const pr = openPrs.data[0];
+              core.setOutput('pr_number', String(pr.number));
+              core.setOutput('pr_labels_json', JSON.stringify((pr.labels || []).map((l) => l.name)));
+            } else {
+              core.setOutput('pr_number', '');
+              core.setOutput('pr_labels_json', '[]');
+            }
+
+      - name: Guard and push version branch
+        id: push_guard
         env:
           PUSH_TOKEN: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
-        run: git push --force "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/changeset-release/main
+          PR_LABELS_JSON: ${{ steps.lookup_pr.outputs.pr_labels_json }}
+        run: |
+          set -euo pipefail
+          RES="$(node .github/scripts/bot-branch-guard.mjs \
+            --branch "changeset-release/main" \
+            --base-ref "HEAD~1" \
+            --remote-url "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            --pr-labels-json "$PR_LABELS_JSON" \
+            --push)"
+          echo "$RES"
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const data = JSON.parse(process.argv[1]);
+            const outFile = process.env.GITHUB_OUTPUT;
+            const writeOutput = (key, val) => {
+              const delim = "EOF_" + crypto.randomBytes(12).toString("hex");
+              fs.appendFileSync(outFile, key + "<<" + delim + "\n" + String(val) + "\n" + delim + "\n");
+            };
+            writeOutput("push_action", data.action);
+            writeOutput("push_reason", data.reason);
+            writeOutput("non_bot_json", JSON.stringify(data.nonBotCommits || []));
+          ' "$RES"
 
       - name: Open or update Changesets Version PR
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -366,14 +513,47 @@ jobs:
           NEXT_VER: ${{ needs.version_prepare.outputs.next_version }}
           BOT_CHANGE_DIR: ${{ runner.temp }}/bot-change
           HAS_AUTO_PR_TOKEN: ${{ secrets.AUTO_PR_TOKEN != '' }}
+          PUSH_ACTION: ${{ steps.push_guard.outputs.push_action }}
+          PUSH_REASON: ${{ steps.push_guard.outputs.push_reason }}
+          NON_BOT_JSON: ${{ steps.push_guard.outputs.non_bot_json }}
+          EXISTING_PR_NUMBER: ${{ steps.lookup_pr.outputs.pr_number }}
         with:
           github-token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
           script: |
             const fs = require('node:fs');
             const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+            const branch = 'changeset-release/main';
+
+            if (process.env.PUSH_ACTION !== 'push') {
+              const existingNum = Number(process.env.EXISTING_PR_NUMBER || 0);
+              if (process.env.PUSH_REASON === 'non_bot_commits' && existingNum > 0) {
+                const { formatBotSkipComment } = await import(
+                  pathToFileURL(path.resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/bot-branch-guard.mjs')).href
+                );
+                const nonBotCommits = JSON.parse(process.env.NON_BOT_JSON || '[]');
+                const commentBody = formatBotSkipComment({ branch, nonBotCommits });
+                const marker = commentBody.split('\n')[0];
+                const { data: comments } = await github.rest.issues.listComments({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existingNum,
+                  per_page: 50,
+                });
+                if (!comments.some((c) => typeof c.body === 'string' && c.body.includes(marker))) {
+                  await github.rest.issues.createComment({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: existingNum,
+                    body: commentBody,
+                  });
+                }
+              }
+              return;
+            }
+
             const nextVer = process.env.NEXT_VER;
             const notes = fs.readFileSync(path.join(process.env.BOT_CHANGE_DIR, 'release-notes.md'), 'utf8').trim();
-            const branch = 'changeset-release/main';
             const title = 'chore(release): version Antigravity Theme packages';
             const body = [
               'This PR was prepared by the `Release` workflow from pending Changesets on `main`.',
@@ -392,16 +572,18 @@ jobs:
               base: 'main',
             });
 
+            let prNumber = 0;
             if (openPrs.data.length > 0) {
+              prNumber = openPrs.data[0].number;
               await github.rest.pulls.update({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                pull_number: openPrs.data[0].number,
+                pull_number: prNumber,
                 title,
                 body,
               });
             } else {
-              await github.rest.pulls.create({
+              const created = await github.rest.pulls.create({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 title,
@@ -409,6 +591,7 @@ jobs:
                 base: 'main',
                 body,
               });
+              prNumber = created.data.number;
             }
 
             if (process.env.HAS_AUTO_PR_TOKEN !== 'true') {
@@ -417,6 +600,13 @@ jobs:
                 repo: context.repo.repo,
                 workflow_id: 'ci.yml',
                 ref: branch,
+              });
+              await github.rest.actions.createWorkflowDispatch({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                workflow_id: 'pr-title.yml',
+                ref: branch,
+                inputs: { pr_number: String(prNumber) },
               });
             }
 
@@ -622,3 +812,54 @@ jobs:
             exit 0
           fi
           npm publish "artifacts/npm-pack/django9944-antigravity-theme-${VERSION}.tgz" --provenance --access public
+
+  notify-failure:
+    name: Open or Update Workflow Failure Alert
+    needs: [prepare, auto_patch_prepare, auto_patch_pr, version_prepare, version_pr, build_release, publish_release]
+    if: >-
+      always() && (
+        needs.prepare.result == 'failure' ||
+        needs.auto_patch_prepare.result == 'failure' ||
+        needs.auto_patch_pr.result == 'failure' ||
+        needs.version_prepare.result == 'failure' ||
+        needs.version_pr.result == 'failure' ||
+        needs.build_release.result == 'failure' ||
+        needs.publish_release.result == 'failure'
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout alert helper (no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/workflow-failure-alert.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Create or update workflow failure alert issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+            const { upsertFailureAlert } = await import(
+              pathToFileURL(path.resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/workflow-failure-alert.mjs')).href
+            );
+            const needsMap = JSON.parse(process.env.NEEDS_JSON || '{}');
+            const failedJobs = Object.entries(needsMap)
+              .filter(([, job]) => job && job.result === 'failure')
+              .map(([name]) => name);
+            await upsertFailureAlert({
+              github,
+              context,
+              workflowName: process.env.WORKFLOW_NAME || 'Release',
+              failedJobs,
+            });

@@ -3,11 +3,17 @@ name: PR Title Check
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Pull request number to validate (used by bot PR workflows)'
+        required: false
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: pr-title-${{ github.event.pull_request.number }}
+  group: pr-title-${{ github.event.pull_request.number || inputs.pr_number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -15,12 +21,28 @@ jobs:
     name: Conventional PR title
     runs-on: ubuntu-24.04
     timeout-minutes: 2
+    permissions:
+      pull-requests: read
     steps:
       - name: Validate Conventional Commit title
         env:
+          EVENT_NAME: ${{ github.event_name }}
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: >-
-          node -e 'const title = process.env.PR_TITLE ?? "";
+          DISPATCH_PR_NUMBER: ${{ inputs.pr_number }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TITLE="$PR_TITLE"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if ! echo "$DISPATCH_PR_NUMBER" | grep -Eq '^[0-9]+$'; then
+              echo "::error::workflow_dispatch requires a numeric pr_number input"
+              exit 1
+            fi
+            TITLE="$(gh pr view "$DISPATCH_PR_NUMBER" --repo "$REPO" --json title --jq .title)"
+          fi
+          export CHECK_TITLE="$TITLE"
+          node -e 'const title = process.env.CHECK_TITLE ?? "";
           const conventional = /^(?:feat|fix|docs|refactor|perf|test|build|ci|chore|revert)(?:\([a-z0-9._/-]+\))?!?: .+/u;
           if (!conventional.test(title)) {
             console.error("PR title must match Conventional Commits, e.g.: fix(runtime): use pure-black floating shadows on popups");
