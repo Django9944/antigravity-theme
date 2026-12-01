@@ -18,6 +18,7 @@ param(
     [switch]$NonInteractive
 )
 $ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
 
 $ScriptDir            = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ManifestPath         = Join-Path $ScriptDir 'manifest.json'
@@ -37,6 +38,8 @@ $EngineScript         = Join-Path $EngineDir 'install.ps1'
 $EngineMarker         = '.antigravity-theme-engine'
 $EngineFiles          = @('install.ps1', 'manifest.json', 'core\asar-patcher.js', 'core\hook-body.js', 'core\updater.js', 'core\package.json')
 $ResDir               = $null
+$CurrentVersion       = 'unknown'
+$HookVersion          = 'unknown'
 $script:AutoHealLogged = $false
 
 function Resolve-InstallerLang {
@@ -134,7 +137,7 @@ $Script:MessagesEn = @{
     err_program_files_admin = 'Target client is inside protected Program Files ({0}). Right-click {1} and choose Run as administrator.'
     err_running_noninteractive = 'Detected Antigravity running; cannot auto-close in non-interactive mode. Close the client and retry.'
     warn_app_running = 'Detected Antigravity running in target location ({0} processes).'
-    prompt_quit_app = 'Close Antigravity automatically and continue? (Y/N)'
+    prompt_quit_app = 'Close Antigravity automatically and continue? (Y/N) [default Y]'
     err_quit_failed = 'Failed to close Antigravity (processes still running, PID: {0}); close manually (or run as administrator) and retry.'
     err_asar_locked = 'app.asar file handle is still locked; wait a moment or close related processes and retry.'
     ok_app_closed = 'Closed Antigravity'
@@ -157,6 +160,7 @@ $Script:MessagesEn = @{
     ok_deleted_path = 'Removed {0}'
     ok_uninst_task_removed = 'Disabled and removed scheduled task ({0})'
     ok_uninst_periodic_removed = 'Disabled and removed periodic inspection task ({0})'
+    warn_delete_dir_failed = 'Failed to remove {0} ({1}); close any open files and remove leftovers manually if needed.'
     ok_deleted_engine = 'Removed auto-heal engine directory {0}'
     ok_uninst_done = "`nUninstall complete. Restart Antigravity to restore native appearance."
     err_inst_unparseable = 'Failed to parse app.asar or anchor not found (run install.ps1 -Doctor for diagnostics): {0}'
@@ -271,7 +275,7 @@ $Script:MessagesZh = @{
     err_program_files_admin = '目标客户端位于受保护的 Program Files 目录（{0}）。请右键 {1} 选择「以管理员身份运行」后重试。'
     err_running_noninteractive = '检测到 Antigravity 正在运行，非交互模式下无法自动关闭。请先关闭客户端后重试。'
     warn_app_running = '检测到目标目录的 Antigravity 正在运行（{0} 个进程）。'
-    prompt_quit_app = '自动关闭它并继续？(Y/N)'
+    prompt_quit_app = '自动关闭它并继续？(Y/N) [默认 Y]'
     err_quit_failed = '关闭 Antigravity 失败（进程仍在运行，PID: {0}），可能需要管理员权限或请手动关闭后重试。'
     err_asar_locked = 'app.asar 文件句柄尚未释放，请稍后或手动关闭相关进程后重试。'
     ok_app_closed = '已关闭 Antigravity'
@@ -294,6 +298,7 @@ $Script:MessagesZh = @{
     ok_deleted_path = '已删除 {0}'
     ok_uninst_task_removed = '已停用并删除计划任务 ({0})'
     ok_uninst_periodic_removed = '已停用并删除定时巡检任务 ({0})'
+    warn_delete_dir_failed = '无法删除 {0}（{1}）；请关闭占用文件的程序并在需要时手动清理残留目录。'
     ok_deleted_engine = '已删除自动修复引擎目录 {0}'
     ok_uninst_done = "`n卸载完成。重启 Antigravity 即恢复原版外观。"
     err_inst_unparseable = '解析 app.asar 失败或未找到注入锚点（可运行 install.ps1 -Doctor 查看诊断信息）：{0}'
@@ -337,10 +342,34 @@ function Get-Msg {
     )
     $table = if ($Script:InstallerLang -eq 'zh') { $Script:MessagesZh } else { $Script:MessagesEn }
     $template = if ($table.ContainsKey($Key)) { [string]$table[$Key] } elseif ($Script:MessagesEn.ContainsKey($Key)) { [string]$Script:MessagesEn[$Key] } else { $Key }
-    if ($null -ne $Values -and $Values.Count -gt 0) {
+    if ($null -ne $Values -and @($Values).Count -gt 0) {
         return ($template -f $Values)
     }
     return $template
+}
+
+function Get-JsonProp {
+    param(
+        $Object,
+        [Parameter(Mandatory = $true)][string]$Name,
+        $Default = $null
+    )
+    if ($null -eq $Object) { return $Default }
+    $prop = $Object.PSObject.Properties[$Name]
+    if ($null -ne $prop -and $null -ne $prop.Value) { return $prop.Value }
+    return $Default
+}
+
+function Get-CurrentPowerShellExe {
+    try {
+        $proc = Get-Process -Id $PID -ErrorAction SilentlyContinue
+        if ($null -ne $proc -and $null -ne $proc.PSObject.Properties['Path'] -and -not [string]::IsNullOrWhiteSpace([string]$proc.Path)) {
+            if (Test-Path -LiteralPath ([string]$proc.Path) -PathType Leaf) {
+                return [string]$proc.Path
+            }
+        }
+    } catch { [void]$_ }
+    return 'powershell.exe'
 }
 
 function Die([string]$msg)  {
@@ -438,9 +467,9 @@ function Remove-ScheduledTaskIfExists([string]$TaskName) {
             return $true
         }
     } catch { [void]$_ } # Fall back to schtasks.exe when ScheduledTasks module is unavailable.
-    $q = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Query', '/TN', $TaskName)
+    $q = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Query', '/TN', $TaskName) -UseOemEncoding
     if ($q.ExitCode -eq 0) {
-        $del = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Delete', '/TN', $TaskName, '/F')
+        $del = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Delete', '/TN', $TaskName, '/F') -UseOemEncoding
         return ($del.ExitCode -eq 0)
     }
     return $false
@@ -455,7 +484,7 @@ function Get-ScheduledTaskXml([string]$TaskName) {
             if ($exported) { return $exported }
         }
     } catch { [void]$_ } # Fall back to schtasks.exe when ScheduledTasks module is unavailable.
-    $q = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Query', '/TN', $TaskName, '/XML')
+    $q = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Query', '/TN', $TaskName, '/XML') -UseOemEncoding
     if ($q.ExitCode -ne 0 -or -not $q.Stdout) { return $null }
     return $q.Stdout
 }
@@ -610,12 +639,13 @@ if (-not (Test-Path -LiteralPath $ManifestPath)) {
 }
 $Manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
-$CurrentVersion = if ($Manifest.version)     { [string]$Manifest.version }     else { 'v0.2.0' }
-$Repo           = if ($Manifest.repo)        { [string]$Manifest.repo }        else { 'Django9944/antigravity-theme' }
-$HookVersion        = if ($Manifest.hookVersion) { [string]$Manifest.hookVersion } else { 'v3' }
+$CurrentVersion = [string](Get-JsonProp $Manifest 'version' 'v0.2.0')
+$Repo           = [string](Get-JsonProp $Manifest 'repo' 'Django9944/antigravity-theme')
+$HookVersion    = [string](Get-JsonProp $Manifest 'hookVersion' 'v3')
 $ExpectedPatchState = "PATCHED_$($HookVersion.ToUpperInvariant())"
-$PayloadDir     = if ($Manifest.payloadDir)  { ([string]$Manifest.payloadDir) -replace '/', '\' } else { 'dist\runtime' }
-$Payloads       = if ($Manifest.payloads)    { @($Manifest.payloads) }         else { @('current.css', 'current.js') }
+$PayloadDir     = ([string](Get-JsonProp $Manifest 'payloadDir' 'dist\runtime')) -replace '/', '\'
+$rawPayloads    = Get-JsonProp $Manifest 'payloads' $null
+$Payloads       = if ($null -ne $rawPayloads) { @($rawPayloads) } else { @('current.css', 'current.js') }
 $ReleasesUrl    = "https://github.com/$Repo/releases/latest"
 
 function Resolve-PayloadFile([string]$FileName) {
@@ -634,7 +664,7 @@ function Resolve-PayloadFile([string]$FileName) {
 
 #region RuntimeProbeHelpers
 function Format-CmdArg([string]$Arg) {
-    if ($null -eq $Arg) { return '""' }
+    if ([string]::IsNullOrEmpty($Arg)) { return '""' }
     if ($Arg -notmatch '[\s"]') { return $Arg }
     return '"' + ($Arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
 }
@@ -644,7 +674,8 @@ function Invoke-ProcessCaptured {
         [Parameter(Mandatory = $true)][string]$FilePath,
         [Parameter(Mandatory = $true)][string[]]$Arguments,
         [hashtable]$Environment = @{},
-        [int]$TimeoutMs = 0
+        [int]$TimeoutMs = 0,
+        [switch]$UseOemEncoding
     )
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $FilePath
@@ -653,8 +684,18 @@ function Invoke-ProcessCaptured {
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
-    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
-    $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    $outEncoding = [System.Text.Encoding]::UTF8
+    if ($UseOemEncoding) {
+        try { [System.Text.Encoding]::RegisterProvider([System.Text.CodePagesEncodingProvider]::Instance) } catch { [void]$_ }
+        try {
+            $oemCp = [System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage
+            $outEncoding = [System.Text.Encoding]::GetEncoding($oemCp)
+        } catch {
+            try { $outEncoding = [System.Console]::OutputEncoding } catch { $outEncoding = [System.Text.Encoding]::Default }
+        }
+    }
+    $psi.StandardOutputEncoding = $outEncoding
+    $psi.StandardErrorEncoding = $outEncoding
     foreach ($k in $Environment.Keys) {
         $psi.EnvironmentVariables[$k] = [string]$Environment[$k]
     }
@@ -778,7 +819,7 @@ if ($CheckUpdate) {
                         'SUMMARY_LINE' { if ($v) { $summaryLines += $v } }
                     }
                 }
-                if ($summaryLines.Count -gt 0) { $summary = $summaryLines -join "`n" }
+                if (@($summaryLines).Count -gt 0) { $summary = $summaryLines -join "`n" }
                 if ($remoteTag) { $usedUpdater = $true }
             }
         }
@@ -795,13 +836,14 @@ if ($CheckUpdate) {
             $headers = @{ 'User-Agent' = 'Antigravity-Theme-Updater' }
             $release = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 10 -ErrorAction Stop
 
-            $remoteTag = [string]$release.tag_name
-            if ($release.published_at) {
-                if ($release.published_at -is [datetime]) {
-                    $publishedAt = $release.published_at.ToString('yyyy-MM-dd')
+            $remoteTag = [string](Get-JsonProp $release 'tag_name' '')
+            $rawPublishedAt = Get-JsonProp $release 'published_at' $null
+            if ($rawPublishedAt) {
+                if ($rawPublishedAt -is [datetime]) {
+                    $publishedAt = $rawPublishedAt.ToString('yyyy-MM-dd')
                 } else {
                     $parsedDt = [datetime]::MinValue
-                    $rawPub = [string]$release.published_at
+                    $rawPub = [string]$rawPublishedAt
                     if ([datetime]::TryParse($rawPub, [ref]$parsedDt)) {
                         $publishedAt = $parsedDt.ToString('yyyy-MM-dd')
                     } elseif ($rawPub.Length -ge 10) {
@@ -810,8 +852,9 @@ if ($CheckUpdate) {
                 }
             }
 
-            if ($release.html_url -and ([string]$release.html_url -match '^https://github\.com/')) {
-                $htmlUrl = [string]$release.html_url
+            $rawHtmlUrl = [string](Get-JsonProp $release 'html_url' '')
+            if ($rawHtmlUrl -match '^https://github\.com/') {
+                $htmlUrl = $rawHtmlUrl
             }
 
             if ($remoteTag) {
@@ -824,8 +867,9 @@ if ($CheckUpdate) {
                     $hasUpdate = ($remoteTag.Trim().ToLower() -ne $CurrentVersion.Trim().ToLower())
                 }
             }
-            if ($release.body) {
-                $summary = ($release.body -split "`r?`n" | Where-Object { $_ -match '^(?:###\s+(?!🚀|🔒)|[-*]\s+|\d+\.\s+)' -and $_ -notmatch '^\*\*Full Changelog\*\*' } | Select-Object -First 8) -join "`n"
+            $releaseBody = [string](Get-JsonProp $release 'body' '')
+            if ($releaseBody) {
+                $summary = ($releaseBody -split "`r?`n" | Where-Object { $_ -match '^(?:###\s+(?!🚀|🔒)|[-*]\s+|\d+\.\s+)' -and $_ -notmatch '^\*\*Full Changelog\*\*' } | Select-Object -First 8) -join "`n"
             }
         }
 
@@ -843,7 +887,7 @@ if ($CheckUpdate) {
                 if ($open -eq '' -or $open -match '^[Yy]') {
                     $reArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $MyInvocation.MyCommand.Path, '-Update')
                     if ($AppPath) { $reArgs += @('-AppPath', $AppPath) }
-                    & powershell.exe @reArgs
+                    & (Get-CurrentPowerShellExe) @reArgs
                     exit $LASTEXITCODE
                 } elseif ($open -match '^[Bb]') {
                     Start-Process $htmlUrl
@@ -998,7 +1042,7 @@ function Wait-FileUnlocked([string]$FilePath, [int]$TimeoutMs = 5000) {
 }
 
 $locations = @(Get-ClientResources)
-if ($locations.Count -eq 0) {
+if (@($locations).Count -eq 0) {
     Die (Get-Msg 'err_app_not_found')
 }
 $ResDir           = $locations[0]
@@ -1224,8 +1268,8 @@ function Test-StockBackupMatchesHost {
     try {
         $meta = Get-Content -LiteralPath $BackupMetaPath -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($meta) {
-            $metaVersion = [string]$meta.hostVersion
-            $metaSha = [string]$meta.asarSha256
+            $metaVersion = [string](Get-JsonProp $meta 'hostVersion' '')
+            $metaSha = [string](Get-JsonProp $meta 'asarSha256' '')
         }
     } catch {
         $metaVersion = ''
@@ -1403,7 +1447,7 @@ if ($AutoHeal) {
         Die (Get-Msg 'err_ah_inspect_failed' $ahCheck.Stderr)
     }
     $runningAh = @(Get-RunningClientProcesses -ResourcesDir $ResDir)
-    if ($runningAh.Count -gt 0 -or (-not (Wait-FileUnlocked -FilePath $AsarPath -TimeoutMs 1500))) {
+    if (@($runningAh).Count -gt 0 -or (-not (Wait-FileUnlocked -FilePath $AsarPath -TimeoutMs 1500))) {
         Write-AutoHealLog -Result 'DEFERRED' -Detail (Get-Msg 'log_ah_deferred' $ahCheck.Stdout)
         Info (Get-Msg 'info_ah_deferred')
         exit 0
@@ -1452,7 +1496,7 @@ if ($Update) {
         exit 0
     }
 
-    if ($chkSummaryLines.Count -gt 0) {
+    if (@($chkSummaryLines).Count -gt 0) {
         Write-Host (Get-Msg 'label_upd_notes' $chkRemoteTag) -ForegroundColor Yellow
         Write-Host ($chkSummaryLines -join "`n") -ForegroundColor Gray
         Write-Host ""
@@ -1528,7 +1572,7 @@ if ($Update) {
     }
     $reArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $MyInvocation.MyCommand.Path, '-AppPath', (Split-Path -Parent $ResDir))
     if ($NonInteractive) { $reArgs += '-NonInteractive' }
-    & powershell.exe @reArgs
+    & (Get-CurrentPowerShellExe) @reArgs
     exit $LASTEXITCODE
 }
 
@@ -1563,13 +1607,13 @@ if ($needsAdmin) {
 }
 
 $running = @(Get-RunningClientProcesses -ResourcesDir $ResDir)
-if ($running.Count -gt 0) {
+if (@($running).Count -gt 0) {
     if ($NonInteractive) {
         Die (Get-Msg 'err_running_noninteractive')
     }
-    Write-Host (Get-Msg 'warn_app_running' $running.Count)
+    Write-Host (Get-Msg 'warn_app_running' @($running).Count)
     $ans = Read-Host (Get-Msg 'prompt_quit_app')
-    if ($ans -match '^[Yy]') {
+    if ([string]::IsNullOrWhiteSpace($ans) -or ($ans -match '^[Yy]')) {
         foreach ($p in $running) {
             try {
                 if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
@@ -1582,31 +1626,31 @@ if ($running.Count -gt 0) {
         $alive = @($running)
         while ($sw.ElapsedMilliseconds -lt 5000) {
             $alive = @(Get-Process -Id $ids -ErrorAction SilentlyContinue)
-            if ($alive.Count -eq 0) { break }
+            if (@($alive).Count -eq 0) { break }
             Start-Sleep -Milliseconds 250
         }
-        if ($alive.Count -gt 0) {
+        if (@($alive).Count -gt 0) {
             $alive | Stop-Process -Force -ErrorAction SilentlyContinue
             $sw.Restart()
             while ($sw.ElapsedMilliseconds -lt 5000) {
                 $alive = @(Get-Process -Id $ids -ErrorAction SilentlyContinue)
-                if ($alive.Count -eq 0) { break }
+                if (@($alive).Count -eq 0) { break }
                 Start-Sleep -Milliseconds 250
             }
         }
-        if ($alive.Count -gt 0) {
+        if (@($alive).Count -gt 0) {
             foreach ($p in $alive) {
                 try { & taskkill.exe /F /T /PID $p.Id 2>$null | Out-Null } catch { [void]$_ } # Ignore already-exited PIDs.
             }
             $sw.Restart()
             while ($sw.ElapsedMilliseconds -lt 3000) {
                 $alive = @(Get-Process -Id $ids -ErrorAction SilentlyContinue)
-                if ($alive.Count -eq 0) { break }
+                if (@($alive).Count -eq 0) { break }
                 Start-Sleep -Milliseconds 250
             }
         }
         $stillRunning = @(Get-RunningClientProcesses -ResourcesDir $ResDir)
-        if ($stillRunning.Count -gt 0) {
+        if (@($stillRunning).Count -gt 0) {
             $runningIds = ($stillRunning | ForEach-Object { $_.Id }) -join ', '
             Die (Get-Msg 'err_quit_failed' $runningIds)
         }
@@ -1632,7 +1676,8 @@ if ($Uninstall) {
     $inspectOk = ($null -ne $inspectObj)
     if ($inspectOk) {
         foreach ($flag in $hookFlags) {
-            if (-not ($inspectObj.$flag -is [bool])) { $inspectOk = $false }
+            $flagVal = Get-JsonProp $inspectObj $flag $null
+            if (-not ($flagVal -is [bool])) { $inspectOk = $false }
         }
     }
     if (-not $inspectOk) {
@@ -1640,7 +1685,7 @@ if ($Uninstall) {
     }
     $hasHook = $false
     foreach ($flag in $hookFlags) {
-        if ($inspectObj.$flag) { $hasHook = $true }
+        if ([bool](Get-JsonProp $inspectObj $flag $false)) { $hasHook = $true }
     }
 
     if ((-not (Test-Path -LiteralPath $BackupPath)) -and (Test-Path -LiteralPath $LegacyBackupPath)) {
@@ -1708,28 +1753,50 @@ if ($Uninstall) {
         Remove-Item -LiteralPath $LegacyBackupPath -Force -ErrorAction SilentlyContinue
     }
 
-    if (Test-Path -LiteralPath $LegacyAppThemeDir) {
-        Remove-Item -LiteralPath $LegacyAppThemeDir -Recurse -Force
-        Ok (Get-Msg 'ok_deleted_legacy_theme' $LegacyAppThemeDir)
-    }
-    foreach ($d in $ThemeDirs) {
-        if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force; Ok (Get-Msg 'ok_deleted_path' $d) }
-    }
-    if (-not $IsSandbox) {
-        if (Remove-ScheduledTaskIfExists $AutoHealTaskName) {
-            Ok (Get-Msg 'ok_uninst_task_removed' $AutoHealTaskName)
+#region UninstallCleanup
+    function Invoke-UninstallCleanup {
+        param(
+            [string]$LegacyAppDir,
+            [string[]]$UserThemeDirs,
+            [string]$AutoHealEngineDir
+        )
+        # Remove scheduled tasks first so locked theme files cannot leave orphan auto-heal tasks behind.
+        if (-not $IsSandbox) {
+            if (Remove-ScheduledTaskIfExists $AutoHealTaskName) {
+                Ok (Get-Msg 'ok_uninst_task_removed' $AutoHealTaskName)
+            }
+            if (Remove-ScheduledTaskIfExists $AutoHealPeriodicTask) {
+                Ok (Get-Msg 'ok_uninst_periodic_removed' $AutoHealPeriodicTask)
+            }
+            if (Remove-ScheduledTaskIfExists $LegacyAutoHealTask) {
+                Ok (Get-Msg 'ok_legacy_task_removed' $LegacyAutoHealTask)
+            }
         }
-        if (Remove-ScheduledTaskIfExists $AutoHealPeriodicTask) {
-            Ok (Get-Msg 'ok_uninst_periodic_removed' $AutoHealPeriodicTask)
+        # Delete the engine dir only after the tasks, so no task is left pointing at a missing script.
+        if ($EngineOpsAllowed -and (Remove-EngineDir)) {
+            Ok (Get-Msg 'ok_deleted_engine' $AutoHealEngineDir)
         }
-        if (Remove-ScheduledTaskIfExists $LegacyAutoHealTask) {
-            Ok (Get-Msg 'ok_legacy_task_removed' $LegacyAutoHealTask)
+        if ($LegacyAppDir -and (Test-Path -LiteralPath $LegacyAppDir)) {
+            try {
+                Remove-Item -LiteralPath $LegacyAppDir -Recurse -Force
+                Ok (Get-Msg 'ok_deleted_legacy_theme' $LegacyAppDir)
+            } catch {
+                Warn (Get-Msg 'warn_delete_dir_failed' $LegacyAppDir $_.Exception.Message)
+            }
+        }
+        foreach ($d in @($UserThemeDirs)) {
+            if ($d -and (Test-Path -LiteralPath $d)) {
+                try {
+                    Remove-Item -LiteralPath $d -Recurse -Force
+                    Ok (Get-Msg 'ok_deleted_path' $d)
+                } catch {
+                    Warn (Get-Msg 'warn_delete_dir_failed' $d $_.Exception.Message)
+                }
+            }
         }
     }
-    # Delete the engine dir only after the tasks, so no task is left pointing at a missing script.
-    if ($EngineOpsAllowed -and (Remove-EngineDir)) {
-        Ok (Get-Msg 'ok_deleted_engine' $EngineDir)
-    }
+#endregion UninstallCleanup
+    Invoke-UninstallCleanup -LegacyAppDir $LegacyAppThemeDir -UserThemeDirs $ThemeDirs -AutoHealEngineDir $EngineDir
     Write-Host (Get-Msg 'ok_uninst_done')
     exit 0
 }
@@ -1872,14 +1939,20 @@ try {
 $finalVerify = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-patched' -TargetAsar $AsarPath
 if ($finalVerify.ExitCode -ne 0) {
     if (Test-Path -LiteralPath $BackupPath -PathType Leaf) {
+        $rollbackOk = $false
+        $rollbackErr = ''
         try {
             Restore-AsarFromBackup
+            $rollbackOk = $true
+        } catch {
+            $rollbackErr = $_.Exception.Message
+        }
+        if ($rollbackOk) {
             Warn (Get-Msg 'warn_rolled_back')
             Die (Get-Msg 'err_final_rolled_back' $finalVerify.Stderr)
-        } catch {
-            Write-Host (Get-Msg 'err_auto_rollback_failed' $_.Exception.Message $BackupPath $AsarPath) -ForegroundColor Red
-            Die (Get-Msg 'err_final_rollback_failed' $finalVerify.Stderr)
         }
+        Write-Host (Get-Msg 'err_auto_rollback_failed' $rollbackErr $BackupPath $AsarPath) -ForegroundColor Red
+        Die (Get-Msg 'err_final_rollback_failed' $finalVerify.Stderr)
     }
     Die (Get-Msg 'err_final_no_backup' $finalVerify.Stderr)
 }
