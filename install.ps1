@@ -210,6 +210,7 @@ function Resolve-PayloadFile([string]$FileName) {
     return $null
 }
 
+#region RuntimeProbeHelpers
 function Format-CmdArg([string]$Arg) {
     if ($null -eq $Arg) { return '""' }
     if ($Arg -notmatch '[\s"]') { return $Arg }
@@ -286,6 +287,7 @@ function Test-JsRuntimeBinary {
         return $false
     }
 }
+#endregion RuntimeProbeHelpers
 
 function Try-SelectUpdaterRuntime {
     $candidates = @()

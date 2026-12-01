@@ -1189,34 +1189,36 @@ try {
 
     if (process.platform === 'win32') {
         test('Windows install.ps1 verifies AGT_NODE_OK probe token, enforces timeout, and skips probing in non-engine modes (INS-02)', () => {
-            const psExe = resolvePowerShellExe();
+            const psExe = 'powershell.exe';
             const probeDir = path.join(tmpDir, 'WinProbeSandbox');
             const appDir = path.join(probeDir, 'FakeApp');
             const resDir = path.join(appDir, 'resources');
-            const badNodeDir = path.join(probeDir, 'bad-node');
-            const goodNodeDir = path.join(probeDir, 'good-node');
             fs.mkdirSync(resDir, { recursive: true });
-            fs.mkdirSync(badNodeDir, { recursive: true });
-            fs.mkdirSync(goodNodeDir, { recursive: true });
             fs.writeFileSync(path.join(resDir, 'app.asar'), createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n'));
 
-            // Fake Antigravity.exe that ignores ELECTRON_RUN_AS_NODE and sleeps >10s (powershell.exe compiled/cmd shim isn't needed: test Invoke-ProcessCaptured + Test-JsRuntimeBinary directly)
+            const silentCmd = path.join(probeDir, 'silent-node.cmd');
+            fs.writeFileSync(silentCmd, '@echo off\r\nexit /b 0\r\n', 'utf8');
+
             const ps1Path = path.join(ROOT, 'install.ps1');
+            const ps1Text = fs.readFileSync(ps1Path, 'utf8');
+            const region = ps1Text.match(/#region RuntimeProbeHelpers\r?\n([\s\S]*?)\r?\n#endregion RuntimeProbeHelpers/);
+            assert.ok(region, 'install.ps1 must keep the self-contained RuntimeProbeHelpers region');
+
             const probeHarness = path.join(probeDir, 'probe-harness.ps1');
             fs.writeFileSync(
                 probeHarness,
                 [
                     '$ErrorActionPreference = "Stop"',
-                    `. '${ps1Path.replace(/'/g, "''")}' -AppPath '${appDir.replace(/'/g, "''")}' -DisableAutoHeal -NonInteractive | Out-Null`,
+                    region[1],
                     '$sw = [System.Diagnostics.Stopwatch]::StartNew()',
-                    '$slow = Invoke-ProcessCaptured -FilePath "powershell.exe" -Arguments @("-NoProfile", "-Command", "Start-Sleep -Seconds 30") -TimeoutMs 1000',
+                    `$slow = Invoke-ProcessCaptured -FilePath '${psExe}' -Arguments @("-NoProfile", "-Command", "Start-Sleep -Seconds 30") -TimeoutMs 1000`,
                     '$sw.Stop()',
                     'if (-not $slow.TimedOut) { throw "Expected timeout" }',
                     'if ($sw.ElapsedMilliseconds -ge 8000) { throw "Timeout took too long: $($sw.ElapsedMilliseconds)" }',
-                    `$silentOk = Test-JsRuntimeBinary -FilePath '${process.execPath.replace(/'/g, "''")}' -Environment @{ 'ELECTRON_NO_ASAR' = '1' } -TimeoutMs 3000`,
-                    'if (-not $silentOk) { throw "Expected real node to pass AGT_NODE_OK probe" }',
-                    '$silentFail = Test-JsRuntimeBinary -FilePath "cmd.exe" -Environment @{} -TimeoutMs 1000',
-                    'if ($silentFail) { throw "Expected cmd.exe without AGT_NODE_OK to fail probe" }',
+                    `$realOk = Test-JsRuntimeBinary -FilePath '${process.execPath.replace(/'/g, "''")}' -Environment @{ 'ELECTRON_NO_ASAR' = '1' } -TimeoutMs 5000`,
+                    'if (-not $realOk) { throw "Expected real node to pass AGT_NODE_OK probe" }',
+                    `$silentFail = Test-JsRuntimeBinary -FilePath '${silentCmd.replace(/'/g, "''")}' -Environment @{} -TimeoutMs 3000`,
+                    'if ($silentFail) { throw "Expected exit-0 script without AGT_NODE_OK to fail probe" }',
                     'Write-Output "WIN_PROBE_OK"'
                 ].join('\r\n'),
                 'utf8'
@@ -1224,6 +1226,14 @@ try {
             const hr = spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', probeHarness], { encoding: 'utf8' });
             assert.equal(hr.status, 0, `Windows probe harness failed:\n${hr.stdout}\n${hr.stderr}`);
             assert.ok(hr.stdout.includes('WIN_PROBE_OK'));
+
+            // Non-engine mode (-DisableAutoHeal) must succeed even with no node on PATH
+            const disRes = spawnSync(
+                psExe,
+                ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path, '-AppPath', appDir, '-DisableAutoHeal', '-NonInteractive'],
+                { encoding: 'utf8', env: { ...process.env, PATH: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32') } }
+            );
+            assert.equal(disRes.status, 0, `Windows -DisableAutoHeal without node failed:\n${winOutput(disRes)}`);
         });
     }
 
