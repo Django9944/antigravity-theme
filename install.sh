@@ -1600,12 +1600,71 @@ autoheal_retry_delay() {
     fi
 }
 
+#region WritePermissionHelpers
+classify_write_error_code() {
+    local err_msg="${1:-}"
+    case "$err_msg" in
+        *EPERM*|*"Operation not permitted"*|*"operation not permitted"*)
+            printf 'EPERM\n'
+            ;;
+        *EROFS*|*"Read-only file system"*|*"read-only file system"*)
+            printf 'EROFS\n'
+            ;;
+        *EACCES*|*"Permission denied"*|*"permission denied"*)
+            printf 'EACCES\n'
+            ;;
+        *)
+            printf 'EACCES\n'
+            ;;
+    esac
+}
+
+format_write_permission_hint() {
+    local code="${1:-EACCES}"
+    local target="${2:-${RES_DIR:-}}"
+    case "$code" in
+        EPERM)
+            printf '无法写入 %s (EPERM / Operation not permitted)：可能是 macOS 缺少「App 管理」权限。请打开「系统设置 → 隐私与安全性 → App 管理」，为您使用的终端应用开启权限后重试；若仍被拦截，请检查文件锁定标志或 SIP 状态。\n' "$target"
+            ;;
+        EROFS)
+            printf '无法写入 %s (EROFS / Read-only file system)：目标位于只读卷（如直接从 DMG 镜像运行）或受系统完整性保护 (SIP) 限制。请先将 Antigravity.app 拖入「应用程序」(/Applications) 目录后再重试。\n' "$target"
+            ;;
+        EACCES)
+            printf '无法写入 %s (EACCES / Permission denied)：当前用户缺少写权限。请使用 sudo 运行（例如 sudo ./install.sh --install）或检查目标目录权限。\n' "$target"
+            ;;
+        *)
+            printf '无法写入 %s (%s)：权限不足或文件系统拒绝写入，请检查「App 管理」权限、目录权限或只读卷状态。\n' "$target" "$code"
+            ;;
+    esac
+}
+
+die_permission() {
+    local code="${1:-EACCES}"
+    local target="${2:-${RES_DIR:-}}"
+    local hint
+    hint="$(format_write_permission_hint "$code" "$target")"
+    printf '%b[X] %s%b\n' "${C_RED:-}" "$hint" "${C_RESET:-}" >&2
+    exit 3
+}
+
+WRITE_PROBE_ERR=""
+probe_dir_write_error() {
+    local dir="$1"
+    local probe_out=""
+    WRITE_PROBE_ERR=""
+    if probe_out="$(mktemp "${dir}/.agt-write-probe.XXXXXX" 2>&1)"; then
+        rm -f "$probe_out"
+        return 0
+    fi
+    WRITE_PROBE_ERR="$(classify_write_error_code "$probe_out")"
+    return 1
+}
+
 # test -w only checks permission bits; macOS App Management (TCC) denies the write itself, so create and delete a real file.
 probe_dir_writable() {
-    local probe
-    probe="$(mktemp "$1/.agt-write-probe.XXXXXX" 2>/dev/null)" || return 1
-    rm -f "$probe"
+    probe_dir_write_error "$1"
 }
+#endregion WritePermissionHelpers
 
 if [ "$MODE" = "auto-heal" ]; then
     # A host update may still be writing app.asar: inspect up to 3 times before concluding.
@@ -1720,20 +1779,25 @@ fi
 
 # ---------- 目录写权限检查与按需 sudo 提权 ----------
 # Auto-heal cannot prompt for sudo: a failed write probe is PERMISSION_DENIED (exit 3) and app.asar stays untouched.
-if [ "$AUTO_HEAL_RUN" -eq 1 ] && { ! probe_dir_writable "$RES_DIR" || [ ! -w "$ASAR_PATH" ]; }; then
+if [ "$AUTO_HEAL_RUN" -eq 1 ] && { ! probe_dir_write_error "$RES_DIR" || [ ! -w "$ASAR_PATH" ]; }; then
     AUTOHEAL_RESULT="PERMISSION_DENIED"
-    warn "自动恢复无法写入 ${RES_DIR}（macOS「App 管理」权限或只读卷），已保持 app.asar 不变。请双击 install.command 或在终端运行 ./install.sh --install 重新安装。"
+    warn "$(format_write_permission_hint "${WRITE_PROBE_ERR:-EACCES}" "$RES_DIR")"
+    warn "已保持 app.asar 不变。请双击 install.command 或在终端运行 ./install.sh --install 重新安装。"
     exit 3
 fi
-if [ ! -w "$RES_DIR" ] || [ ! -w "$ASAR_PATH" ]; then
+if ! probe_dir_write_error "$RES_DIR" || [ ! -w "$ASAR_PATH" ]; then
+    PERM_ERR="${WRITE_PROBE_ERR:-EACCES}"
+    if [ "$PERM_ERR" = "EPERM" ] || [ "$PERM_ERR" = "EROFS" ]; then
+        die_permission "$PERM_ERR" "$RES_DIR"
+    fi
     if [ "${EUID:-$(id -u)}" -ne 0 ]; then
         if [ "$NON_INTERACTIVE" -eq 1 ]; then
-            die "目标目录没有写权限 (${RES_DIR})，请使用 sudo 运行或修改目录权限。"
+            die_permission "EACCES" "$RES_DIR"
         fi
         warn "目标应用目录 (${RES_DIR}) 需要管理员权限写入，正在请求 sudo 授权..."
         exec sudo -E bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
     else
-        die "无法写入目标文件: ${ASAR_PATH} (请检查 SIP 或文件系统只读状态)"
+        die_permission "$PERM_ERR" "$ASAR_PATH"
     fi
 fi
 
