@@ -71,6 +71,354 @@ ok()   { printf "${C_GREEN}[OK] %s${C_RESET}\n" "$*"; }
 warn() { printf "${C_YELLOW}[!] %s${C_RESET}\n" "$*"; }
 die()  { printf "${C_RED}[X] %s${C_RESET}\n" "$*" >&2; exit 1; }
 
+resolve_installer_lang() {
+    local raw="${AGT_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}"
+    raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
+    case "$raw" in
+        zh|zh_*|zh-*) printf 'zh\n' ;;
+        *) printf 'en\n' ;;
+    esac
+}
+
+INSTALLER_LANG="$(resolve_installer_lang)"
+
+#region I18nEn
+msg_template_en() {
+    case "$1" in
+        usage_header) printf '%s' 'Usage: {0} [options]' ;;
+        usage_options_title) printf '%s' 'Options:' ;;
+        usage_opt_install) printf '%s' '  --install              Install or repair Antigravity theme patch (default)' ;;
+        usage_opt_uninstall) printf '%s' '  --uninstall, -u        Uninstall theme patch and restore stock app.asar' ;;
+        usage_opt_check_update) printf '%s' '  --check-update         Check latest GitHub release ({0}) and offer update' ;;
+        usage_opt_update) printf '%s' '  --update               Download, verify, and hot-patch or reinstall latest release' ;;
+        usage_opt_doctor) printf '%s' '  --doctor               Read-only ASAR compatibility, anchor, and integrity check' ;;
+        usage_opt_enable_ah) printf '%s' '  --enable-auto-heal     Enable macOS LaunchAgent to re-apply hook after host updates' ;;
+        usage_opt_disable_ah) printf '%s' '  --disable-auto-heal    Disable and remove the auto-heal LaunchAgent' ;;
+        usage_opt_auto_heal) printf '%s' '  --auto-heal            Silently inspect and heal after host update (LaunchAgent use)' ;;
+        usage_opt_app_path) printf '%s' '  --app-path <path>      Specify Antigravity.app path (auto-detected by default)' ;;
+        usage_opt_non_interactive) printf '%s' '  --non-interactive, -y  Skip interactive prompts; do not quit or relaunch running app' ;;
+        usage_opt_help) printf '%s' '  --help, -h             Show this help message' ;;
+        err_app_path_missing) printf '%s' '--app-path requires a path argument' ;;
+        err_unknown_arg) printf '%s' 'Unknown option: {0} (run --help for usage)' ;;
+        warn_engine_foreign) printf '%s' 'Engine directory exists and was not created by this theme; skipped sync: {0}' ;;
+        warn_engine_tmpdir) printf '%s' 'Failed to create temporary directory under {0}; skipped engine sync.' ;;
+        warn_engine_verify) printf '%s' 'Engine directory copy verification failed (missing files or shell syntax error); kept existing directory.' ;;
+        warn_engine_replace) printf '%s' 'Failed to replace engine directory {0}; kept existing content.' ;;
+        warn_engine_restore) printf '%s' 'Failed to replace engine directory {0}; restored previous content.' ;;
+        ok_engine_synced) printf '%s' 'Synced auto-heal engine directory -> {0}' ;;
+        warn_engine_delete_foreign) printf '%s' 'Engine directory was not created by this theme; skipped removal: {0}' ;;
+        warn_plist_lint) printf '%s' 'Generated LaunchAgent plist failed plutil -lint validation; kept existing configuration.' ;;
+        warn_bootstrap_failed) printf '%s' 'launchctl bootstrap gui/{0} failed ({1}); LaunchAgent will take effect on next login.' ;;
+        ok_agent_removed) printf '%s' 'Disabled and removed auto-heal LaunchAgent ({0})' ;;
+        ok_legacy_agent_removed) printf '%s' 'Also removed legacy LaunchAgent ({0})' ;;
+        ok_agent_migrated) printf '%s' 'Updated auto-heal LaunchAgent to run engine script ({0})' ;;
+        warn_agent_migrate_failed) printf '%s' 'Failed to update auto-heal LaunchAgent; run ./install.sh --enable-auto-heal to retry.' ;;
+        info_checking_update) printf '%s' 'Checking latest GitHub release ({0})...' ;;
+        label_recent) printf '%s' 'recent' ;;
+        err_missing_curl) printf '%s' 'curl not found; please open directly: {0}' ;;
+        warn_check_update_failed) printf '%s' 'Update check failed (unable to reach remote release info or no published release yet).' ;;
+        hint_open_browser) printf '%s' 'You can open the releases page directly in your browser:' ;;
+        ok_new_version) printf '%s' 'Update available: {0} (current: {1})' ;;
+        label_published_at) printf '%s' 'Published: {0}' ;;
+        label_release_notes) printf '%s' 'Release notes:' ;;
+        prompt_update_choice) printf '%s' 'Download, verify, and update now? (Y=Update / B=Open browser / N=Cancel) [default Y]: ' ;;
+        ok_browser_opened) printf '%s' 'Opened releases page in default browser.' ;;
+        ok_up_to_date) printf '%s' 'Already on the latest version ({0}).' ;;
+        err_custom_path_missing) printf '%s' 'Contents/Resources/app.asar not found under specified path: {0}' ;;
+        warn_app_not_found_default) printf '%s' 'Antigravity client not found at default location (/Applications/Antigravity.app).' ;;
+        prompt_drag_app) printf '%s' 'Drag Antigravity.app here and press Enter (or press Enter to exit): ' ;;
+        err_app_not_found) printf '%s' 'Antigravity.app not found. Verify the official Antigravity client is installed.' ;;
+        ok_client_located) printf '%s' 'Located client: {0}' ;;
+        err_missing_manifest) printf '%s' 'Missing manifest.json — run this script from the complete theme package directory.' ;;
+        err_missing_payload) printf '%s' 'Missing theme payload {0} (run pnpm build first or use the full release bundle).' ;;
+        err_no_runtime) printf '%s' 'No usable Node.js runtime or Python 3 found to process app.asar.' ;;
+        err_missing_py_patcher) printf '%s' 'Missing Python fallback engine: {0}' ;;
+        warn_meta_skip) printf '%s' 'Unable to hash stock backup; skipped backup metadata (uninstall will rely on hook stripping).' ;;
+        err_sha_backup) printf '%s' 'Unable to compute SHA-256 of {0}; cancelled writing stock backup (existing backup unchanged).' ;;
+        err_bak_tmp_write) printf '%s' 'Failed to write temporary stock backup; kept existing backup unchanged ({0}).' ;;
+        err_bak_sha_mismatch) printf '%s' 'Temporary stock backup SHA-256 mismatch; aborted replacement (existing backup unchanged).' ;;
+        err_bak_replace) printf '%s' 'Failed to atomically replace stock backup; existing backup unchanged ({0}).' ;;
+        warn_bak_missing) printf '%s' 'Stock backup not found ({0}).' ;;
+        warn_bak_meta_missing) printf '%s' 'Stock backup metadata missing ({0}); cannot confirm host version match.' ;;
+        warn_bak_ver_mismatch) printf '%s' 'Stock backup host version ({0}) does not match current host ({1}).' ;;
+        warn_bak_sha_mismatch) printf '%s' 'Stock backup SHA-256 does not match its metadata.' ;;
+        warn_bak_verify_clean) printf '%s' 'Stock backup failed verify-clean check.' ;;
+        err_replace_asar) printf '%s' 'Failed to replace app.asar; original file remains unchanged.' ;;
+        ok_sandbox_skip_disable) printf '%s' 'Sandbox mode: skipped disabling real LaunchAgent.' ;;
+        ok_agent_not_enabled) printf '%s' 'Auto-heal LaunchAgent is not currently enabled.' ;;
+        err_engine_sync_abort) printf '%s' 'Failed to sync auto-heal engine directory; aborted enabling auto-heal.' ;;
+        ok_sandbox_skip_enable) printf '%s' 'Sandbox mode: skipped creating real LaunchAgent.' ;;
+        err_engine_script_missing) printf '%s' 'Missing install.sh in engine directory ({0}); aborted enabling auto-heal.' ;;
+        err_plist_write_abort) printf '%s' 'Failed to write LaunchAgent plist ({0}); aborted enabling auto-heal.' ;;
+        ok_agent_migrated_short) printf '%s' 'Migrated and removed legacy LaunchAgent ({0})' ;;
+        ok_autoheal_enabled) printf '%s' 'Enabled host-update auto-heal LaunchAgent ({0})' ;;
+        label_watch_target) printf '%s' 'Watch target : {0}' ;;
+        label_engine_script) printf '%s' 'Engine script: {0}' ;;
+        label_disable_cmd) printf '%s' 'Disable cmd  : ./install.sh --disable-auto-heal' ;;
+        notify_autoheal_anchor_missing) printf '%s' 'Antigravity {0} anchor changed; auto-heal skipped. Run check-update.command or ./install.sh --update.' ;;
+        notify_autoheal_perm_denied) printf '%s' 'Auto-heal cannot write Antigravity.app (App Management or read-only volume); double-click install.command to reinstall.' ;;
+        notify_autoheal_generic) printf '%s' 'Auto-heal failed; run ./install.sh --doctor for diagnostics.' ;;
+        hint_eperm) printf '%s' 'Cannot write {0} (EPERM / Operation not permitted): macOS may be missing App Management permission. Enable access under System Settings -> Privacy & Security -> App Management for your terminal app and retry.' ;;
+        hint_erofs) printf '%s' 'Cannot write {0} (EROFS / Read-only file system): target is on a read-only volume (e.g., running directly from a DMG) or protected by SIP. Move Antigravity.app into /Applications first.' ;;
+        hint_eacces) printf '%s' 'Cannot write {0} (EACCES / Permission denied): insufficient permissions. Run with sudo (e.g., sudo ./install.sh --install) or check directory permissions.' ;;
+        hint_perm_generic) printf '%s' 'Cannot write {0} ({1}): insufficient permissions or write rejected by OS. Check App Management permission, directory permissions, or read-only volume state.' ;;
+        reason_anchor_missing) printf '%s' 'Injection anchor not found' ;;
+        reason_asar_unparseable) printf '%s' 'Unable to parse app.asar' ;;
+        warn_ah_retry) printf '%s' '{0} (inspect {1}/3); host may still be writing app.asar, retrying in {2}s...' ;;
+        warn_ah_retry_done) printf '%s' '{0} (inspect {1}/3); stopped retrying.' ;;
+        warn_ah_anchor_skip) printf '%s' 'Antigravity updated with a changed anchor; safely skipped auto-heal. Run ./install.sh --update to update the theme pack.' ;;
+        err_ah_unparseable) printf '%s' 'Unable to parse current app.asar; skipped auto-heal. Run ./install.sh --doctor for diagnostics.' ;;
+        info_ah_restoring) printf '%s' 'Detected host update overwrote app.asar ({0}); silently restoring theme hook...' ;;
+        err_update_needs_node) printf '%s' 'Self-update requires Node.js / built-in Antigravity runtime.' ;;
+        err_missing_updater) printf '%s' 'Missing updater engine core/updater.js — run from the complete theme package directory.' ;;
+        info_upd_checking) printf '%s' 'Checking and fetching latest release ({0})...' ;;
+        err_upd_check_failed) printf '%s' 'Update check failed; check your network connection.' ;;
+        label_upd_notes) printf '%s' 'Release notes ({0}):' ;;
+        info_upd_downloading) printf '%s' 'Found new version {0}; downloading and verifying signature & SHA256SUMS.txt...' ;;
+        err_upd_dl_failed) printf '%s' 'Download, Ed25519 signature, or SHA256 verification failed; update aborted.' ;;
+        err_upd_sig_failed) printf '%s' 'Downloaded bundle failed Ed25519 signature or SHA256SUMS.txt verification; update aborted.' ;;
+        ok_upd_verified) printf '%s' 'Verified Ed25519 signature (key={0}) and ZIP checksums (SHA256SUMS.txt)' ;;
+        info_upd_hot) printf '%s' 'Hook unchanged; performing zero-restart hot update...' ;;
+        ok_upd_hot_done) printf '%s' 'Hot update complete: {0} -> {1}! Press Cmd + R in Antigravity to reload immediately.' ;;
+        info_upd_reinject) printf '%s' 'app.asar re-injection required (hookChanged={0}, state={1}); syncing files and reinstalling...' ;;
+        warn_ah_keep_asar) printf '%s' 'Kept app.asar untouched. Double-click install.command or run ./install.sh --install to reinstall.' ;;
+        warn_need_sudo) printf '%s' 'Target app directory ({0}) requires administrator privileges; requesting sudo...' ;;
+        info_noninteractive_running) printf '%s' 'Non-interactive mode (--non-interactive): leaving running Antigravity open; restart client to apply.' ;;
+        warn_app_running) printf '%s' 'Detected Antigravity running in target location ({0} processes).' ;;
+        prompt_quit_app) printf '%s' 'Quit Antigravity automatically and continue? (Y/N) [default Y]: ' ;;
+        info_quitting_app) printf '%s' 'Requesting Antigravity to quit gracefully...' ;;
+        ok_app_closed) printf '%s' 'Closed Antigravity' ;;
+        err_quit_manual) printf '%s' 'Please close Antigravity manually and rerun this script.' ;;
+        info_uninstalling) printf '%s' 'Uninstalling theme and restoring original state...' ;;
+        err_uninst_unparseable) printf '%s' 'Unable to parse current app.asar; left untouched. Run ./install.sh --doctor for diagnostics.' ;;
+        err_uninst_bad_inspect) printf '%s' 'Unrecognized app.asar inspect result; left untouched. Run ./install.sh --doctor for diagnostics.' ;;
+        ok_uninst_stripped) printf '%s' 'Stripped theme hook from app.asar (kept current client version) and cleaned stock backup' ;;
+        warn_uninst_strip_failed) printf '%s' 'Failed to strip hook from current app.asar; checking whether stock backup matches current host version...' ;;
+        err_uninst_no_safe_bak) printf '%s' 'Cannot safely restore app.asar: strip failed and no stock backup matches current host version. Left app.asar untouched; reinstall Antigravity.' ;;
+        ok_uninst_restored_bak) printf '%s' 'Restored app.asar from matching stock backup and cleaned backup' ;;
+        err_uninst_bak_corrupt) printf '%s' 'Copied stock backup failed verification; left app.asar untouched. Reinstall Antigravity.' ;;
+        warn_uninst_no_hook_stale) printf '%s' 'No theme hook found in app.asar (client may have updated); skipped restore to prevent downgrade and removed stale backup.' ;;
+        ok_uninst_already_clean) printf '%s' 'Current app.asar is already clean stock' ;;
+        ok_deleted_path) printf '%s' 'Removed {0}' ;;
+        ok_deleted_engine) printf '%s' 'Removed auto-heal engine directory {0}' ;;
+        ok_uninst_done) printf '%s' 'Uninstall complete. Restart Antigravity to restore native appearance.' ;;
+        err_inst_unparseable) printf '%s' 'Failed to parse app.asar or anchor not found (host structure may have changed; run ./install.sh --doctor); no changes made.' ;;
+        ok_bak_refreshed) printf '%s' 'Host client updated; refreshed stock backup -> {0}' ;;
+        ok_bak_verified) printf '%s' 'Stock backup exists and hash matches -> {0}' ;;
+        ok_bak_created) printf '%s' 'Backed up stock app.asar -> {0}' ;;
+        info_bak_healing) printf '%s' 'Patched app.asar found without stock backup; rebuilding clean backup via hook strip...' ;;
+        err_bak_heal_replace) printf '%s' 'Failed to atomically store rebuilt stock backup; existing backup unchanged ({0}).' ;;
+        ok_bak_healed) printf '%s' 'Rebuilt clean stock backup -> {0}' ;;
+        err_bak_heal_failed) printf '%s' 'Failed to rebuild stock backup via strip; existing backup unchanged ({0}).' ;;
+        ok_bak_ok) printf '%s' 'Stock backup integrity verified -> {0}' ;;
+        err_payload_locate) printf '%s' 'Unable to locate payload file: {0}' ;;
+        ok_legacy_app_theme_cleaned) printf '%s' 'Cleaned legacy app-bundle theme directory: {0}' ;;
+        ok_payloads_deployed) printf '%s' 'Deployed theme payloads to user data directory: {0}' ;;
+        ok_injected) printf '%s' 'app.asar patched (+{0} bytes net; original Info.plist & Mach-O signature preserved)' ;;
+        err_inject_replace) printf '%s' 'Failed to replace app.asar (original app.asar untouched, no rollback needed).' ;;
+        err_inject_tmp_verify) printf '%s' 'Temporary ASAR failed integrity verification; aborted (original app.asar untouched, no rollback needed).' ;;
+        err_inject_build) printf '%s' 'Failed to build patched app.asar (original app.asar untouched, no rollback needed).' ;;
+        ok_final_verify) printf '%s' 'Final self-check passed: cross-platform hook active with valid whole-file & 4MB integrity hashes' ;;
+        warn_rolled_back) printf '%s' 'Automatically rolled back app.asar from stock backup.' ;;
+        err_final_rolled_back) printf '%s' 'Final self-check failed; changes have been rolled back.' ;;
+        err_final_rollback_failed) printf '%s' 'Final self-check failed and auto-rollback failed. Run manually: cp "{0}" "{1}"' ;;
+        err_final_no_backup) printf '%s' 'Final self-check failed (no stock backup found; restore app.asar manually or reinstall Antigravity).' ;;
+        banner_done_title) printf '%s' '================ Installation Complete ================' ;;
+        banner_done_body) printf '%s' ' Launch or restart Antigravity and click the top-right theme capsule to switch 7 celestial families (14 Dark/Light variants) or Stock.' ;;
+        banner_done_uninstall) printf '%s' ' Uninstall: double-click uninstall.command or run ./install.sh --uninstall' ;;
+        banner_done_footer) printf '%s' '=======================================================' ;;
+        prompt_relaunch) printf '%s' 'Relaunch Antigravity now? (Y/N) [default Y]: ' ;;
+        ok_app_launched) printf '%s' 'Launched Antigravity' ;;
+        *) return 1 ;;
+    esac
+}
+#endregion I18nEn
+
+#region I18nZh
+msg_template_zh() {
+    case "$1" in
+        usage_header) printf '%s' '用法: {0} [选项]' ;;
+        usage_options_title) printf '%s' '选项:' ;;
+        usage_opt_install) printf '%s' '  --install              安装或修复 Antigravity 主题补丁 (默认)' ;;
+        usage_opt_uninstall) printf '%s' '  --uninstall, -u        卸载主题补丁并还原原厂 app.asar' ;;
+        usage_opt_check_update) printf '%s' '  --check-update         检查 GitHub 最新发行版 ({0})，支持一键在线更新' ;;
+        usage_opt_update) printf '%s' '  --update               自动下载校验最新 Release 并智能热更新/重注入' ;;
+        usage_opt_doctor) printf '%s' '  --doctor               只读诊断当前 Antigravity 的 app.asar 兼容性与注入状态' ;;
+        usage_opt_enable_ah) printf '%s' '  --enable-auto-heal     启用 macOS LaunchAgent 监听 app.asar，宿主升级后自动恢复主题' ;;
+        usage_opt_disable_ah) printf '%s' '  --disable-auto-heal    停用并移除宿主升级自动恢复监听' ;;
+        usage_opt_auto_heal) printf '%s' '  --auto-heal            静默执行一次宿主升级检测与自愈重注入 (供 LaunchAgent 调用)' ;;
+        usage_opt_app_path) printf '%s' '  --app-path <path>      指定 Antigravity.app 路径 (默认自动探测)' ;;
+        usage_opt_non_interactive) printf '%s' '  --non-interactive, -y  非交互静默模式 (跳过确认、不关闭或重启正在运行的客户端)' ;;
+        usage_opt_help) printf '%s' '  --help, -h             显示帮助信息' ;;
+        err_app_path_missing) printf '%s' '--app-path 需要指定路径参数' ;;
+        err_unknown_arg) printf '%s' '未知参数: {0} (使用 --help 查看用法)' ;;
+        warn_engine_foreign) printf '%s' '引擎目录已存在且不是本主题创建的，已跳过同步：{0}' ;;
+        warn_engine_tmpdir) printf '%s' '无法在 {0} 中创建临时目录，已跳过引擎目录同步。' ;;
+        warn_engine_verify) printf '%s' '引擎目录副本校验失败（文件缺失或 install.sh 语法错误），已保留原有引擎目录。' ;;
+        warn_engine_replace) printf '%s' '无法替换引擎目录 {0}，已保留原有内容。' ;;
+        warn_engine_restore) printf '%s' '无法替换引擎目录 {0}，已恢复原有内容。' ;;
+        ok_engine_synced) printf '%s' '已同步自动恢复引擎目录 -> {0}' ;;
+        warn_engine_delete_foreign) printf '%s' '引擎目录不是本主题创建的，已跳过删除：{0}' ;;
+        warn_plist_lint) printf '%s' '生成的 LaunchAgent plist 未通过 plutil -lint 校验，已保留原有配置。' ;;
+        warn_bootstrap_failed) printf '%s' 'launchctl bootstrap gui/{0} 失败（{1}），LaunchAgent 将在下次登录时生效。' ;;
+        ok_agent_removed) printf '%s' '已停用并移除宿主升级自动恢复监听 ({0})' ;;
+        ok_legacy_agent_removed) printf '%s' '已同时清理旧版 LaunchAgent ({0})' ;;
+        ok_agent_migrated) printf '%s' '自动恢复 LaunchAgent 已改为运行引擎目录中的脚本 ({0})' ;;
+        warn_agent_migrate_failed) printf '%s' '改写自动恢复 LaunchAgent 失败，请运行 ./install.sh --enable-auto-heal 重试。' ;;
+        info_checking_update) printf '%s' '正在检测 GitHub 最新发行版 ({0})...' ;;
+        label_recent) printf '%s' '近期' ;;
+        err_missing_curl) printf '%s' '未找到 curl 命令，请直接访问: {0}' ;;
+        warn_check_update_failed) printf '%s' '检查更新失败（无法获取远端版本信息，或仓库尚未发布正式 Release）。' ;;
+        hint_open_browser) printf '%s' '您也可以随时直接在浏览器中访问：' ;;
+        ok_new_version) printf '%s' '发现新版本：{0} （当前版本：{1}）' ;;
+        label_published_at) printf '%s' '发布时间：{0}' ;;
+        label_release_notes) printf '%s' '更新内容描述：' ;;
+        prompt_update_choice) printf '%s' '是否立即自动下载校验并更新？(Y=自动更新 / B=仅打开浏览器 / N=取消) [默认 Y]: ' ;;
+        ok_browser_opened) printf '%s' '已调起默认浏览器打开发布页面。' ;;
+        ok_up_to_date) printf '%s' '当前已是最新版本 ({0})，无需更新。' ;;
+        err_custom_path_missing) printf '%s' '指定的路径下未找到 Contents/Resources/app.asar: {0}' ;;
+        warn_app_not_found_default) printf '%s' '未在默认位置 (/Applications/Antigravity.app) 找到 Antigravity 客户端。' ;;
+        prompt_drag_app) printf '%s' '请将 Antigravity.app 拖入终端窗口后按回车（或直接回车退出）: ' ;;
+        err_app_not_found) printf '%s' '未找到 Antigravity.app。请确认已安装官方 Antigravity 客户端。' ;;
+        ok_client_located) printf '%s' '已定位客户端：{0}' ;;
+        err_missing_manifest) printf '%s' '缺少清单文件 manifest.json —— 请在完整的主题包目录内运行本脚本。' ;;
+        err_missing_payload) printf '%s' '缺少主题文件 {0}（请先运行 pnpm build 或在完整的发行包目录内运行本脚本）。' ;;
+        err_no_runtime) printf '%s' '未找到可用的 Node.js 运行时或 Python 3，无法处理 app.asar。' ;;
+        err_missing_py_patcher) printf '%s' '缺少 Python 补丁引擎: {0}' ;;
+        warn_meta_skip) printf '%s' '无法计算原厂备份的 SHA-256 或大小，已跳过写入备份元数据（卸载时只依赖逆向剥离）。' ;;
+        err_sha_backup) printf '%s' '无法计算 {0} 的 SHA-256，已取消写入原厂备份（原备份保持不变）。' ;;
+        err_bak_tmp_write) printf '%s' '写入原厂备份临时文件失败，原备份保持不变 ({0})。' ;;
+        err_bak_sha_mismatch) printf '%s' '原厂备份临时文件 SHA-256 校验不一致，已放弃替换（原备份保持不变）。' ;;
+        err_bak_replace) printf '%s' '原子替换原厂备份失败，原备份保持不变 ({0})。' ;;
+        warn_bak_missing) printf '%s' '未找到原厂备份 ({0})。' ;;
+        warn_bak_meta_missing) printf '%s' '原厂备份缺少版本元数据 ({0})，无法确认它属于当前客户端版本。' ;;
+        warn_bak_ver_mismatch) printf '%s' '原厂备份记录的客户端版本 ({0}) 与当前客户端版本 ({1}) 不一致或无法确认。' ;;
+        warn_bak_sha_mismatch) printf '%s' '原厂备份的 SHA-256 与元数据记录不一致。' ;;
+        warn_bak_verify_clean) printf '%s' '原厂备份未通过纯净校验 (verify-clean)。' ;;
+        err_replace_asar) printf '%s' '替换 app.asar 失败，原文件保持不变。' ;;
+        ok_sandbox_skip_disable) printf '%s' '沙盒测试模式：跳过真实 LaunchAgent 停用。' ;;
+        ok_agent_not_enabled) printf '%s' '当前未启用宿主升级自动恢复监听。' ;;
+        err_engine_sync_abort) printf '%s' '同步自动恢复引擎目录失败，已取消启用自动恢复。' ;;
+        ok_sandbox_skip_enable) printf '%s' '沙盒测试模式：跳过真实 LaunchAgent 创建。' ;;
+        err_engine_script_missing) printf '%s' '引擎目录中缺少 install.sh ({0})，已取消启用自动恢复。' ;;
+        err_plist_write_abort) printf '%s' '写入 LaunchAgent 失败 ({0})，已取消启用自动恢复。' ;;
+        ok_agent_migrated_short) printf '%s' '已迁移并移除旧版 LaunchAgent ({0})' ;;
+        ok_autoheal_enabled) printf '%s' '已启用宿主升级自动恢复监听 (LaunchAgent: {0})' ;;
+        label_watch_target) printf '%s' '监听目标: {0}' ;;
+        label_engine_script) printf '%s' '引擎脚本: {0}' ;;
+        label_disable_cmd) printf '%s' '停用命令: ./install.sh --disable-auto-heal' ;;
+        notify_autoheal_anchor_missing) printf '%s' 'Antigravity {0} 的注入锚点已变化，已跳过自动恢复。请运行 check-update.command 或 install.sh --update 更新主题包' ;;
+        notify_autoheal_perm_denied) printf '%s' '自动恢复无法写入 Antigravity.app（「App 管理」权限或只读卷），请双击 install.command 重新安装主题' ;;
+        notify_autoheal_generic) printf '%s' '自动恢复主题失败，请运行 install.sh --doctor 查看诊断信息' ;;
+        hint_eperm) printf '%s' '无法写入 {0} (EPERM / Operation not permitted)：可能是 macOS 缺少「App 管理」权限。请打开「系统设置 → 隐私与安全性 → App 管理」，为您使用的终端应用开启权限后重试；若仍被拦截，请检查文件锁定标志或 SIP 状态。' ;;
+        hint_erofs) printf '%s' '无法写入 {0} (EROFS / Read-only file system)：目标位于只读卷（如直接从 DMG 镜像运行）或受系统完整性保护 (SIP) 限制。请先将 Antigravity.app 拖入「应用程序」(/Applications) 目录后再重试。' ;;
+        hint_eacces) printf '%s' '无法写入 {0} (EACCES / Permission denied)：当前用户缺少写权限。请使用 sudo 运行（例如 sudo ./install.sh --install）或检查目标目录权限。' ;;
+        hint_perm_generic) printf '%s' '无法写入 {0} ({1})：权限不足或文件系统拒绝写入，请检查「App 管理」权限、目录权限或只读卷状态。' ;;
+        reason_anchor_missing) printf '%s' '未找到注入锚点' ;;
+        reason_asar_unparseable) printf '%s' '无法解析 app.asar' ;;
+        warn_ah_retry) printf '%s' '{0} (inspect {1}/3)，宿主可能仍在写入 app.asar，{2} 秒后重试...' ;;
+        warn_ah_retry_done) printf '%s' '{0} (inspect {1}/3)，已停止重试。' ;;
+        warn_ah_anchor_skip) printf '%s' '检测到 Antigravity 已升级且注入锚点发生变化，已安全跳过自动恢复。请运行 ./install.sh --update 更新主题包。' ;;
+        err_ah_unparseable) printf '%s' '无法解析当前 app.asar，已跳过自动恢复。请运行 ./install.sh --doctor 查看诊断信息。' ;;
+        info_ah_restoring) printf '%s' '检测到宿主升级覆盖了 app.asar ({0})，正在静默恢复主题注入...' ;;
+        err_update_needs_node) printf '%s' '在线自动更新需要 Node.js / Antigravity 内置运行时。' ;;
+        err_missing_updater) printf '%s' '缺少更新引擎 core/updater.js —— 请在完整目录内运行。' ;;
+        info_upd_checking) printf '%s' '正在检查并拉取最新发行版 ({0})...' ;;
+        err_upd_check_failed) printf '%s' '检查更新失败，请检查网络连接。' ;;
+        label_upd_notes) printf '%s' '本次版本更新描述 ({0})：' ;;
+        info_upd_downloading) printf '%s' '发现新版本 {0}，正在下载并校验签名与 SHA256SUMS.txt...' ;;
+        err_upd_dl_failed) printf '%s' '下载、Ed25519 签名或 SHA256 校验失败，已终止更新。' ;;
+        err_upd_sig_failed) printf '%s' '下载包未通过 Ed25519 签名或 SHA256SUMS.txt 完整性校验，已终止更新。' ;;
+        ok_upd_verified) printf '%s' 'Ed25519 签名 (key={0}) 与 ZIP 完整性校验通过 (SHA256SUMS.txt)' ;;
+        info_upd_hot) printf '%s' 'Hook 无需变动，执行零中断热更新...' ;;
+        ok_upd_hot_done) printf '%s' '热更新完成：{0} -> {1}！在 Antigravity 窗口按 Cmd + R 即可秒级生效。' ;;
+        info_upd_reinject) printf '%s' '检测到需要重新注入 app.asar (hookChanged={0}, state={1})，正在同步文件并重新安装...' ;;
+        warn_ah_keep_asar) printf '%s' '已保持 app.asar 不变。请双击 install.command 或在终端运行 ./install.sh --install 重新安装。' ;;
+        warn_need_sudo) printf '%s' '目标应用目录 ({0}) 需要管理员权限写入，正在请求 sudo 授权...' ;;
+        info_noninteractive_running) printf '%s' '非交互模式 (--non-interactive)：保持当前运行中的 Antigravity 会话不中断，下次重启客户端即生效。' ;;
+        warn_app_running) printf '%s' '检测到目标 Antigravity 正在运行（{0} 个关联进程）。' ;;
+        prompt_quit_app) printf '%s' '是否自动关闭它并继续？(Y/N) [默认 Y]: ' ;;
+        info_quitting_app) printf '%s' '正在请求 Antigravity 优雅退出...' ;;
+        ok_app_closed) printf '%s' '已关闭 Antigravity' ;;
+        err_quit_manual) printf '%s' '请手动关闭 Antigravity 后重新运行本脚本。' ;;
+        info_uninstalling) printf '%s' '正在执行卸载与原厂状态还原...' ;;
+        err_uninst_unparseable) printf '%s' '无法解析当前 app.asar，已保持原文件不变。请运行 ./install.sh --doctor 查看诊断信息。' ;;
+        err_uninst_bad_inspect) printf '%s' '无法识别 app.asar 的检测结果，已保持原文件不变。请运行 ./install.sh --doctor 查看诊断信息。' ;;
+        ok_uninst_stripped) printf '%s' '已从当前 app.asar 无损剥离主题钩子（保留当前客户端版本），并清理原厂备份' ;;
+        warn_uninst_strip_failed) printf '%s' '逆向剥离当前 app.asar 失败，正在检查原厂备份是否属于当前客户端版本...' ;;
+        err_uninst_no_safe_bak) printf '%s' '无法安全还原 app.asar：剥离失败，且没有与当前客户端版本一致的原厂备份。已保持 app.asar 不变，请重新安装 Antigravity 客户端。' ;;
+        ok_uninst_restored_bak) printf '%s' '已从同版本原厂备份还原 app.asar 并清理备份' ;;
+        err_uninst_bak_corrupt) printf '%s' '原厂备份复制后校验失败，已保持 app.asar 不变。请重新安装 Antigravity 客户端。' ;;
+        warn_uninst_no_hook_stale) printf '%s' '当前 app.asar 未检测到主题钩子（客户端可能已升级），已跳过还原以避免版本降级，并清理过期的原厂备份。' ;;
+        ok_uninst_already_clean) printf '%s' '当前 app.asar 已是原厂纯净状态' ;;
+        ok_deleted_path) printf '%s' '已删除 {0}' ;;
+        ok_deleted_engine) printf '%s' '已删除自动恢复引擎目录 {0}' ;;
+        ok_uninst_done) printf '%s' '卸载完成。重启 Antigravity 即恢复原版外观。' ;;
+        err_inst_unparseable) printf '%s' '解析 app.asar 失败或未找到注入锚点（客户端结构可能已变化，可运行 ./install.sh --doctor 查看诊断信息），已取消修改。' ;;
+        ok_bak_refreshed) printf '%s' '检测到客户端版本已更新，已同步刷新原厂备份 -> {0}' ;;
+        ok_bak_verified) printf '%s' '原厂备份已存在且哈希一致 -> {0}' ;;
+        ok_bak_created) printf '%s' '已备份原版 app.asar -> {0}' ;;
+        info_bak_healing) printf '%s' '检测到 app.asar 已注入但原厂备份缺失，正在执行逆向剥离自愈重建备份...' ;;
+        err_bak_heal_replace) printf '%s' '原子替换重建的原厂备份失败，原备份保持不变 ({0})。' ;;
+        ok_bak_healed) printf '%s' '已通过自愈引擎重建原厂纯净备份 -> {0}' ;;
+        err_bak_heal_failed) printf '%s' '逆向剥离重建原厂备份失败，已保持现有备份不变 ({0})。' ;;
+        ok_bak_ok) printf '%s' '原厂纯净备份校验正常 -> {0}' ;;
+        err_payload_locate) printf '%s' '无法定位主题载荷文件: {0}' ;;
+        ok_legacy_app_theme_cleaned) printf '%s' '已清理旧版应用包主题目录: {0}' ;;
+        ok_payloads_deployed) printf '%s' '主题文件已分发至用户数据目录: {0}' ;;
+        ok_injected) printf '%s' 'app.asar 注入完成（净增 {0} 字节，保留原始 Info.plist 与 Mach-O 签名）' ;;
+        err_inject_replace) printf '%s' '替换 app.asar 失败（原 app.asar 未被改动，无需回滚）。' ;;
+        err_inject_tmp_verify) printf '%s' '临时文件完整性自检失败，已取消替换（原 app.asar 未被改动，无需回滚）。' ;;
+        err_inject_build) printf '%s' '构建 app.asar 补丁失败（原 app.asar 未被改动，无需回滚）。' ;;
+        ok_final_verify) printf '%s' '最终自检通过：跨平台 Hook 已就绪且 SHA256 整包与 4MB 分块哈希一致' ;;
+        warn_rolled_back) printf '%s' '已从原厂备份自动回滚 app.asar。' ;;
+        err_final_rolled_back) printf '%s' '最终自检未通过，已回滚修改。' ;;
+        err_final_rollback_failed) printf '%s' '最终自检未通过，且自动回滚失败。请手动执行: cp "{0}" "{1}"' ;;
+        err_final_no_backup) printf '%s' '最终自检未通过（未找到原厂备份，请手动恢复 app.asar 或重新安装 Antigravity）。' ;;
+        banner_done_title) printf '%s' '================ 安装完成 ================' ;;
+        banner_done_body) printf '%s' ' 启动或重启 Antigravity，点击右上角主题按钮即可切换 7 大天体系列（Orbital / Prism / Zenith / Lagoon / Solar / Nova / Nebula）× 深浅共 14 款毛玻璃主题。' ;;
+        banner_done_uninstall) printf '%s' ' 卸载方式：双击 uninstall.command 或运行 ./install.sh --uninstall' ;;
+        banner_done_footer) printf '%s' '==========================================' ;;
+        prompt_relaunch) printf '%s' '是否立即重新启动 Antigravity？(Y/N) [默认 Y]: ' ;;
+        ok_app_launched) printf '%s' '已启动 Antigravity' ;;
+        *) return 1 ;;
+    esac
+}
+#endregion I18nZh
+
+msg_replace_token() {
+    local text="$1"
+    local token="$2"
+    local value="$3"
+    local out=""
+    while [ "$text" != "${text#*"$token"}" ]; do
+        out="${out}${text%%"$token"*}${value}"
+        text="${text#*"$token"}"
+    done
+    printf '%s%s' "$out" "$text"
+}
+
+msg() {
+    local key="$1"
+    shift
+    local fmt=""
+    if [ "$INSTALLER_LANG" = "zh" ]; then
+        fmt="$(msg_template_zh "$key" || true)"
+    else
+        fmt="$(msg_template_en "$key" || true)"
+    fi
+    if [ -z "$fmt" ]; then
+        fmt="$key"
+    fi
+    local idx=0
+    local arg=""
+    for arg in "$@"; do
+        fmt="$(msg_replace_token "$fmt" "{${idx}}" "$arg")"
+        idx=$((idx + 1))
+    done
+    printf '%s' "$fmt"
+}
+
 resolve_payload_file() {
     local fname="$1"
     local candidates=(
@@ -88,22 +436,20 @@ resolve_payload_file() {
 }
 
 usage() {
-    cat <<EOF
-用法: $(basename "$0") [选项]
-
-选项:
-  --install              安装或修复 Antigravity 主题补丁 (默认)
-  --uninstall, -u        卸载主题补丁并还原原厂 app.asar
-  --check-update         检查 GitHub 最新发行版 (${REPO})，支持一键在线更新
-  --update               自动下载校验最新 Release 并智能热更新/重注入
-  --doctor               只读诊断当前 Antigravity 的 app.asar 兼容性与注入状态
-  --enable-auto-heal     启用 macOS LaunchAgent 监听 app.asar，宿主升级后自动恢复主题
-  --disable-auto-heal    停用并移除宿主升级自动恢复监听
-  --auto-heal            静默执行一次宿主升级检测与自愈重注入 (供 LaunchAgent 调用)
-  --app-path <path>      指定 Antigravity.app 路径 (默认自动探测)
-  --non-interactive, -y  非交互静默模式 (跳过确认、不关闭或重启正在运行的客户端)
-  --help, -h             显示帮助信息
-EOF
+    printf '%s\n\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
+        "$(msg usage_header "$(basename "$0")")" \
+        "$(msg usage_options_title)" \
+        "$(msg usage_opt_install)" \
+        "$(msg usage_opt_uninstall)" \
+        "$(msg usage_opt_check_update "$REPO")" \
+        "$(msg usage_opt_update)" \
+        "$(msg usage_opt_doctor)" \
+        "$(msg usage_opt_enable_ah)" \
+        "$(msg usage_opt_disable_ah)" \
+        "$(msg usage_opt_auto_heal)" \
+        "$(msg usage_opt_app_path)" \
+        "$(msg usage_opt_non_interactive)" \
+        "$(msg usage_opt_help)"
 }
 
 # ---------- 参数解析 ----------
@@ -144,7 +490,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --app-path)
-            [ $# -ge 2 ] || die "--app-path 需要指定路径参数"
+            [ $# -ge 2 ] || die "$(msg err_app_path_missing)"
             CUSTOM_APP_PATH="$2"
             shift 2
             ;;
@@ -161,7 +507,7 @@ while [ $# -gt 0 ]; do
             exit 0
             ;;
         *)
-            die "未知参数: $1 (使用 --help 查看用法)"
+            die "$(msg err_unknown_arg "$1")"
             ;;
     esac
 done
@@ -315,19 +661,19 @@ sync_engine_dir() {
         return 0
     fi
     if { [ -e "$ENGINE_DIR" ] || [ -L "$ENGINE_DIR" ]; } && ! engine_dir_is_ours; then
-        warn "引擎目录已存在且不是本主题创建的，已跳过同步：${ENGINE_DIR}"
+        warn "$(msg warn_engine_foreign "$ENGINE_DIR")"
         return 1
     fi
     local parent leaf tmp old=""
     parent="$(dirname "$ENGINE_DIR")"
     leaf="$(basename "$ENGINE_DIR")"
     if ! ensure_user_dir "$parent" || ! tmp="$(mktemp -d "${parent}/.${leaf}.tmp.XXXXXX")"; then
-        warn "无法在 ${parent} 中创建临时目录，已跳过引擎目录同步。"
+        warn "$(msg warn_engine_tmpdir "$parent")"
         return 1
     fi
     if ! copy_engine_files "$tmp"; then
         rm -rf "$tmp"
-        warn "引擎目录副本校验失败（文件缺失或 install.sh 语法错误），已保留原有引擎目录。"
+        warn "$(msg warn_engine_verify)"
         return 1
     fi
     if [ -e "$ENGINE_DIR" ]; then
@@ -335,7 +681,7 @@ sync_engine_dir() {
         rm -rf "$old"
         if ! mv "$ENGINE_DIR" "$old"; then
             rm -rf "$tmp"
-            warn "无法替换引擎目录 ${ENGINE_DIR}，已保留原有内容。"
+            warn "$(msg warn_engine_replace "$ENGINE_DIR")"
             return 1
         fi
     fi
@@ -344,14 +690,14 @@ sync_engine_dir() {
             mv "$old" "$ENGINE_DIR" || true
         fi
         rm -rf "$tmp"
-        warn "无法替换引擎目录 ${ENGINE_DIR}，已恢复原有内容。"
+        warn "$(msg warn_engine_restore "$ENGINE_DIR")"
         return 1
     fi
     if [ -n "$old" ]; then
         rm -rf "$old"
     fi
     fix_user_ownership "$ENGINE_DIR"
-    ok "已同步自动恢复引擎目录 -> ${ENGINE_DIR}"
+    ok "$(msg ok_engine_synced "$ENGINE_DIR")"
 }
 
 remove_engine_dir() {
@@ -359,7 +705,7 @@ remove_engine_dir() {
         return 1
     fi
     if ! engine_dir_is_ours; then
-        warn "引擎目录不是本主题创建的，已跳过删除：${ENGINE_DIR}"
+        warn "$(msg warn_engine_delete_foreign "$ENGINE_DIR")"
         return 1
     fi
     rm -rf "$ENGINE_DIR"
@@ -459,7 +805,7 @@ write_launch_agent_plist() {
     fi
     if command -v plutil >/dev/null 2>&1 && ! plutil -lint "$tmp" >/dev/null 2>&1; then
         rm -f "$tmp"
-        warn "生成的 LaunchAgent plist 未通过 plutil -lint 校验，已保留原有配置。"
+        warn "$(msg warn_plist_lint)"
         return 1
     fi
     if ! chmod 644 "$tmp" || ! mv -f "$tmp" "$LAUNCH_AGENT_PLIST"; then
@@ -483,7 +829,7 @@ load_launch_agent() {
             sleep 1
         fi
     done
-    warn "launchctl bootstrap gui/${uid} 失败（${out:-无输出}），LaunchAgent 将在下次登录时生效。"
+    warn "$(msg warn_bootstrap_failed "$uid" "${out:-none}")"
     return 1
 }
 
@@ -511,11 +857,11 @@ remove_launch_agents() {
     unload_launch_agent "$LAUNCH_AGENT_LABEL"
     if [ -f "$LAUNCH_AGENT_PLIST" ]; then
         rm -f "$LAUNCH_AGENT_PLIST"
-        ok "已停用并移除宿主升级自动恢复监听 (${LAUNCH_AGENT_PLIST})"
+        ok "$(msg ok_agent_removed "$LAUNCH_AGENT_PLIST")"
         removed=0
     fi
     if cleanup_legacy_launch_agent; then
-        ok "已同时清理旧版 LaunchAgent (${LEGACY_LAUNCH_AGENT_LABEL})"
+        ok "$(msg ok_legacy_agent_removed "$LEGACY_LAUNCH_AGENT_LABEL")"
         removed=0
     fi
     return "$removed"
@@ -531,9 +877,9 @@ migrate_launch_agents() {
     fi
     if install_launch_agent; then
         cleanup_legacy_launch_agent || true
-        ok "自动恢复 LaunchAgent 已改为运行引擎目录中的脚本 (${ENGINE_SCRIPT})"
+        ok "$(msg ok_agent_migrated "$ENGINE_SCRIPT")"
     else
-        warn "改写自动恢复 LaunchAgent 失败，请运行 ./install.sh --enable-auto-heal 重试。"
+        warn "$(msg warn_agent_migrate_failed)"
     fi
 }
 
@@ -569,18 +915,18 @@ rotate_autoheal_log() {
 
 # Notify once per distinct "<RESULT> host=<version>" pair; the last notified pair lives in custom-theme-autoheal.state.
 notify_autoheal_failure() {
-    local result="$1" host="$2" pair msg
+    local result="$1" host="$2" pair body
     pair="${result} host=${host}"
     if [ -f "$AUTOHEAL_STATE" ] && [ "$(cat "$AUTOHEAL_STATE" 2>/dev/null)" = "$pair" ]; then
         return 0
     fi
     case "$result" in
-        ANCHOR_MISSING) msg="Antigravity ${host} 的注入锚点已变化，已跳过自动恢复。请运行 检查更新.command 或 install.sh --update 更新主题包" ;;
-        PERMISSION_DENIED) msg="自动恢复无法写入 Antigravity.app（「App 管理」权限或只读卷），请双击 install.command 重新安装主题" ;;
-        *) msg="自动恢复主题失败，请运行 install.sh --doctor 查看诊断信息" ;;
+        ANCHOR_MISSING) body="$(msg notify_autoheal_anchor_missing "$host")" ;;
+        PERMISSION_DENIED) body="$(msg notify_autoheal_perm_denied)" ;;
+        *) body="$(msg notify_autoheal_generic)" ;;
     esac
     if [ "${AG_NO_NOTIFY:-}" != "1" ] && command -v osascript >/dev/null 2>&1; then
-        osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Antigravity Theme"' -e 'end run' "$msg" >/dev/null 2>&1 || true
+        osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Antigravity Theme"' -e 'end run' "$body" >/dev/null 2>&1 || true
     fi
     if printf '%s\n' "$pair" > "${AUTOHEAL_STATE}.tmp" 2>/dev/null && mv -f "${AUTOHEAL_STATE}.tmp" "$AUTOHEAL_STATE" 2>/dev/null; then
         fix_user_ownership "$AUTOHEAL_STATE"
@@ -726,9 +1072,9 @@ probe_optional_js_runtime() {
 }
 
 if [ "$MODE" = "check-update" ]; then
-    info "正在检测 GitHub 最新发行版 (${REPO})..."
+    info "$(msg info_checking_update "$REPO")"
     REMOTE_TAG=""
-    PUBLISHED_AT="近期"
+    PUBLISHED_AT=""
     HTML_URL="$RELEASES_URL"
     SUMMARY_TEXT=""
     HAS_UPDATE=0
@@ -751,7 +1097,7 @@ if [ "$MODE" = "check-update" ]; then
 
     if [ -z "$REMOTE_TAG" ]; then
         if ! command -v curl >/dev/null 2>&1; then
-            die "未找到 curl 命令，请直接访问: ${RELEASES_URL}"
+            die "$(msg err_missing_curl "$RELEASES_URL")"
         fi
         API_URL="https://api.github.com/repos/${REPO}/releases/latest"
         RESP="$(curl -sL --max-time 10 -H "User-Agent: Antigravity-Theme-Updater" "$API_URL" || true)"
@@ -759,7 +1105,7 @@ if [ "$MODE" = "check-update" ]; then
         PUBLISHED_AT="$(printf "%s" "$RESP" | grep -m1 '"published_at"' | sed -E 's/.*"published_at"[[:space:]]*:[[:space:]]*"([^T"]+)".*/\1/' || true)"
         HTML_URL="$(printf "%s" "$RESP" | grep -m1 '"html_url"' | sed -E 's/.*"html_url"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' || true)"
         [ -n "$HTML_URL" ] || HTML_URL="$RELEASES_URL"
-        [ -n "$PUBLISHED_AT" ] || PUBLISHED_AT="近期"
+        [ -n "$PUBLISHED_AT" ] || PUBLISHED_AT="$(msg label_recent)"
         if [ -n "$REMOTE_TAG" ]; then
             R_CLEAN="${REMOTE_TAG#v}"; R_CLEAN="${R_CLEAN#V}"
             C_CLEAN="${CURRENT_VERSION#v}"; C_CLEAN="${C_CLEAN#V}"
@@ -770,32 +1116,32 @@ if [ "$MODE" = "check-update" ]; then
     fi
 
     if [ -z "$REMOTE_TAG" ]; then
-        warn "检查更新失败（无法获取远端版本信息，或仓库尚未发布正式 Release）。"
-        printf '%s    您也可以随时直接在浏览器中访问：%s\n' "$C_GRAY" "$C_RESET"
+        warn "$(msg warn_check_update_failed)"
+        printf '%s    %s%s\n' "$C_GRAY" "$(msg hint_open_browser)" "$C_RESET"
         printf '%s    %s%s\n' "$C_CYAN" "$RELEASES_URL" "$C_RESET"
         exit 0
     fi
 
     if [ "$HAS_UPDATE" = "1" ]; then
         echo ""
-        ok "发现新版本：${REMOTE_TAG} （当前版本：${CURRENT_VERSION}）"
-        printf '%s    发布时间：%s%s\n' "$C_GRAY" "$PUBLISHED_AT" "$C_RESET"
+        ok "$(msg ok_new_version "$REMOTE_TAG" "$CURRENT_VERSION")"
+        printf '%s    %s%s\n' "$C_GRAY" "$(msg label_published_at "${PUBLISHED_AT:-$(msg label_recent)}")" "$C_RESET"
         if [ -n "$SUMMARY_TEXT" ]; then
-            printf '\n%s更新内容描述：%s\n' "$C_YELLOW" "$C_RESET"
+            printf '\n%s%s%s\n' "$C_YELLOW" "$(msg label_release_notes)" "$C_RESET"
             printf '%s%s%s\n' "$C_GRAY" "$SUMMARY_TEXT" "$C_RESET"
         fi
         echo ""
         if [ "$NON_INTERACTIVE" -eq 0 ]; then
-            read -r -p "是否立即自动下载校验并更新？(Y=自动更新 / B=仅打开浏览器 / N=取消) [默认 Y]: " OPEN_ANS || OPEN_ANS="Y"
+            read -r -p "$(msg prompt_update_choice)" OPEN_ANS || OPEN_ANS="Y"
             if [ -z "$OPEN_ANS" ] || [[ "$OPEN_ANS" =~ ^[Yy] ]]; then
                 exec bash "$0" --update ${CUSTOM_APP_PATH:+--app-path "$CUSTOM_APP_PATH"}
             elif [[ "$OPEN_ANS" =~ ^[Bb] ]]; then
                 open "$HTML_URL" >/dev/null 2>&1 || true
-                ok "已调起默认浏览器打开发布页面。"
+                ok "$(msg ok_browser_opened)"
             fi
         fi
     else
-        ok "当前已是最新版本 (${CURRENT_VERSION})，无需更新。"
+        ok "$(msg ok_up_to_date "$CURRENT_VERSION")"
     fi
     exit 0
 fi
@@ -822,7 +1168,7 @@ find_antigravity_app() {
         if normalize_app_path "$CUSTOM_APP_PATH"; then
             return 0
         fi
-        die "指定的路径下未找到 Contents/Resources/app.asar: $CUSTOM_APP_PATH"
+        die "$(msg err_custom_path_missing "$CUSTOM_APP_PATH")"
     fi
 
     local candidates=(
@@ -846,8 +1192,8 @@ find_antigravity_app() {
     fi
 
     if [ "$NON_INTERACTIVE" -eq 0 ]; then
-        warn "未在默认位置 (/Applications/Antigravity.app) 找到 Antigravity 客户端。"
-        read -r -p "请将 Antigravity.app 拖入终端窗口后按回车（或直接回车退出）: " USER_INPUT_PATH || USER_INPUT_PATH=""
+        warn "$(msg warn_app_not_found_default)"
+        read -r -p "$(msg prompt_drag_app)" USER_INPUT_PATH || USER_INPUT_PATH=""
         USER_INPUT_PATH="${USER_INPUT_PATH//\\ / }"
         USER_INPUT_PATH="${USER_INPUT_PATH#\'}"
         USER_INPUT_PATH="${USER_INPUT_PATH%\'}"
@@ -861,22 +1207,22 @@ find_antigravity_app() {
     return 1
 }
 
-APP_PATH="$(find_antigravity_app)" || die "未找到 Antigravity.app。请确认已安装官方 Antigravity 客户端。"
+APP_PATH="$(find_antigravity_app)" || die "$(msg err_app_not_found)"
 RES_DIR="${APP_PATH}/Contents/Resources"
 ASAR_PATH="${RES_DIR}/app.asar"
 APP_THEME_DIR="${RES_DIR}/custom-theme"
 USER_THEME_DIR="${USER_DATA_DIR}/custom-theme"
 
-ok "已定位客户端：${APP_PATH}"
+ok "$(msg ok_client_located "$APP_PATH")"
 
 # ---------- 载荷与核心引擎校验 (Fail-Fast) ----------
 if [ ! -f "$MANIFEST_PATH" ]; then
-    die "缺少清单文件 manifest.json —— 请在完整的主题包目录内运行本脚本。"
+    die "$(msg err_missing_manifest)"
 fi
 if [ "$MODE" = "install" ]; then
     for f in "${PAYLOADS[@]}"; do
         if ! resolve_payload_file "$f" >/dev/null; then
-            die "缺少主题文件 ${f}（请先运行 pnpm build 或在完整的发行包目录内运行本脚本）。"
+            die "$(msg err_missing_payload "$f")"
         fi
     done
 fi
@@ -926,7 +1272,7 @@ select_asar_runtime() {
         fi
     fi
 
-    die "未找到可用的 Node.js 运行时或 Python 3，无法处理 app.asar。"
+    die "$(msg err_no_runtime)"
 }
 
 case "$MODE" in
@@ -947,7 +1293,7 @@ run_asar_engine() {
             env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$PATCHER_SCRIPT" "$action" "$target_asar"
         fi
     else
-        [ -f "$PY_PATCHER_SCRIPT" ] || die "缺少 Python 补丁引擎: ${PY_PATCHER_SCRIPT}"
+        [ -f "$PY_PATCHER_SCRIPT" ] || die "$(msg err_missing_py_patcher "$PY_PATCHER_SCRIPT")"
         if [ -n "$output_asar" ]; then
             python3 "$PY_PATCHER_SCRIPT" "$MANIFEST_PATH" "$action" "$target_asar" "$output_asar"
         else
@@ -986,7 +1332,7 @@ write_stock_backup_metadata() {
     size="$(wc -c < "$BACKUP_PATH" | tr -d '[:space:]')" || size=""
     if ! [[ $sha =~ $sha_re ]] || ! [[ $size =~ $size_re ]]; then
         rm -f "$BACKUP_META_PATH"
-        warn "无法计算原厂备份的 SHA-256 或大小，已跳过写入备份元数据（卸载时只依赖逆向剥离）。"
+        warn "$(msg warn_meta_skip)"
         return 0
     fi
     tmp_meta="${BACKUP_META_PATH}.tmp"
@@ -1003,7 +1349,7 @@ write_stock_backup_metadata() {
         fix_user_ownership "$BACKUP_META_PATH"
     else
         rm -f "$tmp_meta" "$BACKUP_META_PATH"
-        warn "写入原厂备份元数据失败 (${BACKUP_META_PATH})，卸载时只依赖逆向剥离。"
+        warn "$(msg warn_meta_skip)"
     fi
 }
 
@@ -1017,22 +1363,22 @@ write_stock_backup_atomically() {
     local src_hash tmp_bak tmp_hash
     src_hash="$(file_sha256 "$src" 2>/dev/null || true)"
     if ! [[ $src_hash =~ $sha_re ]]; then
-        die "无法计算 ${src} 的 SHA-256，已取消写入原厂备份（原备份保持不变）。"
+        die "$(msg err_sha_backup "$src")"
     fi
     tmp_bak="${BACKUP_PATH}.tmp.$$"
     rm -f "$tmp_bak"
     if ! cp -f "$src" "$tmp_bak" 2>/dev/null; then
         rm -f "$tmp_bak"
-        die "写入原厂备份临时文件失败，原备份保持不变 (${BACKUP_PATH})。"
+        die "$(msg err_bak_tmp_write "$BACKUP_PATH")"
     fi
     tmp_hash="$(file_sha256 "$tmp_bak" 2>/dev/null || true)"
     if [ "$tmp_hash" != "$src_hash" ]; then
         rm -f "$tmp_bak"
-        die "原厂备份临时文件 SHA-256 校验不一致，已放弃替换（原备份保持不变）。"
+        die "$(msg err_bak_sha_mismatch)"
     fi
     if ! mv -f "$tmp_bak" "$BACKUP_PATH"; then
         rm -f "$tmp_bak"
-        die "原子替换原厂备份失败，原备份保持不变 (${BACKUP_PATH})。"
+        die "$(msg err_bak_replace "$BACKUP_PATH")"
     fi
     fix_user_ownership "$BACKUP_PATH"
     write_stock_backup_metadata
@@ -1045,27 +1391,27 @@ stock_backup_matches_host() {
     local meta_ver meta_sha host_ver backup_sha
     STOCK_META_SHA=""
     if [ ! -f "$BACKUP_PATH" ]; then
-        warn "未找到原厂备份 (${BACKUP_PATH})。"
+        warn "$(msg warn_bak_missing "$BACKUP_PATH")"
         return 1
     fi
     if [ ! -f "$BACKUP_META_PATH" ]; then
-        warn "原厂备份缺少版本元数据 (${BACKUP_META_PATH})，无法确认它属于当前客户端版本。"
+        warn "$(msg warn_bak_meta_missing "$BACKUP_META_PATH")"
         return 1
     fi
     meta_ver="$(read_json_string_field "$BACKUP_META_PATH" hostVersion)"
     meta_sha="$(read_json_string_field "$BACKUP_META_PATH" asarSha256)"
     host_ver="$(read_host_version)"
     if ! [[ $meta_ver =~ $ver_re ]] || [ "$meta_ver" = "unknown" ] || [ "$meta_ver" != "$host_ver" ]; then
-        warn "原厂备份记录的客户端版本 (${meta_ver:-unknown}) 与当前客户端版本 (${host_ver}) 不一致或无法确认。"
+        warn "$(msg warn_bak_ver_mismatch "${meta_ver:-unknown}" "$host_ver")"
         return 1
     fi
     backup_sha="$(file_sha256 "$BACKUP_PATH")" || backup_sha=""
     if ! [[ $meta_sha =~ $sha_re ]] || [ "$backup_sha" != "$meta_sha" ]; then
-        warn "原厂备份的 SHA-256 与元数据记录不一致。"
+        warn "$(msg warn_bak_sha_mismatch)"
         return 1
     fi
     if ! run_asar_engine verify-clean "$BACKUP_PATH" >/dev/null; then
-        warn "原厂备份未通过纯净校验 (verify-clean)。"
+        warn "$(msg warn_bak_verify_clean)"
         return 1
     fi
     STOCK_META_SHA="$meta_sha"
@@ -1077,18 +1423,18 @@ replace_asar_atomically() {
     local src="$1"
     if ! mv -f "$src" "$ASAR_PATH"; then
         rm -f "$src"
-        die "替换 app.asar 失败，原文件保持不变。"
+        die "$(msg err_replace_asar)"
     fi
 }
 
 # ---------- 停用宿主升级自动恢复 (--disable-auto-heal) ----------
 if [ "$MODE" = "disable-auto-heal" ]; then
     if ! agent_ops_allowed; then
-        ok "沙盒测试模式：跳过真实 LaunchAgent 停用。"
+        ok "$(msg ok_sandbox_skip_disable)"
         exit 0
     fi
     if ! remove_launch_agents; then
-        ok "当前未启用宿主升级自动恢复监听。"
+        ok "$(msg ok_agent_not_enabled)"
     fi
     exit 0
 fi
@@ -1160,21 +1506,21 @@ fi
 # ---------- 启用宿主升级自动恢复 (--enable-auto-heal) ----------
 if [ "$MODE" = "enable-auto-heal" ]; then
     if engine_ops_allowed; then
-        sync_engine_dir || die "同步自动恢复引擎目录失败，已取消启用自动恢复。"
+        sync_engine_dir || die "$(msg err_engine_sync_abort)"
     fi
     if ! agent_ops_allowed; then
-        ok "沙盒测试模式：跳过真实 LaunchAgent 创建。"
+        ok "$(msg ok_sandbox_skip_enable)"
         exit 0
     fi
-    [ -f "$ENGINE_SCRIPT" ] || die "引擎目录中缺少 install.sh (${ENGINE_SCRIPT})，已取消启用自动恢复。"
-    install_launch_agent || die "写入 LaunchAgent 失败 (${LAUNCH_AGENT_PLIST})，已取消启用自动恢复。"
+    [ -f "$ENGINE_SCRIPT" ] || die "$(msg err_engine_script_missing "$ENGINE_SCRIPT")"
+    install_launch_agent || die "$(msg err_plist_write_abort "$LAUNCH_AGENT_PLIST")"
     if cleanup_legacy_launch_agent; then
-        ok "已迁移并移除旧版 LaunchAgent (${LEGACY_LAUNCH_AGENT_LABEL})"
+        ok "$(msg ok_agent_migrated_short "$LEGACY_LAUNCH_AGENT_LABEL")"
     fi
-    ok "已启用宿主升级自动恢复监听 (LaunchAgent: ${LAUNCH_AGENT_LABEL})"
-    printf '%s    监听目标: %s%s\n' "$C_GRAY" "$ASAR_PATH" "$C_RESET"
-    printf '%s    引擎脚本: %s%s\n' "$C_GRAY" "$ENGINE_SCRIPT" "$C_RESET"
-    printf '%s    停用命令: ./install.sh --disable-auto-heal%s\n' "$C_GRAY" "$C_RESET"
+    ok "$(msg ok_autoheal_enabled "$LAUNCH_AGENT_LABEL")"
+    printf '%s    %s%s\n' "$C_GRAY" "$(msg label_watch_target "$ASAR_PATH")" "$C_RESET"
+    printf '%s    %s%s\n' "$C_GRAY" "$(msg label_engine_script "$ENGINE_SCRIPT")" "$C_RESET"
+    printf '%s    %s%s\n' "$C_GRAY" "$(msg label_disable_cmd)" "$C_RESET"
     exit 0
 fi
 
@@ -1210,6 +1556,15 @@ classify_write_error_code() {
 format_write_permission_hint() {
     local code="${1:-EACCES}"
     local target="${2:-${RES_DIR:-}}"
+    if declare -F msg >/dev/null 2>&1; then
+        case "$code" in
+            EPERM) msg hint_eperm "$target"; printf '\n' ;;
+            EROFS) msg hint_erofs "$target"; printf '\n' ;;
+            EACCES) msg hint_eacces "$target"; printf '\n' ;;
+            *) msg hint_perm_generic "$target" "$code"; printf '\n' ;;
+        esac
+        return 0
+    fi
     case "$code" in
         EPERM)
             printf '无法写入 %s (EPERM / Operation not permitted)：可能是 macOS 缺少「App 管理」权限。请打开「系统设置 → 隐私与安全性 → App 管理」，为您使用的终端应用开启权限后重试；若仍被拦截，请检查文件锁定标志或 SIP 状态。\n' "$target"
@@ -1282,15 +1637,15 @@ if [ "$MODE" = "auto-heal" ]; then
             break
         fi
         if [ "$INSPECT_RC" -eq 2 ]; then
-            INSPECT_REASON="未找到注入锚点"
+            INSPECT_REASON="$(msg reason_anchor_missing)"
         else
-            INSPECT_REASON="无法解析 app.asar"
+            INSPECT_REASON="$(msg reason_asar_unparseable)"
         fi
         if [ "$INSPECT_ATTEMPT" -lt 3 ]; then
-            warn "${INSPECT_REASON} (inspect ${INSPECT_ATTEMPT}/3)，宿主可能仍在写入 app.asar，${RETRY_DELAY} 秒后重试..."
+            warn "$(msg warn_ah_retry "$INSPECT_REASON" "$INSPECT_ATTEMPT" "$RETRY_DELAY")"
             sleep "$RETRY_DELAY"
         else
-            warn "${INSPECT_REASON} (inspect ${INSPECT_ATTEMPT}/3)，已停止重试。"
+            warn "$(msg warn_ah_retry_done "$INSPECT_REASON" "$INSPECT_ATTEMPT")"
         fi
     done
     if [ "$INSPECT_RC" -eq 0 ] && [ "$ASAR_STATE" = "$EXPECTED_PATCH_STATE" ]; then
@@ -1299,23 +1654,23 @@ if [ "$MODE" = "auto-heal" ]; then
     fi
     if [ "$INSPECT_RC" -eq 2 ]; then
         AUTOHEAL_RESULT="ANCHOR_MISSING"
-        warn "检测到 Antigravity 已升级且注入锚点发生变化，已安全跳过自动恢复。请运行 ./install.sh --update 更新主题包。"
+        warn "$(msg warn_ah_anchor_skip)"
         exit 2
     fi
     if [ "$INSPECT_RC" -ne 0 ]; then
-        die "无法解析当前 app.asar，已跳过自动恢复。请运行 ./install.sh --doctor 查看诊断信息。"
+        die "$(msg err_ah_unparseable)"
     fi
-    info "检测到宿主升级覆盖了 app.asar (${ASAR_STATE})，正在静默恢复主题注入..."
+    info "$(msg info_ah_restoring "$ASAR_STATE")"
     MODE="install"
     NON_INTERACTIVE=1
 fi
 
 # ---------- 一键在线自动更新 (--update) ----------
 if [ "$MODE" = "update" ]; then
-    [ "$NODE_BIN" != "PYTHON3_FALLBACK" ] || die "在线自动更新需要 Node.js / Antigravity 内置运行时。"
-    [ -f "$UPDATER_SCRIPT" ] || die "缺少更新引擎 core/updater.js —— 请在完整目录内运行。"
-    info "正在检查并拉取最新发行版 (${REPO})..."
-    CHECK_ENV="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" check --platform macos --format env)" || die "检查更新失败，请检查网络连接。"
+    [ "$NODE_BIN" != "PYTHON3_FALLBACK" ] || die "$(msg err_update_needs_node)"
+    [ -f "$UPDATER_SCRIPT" ] || die "$(msg err_missing_updater)"
+    info "$(msg info_upd_checking "$REPO")"
+    CHECK_ENV="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" check --platform macos --format env)" || die "$(msg err_upd_check_failed)"
     HAS_UPDATE="0"
     REMOTE_TAG=""
     SUMMARY_TEXT=""
@@ -1327,12 +1682,12 @@ if [ "$MODE" = "update" ]; then
         esac
     done <<< "$CHECK_ENV"
     if [ "$HAS_UPDATE" != "1" ]; then
-        ok "当前已是最新版本 (${CURRENT_VERSION})，无需更新。"
+        ok "$(msg ok_up_to_date "$CURRENT_VERSION")"
         exit 0
     fi
 
     if [ -n "$SUMMARY_TEXT" ]; then
-        printf '\n%s本次版本更新描述 (%s)：%s\n' "$C_YELLOW" "$REMOTE_TAG" "$C_RESET"
+        printf '\n%s%s%s\n' "$C_YELLOW" "$(msg label_upd_notes "$REMOTE_TAG")" "$C_RESET"
         printf '%s%s%s\n\n' "$C_GRAY" "$SUMMARY_TEXT" "$C_RESET"
     fi
 
@@ -1343,10 +1698,10 @@ if [ "$MODE" = "update" ]; then
         ensure_dir_writable_for_update "$ENGINE_DIR"
     fi
 
-    info "发现新版本 ${REMOTE_TAG}，正在下载并校验签名与 SHA256SUMS.txt..."
+    info "$(msg info_upd_downloading "$REMOTE_TAG")"
     TMP_UPD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ag-theme-update.XXXXXX")"
     trap 'rm -rf "$TMP_UPD_DIR"' EXIT
-    DL_ENV="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" download "$TMP_UPD_DIR" --platform macos --format env)" || die "下载、Ed25519 签名或 SHA256 校验失败，已终止更新。"
+    DL_ENV="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" download "$TMP_UPD_DIR" --platform macos --format env)" || die "$(msg err_upd_dl_failed)"
     STAGING_DIR=""
     HOOK_CHANGED="0"
     SIG_OK="0"
@@ -1362,21 +1717,21 @@ if [ "$MODE" = "update" ]; then
         esac
     done <<< "$DL_ENV"
     if [ "$SIG_OK" != "1" ] || [ "$CHECKSUM_OK" != "1" ]; then
-        die "下载包未通过 Ed25519 签名或 SHA256SUMS.txt 完整性校验，已终止更新。"
+        die "$(msg err_upd_sig_failed)"
     fi
-    ok "Ed25519 签名 (key=${SIG_KEY_ID:-unknown}) 与 ZIP 完整性校验通过 (SHA256SUMS.txt)"
+    ok "$(msg ok_upd_verified "${SIG_KEY_ID:-unknown}")"
 
     ASAR_STATE="$(run_asar_engine inspect "$ASAR_PATH" 2>/dev/null || echo "UNKNOWN")"
     if [ "$HOOK_CHANGED" = "0" ] && [ "$ASAR_STATE" = "$EXPECTED_PATCH_STATE" ]; then
-        info "Hook 无需变动，执行零中断热更新..."
+        info "$(msg info_upd_hot)"
         env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" apply --platform macos "$STAGING_DIR" "$SCRIPT_DIR" "$USER_THEME_DIR" >/dev/null
         fix_user_ownership "$USER_DATA_DIR"
         # The update lands next to this script first; syncing the engine makes auto-heal use it too.
         refresh_engine_and_agents
-        ok "热更新完成：${CURRENT_VERSION} -> ${REMOTE_TAG}！在 Antigravity 窗口按 Cmd + R 即可秒级生效。"
+        ok "$(msg ok_upd_hot_done "$CURRENT_VERSION" "$REMOTE_TAG")"
         exit 0
     else
-        info "检测到需要重新注入 app.asar (hookChanged=${HOOK_CHANGED}, state=${ASAR_STATE})，正在同步文件并重新安装..."
+        info "$(msg info_upd_reinject "$HOOK_CHANGED" "$ASAR_STATE")"
         env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" apply --platform macos "$STAGING_DIR" "$SCRIPT_DIR" >/dev/null
         rm -rf "$TMP_UPD_DIR"
         trap - EXIT
@@ -1393,7 +1748,7 @@ fi
 if [ "$AUTO_HEAL_RUN" -eq 1 ] && { ! probe_dir_write_error "$RES_DIR" || [ ! -w "$ASAR_PATH" ]; }; then
     AUTOHEAL_RESULT="PERMISSION_DENIED"
     warn "$(format_write_permission_hint "${WRITE_PROBE_ERR:-EACCES}" "$RES_DIR")"
-    warn "已保持 app.asar 不变。请双击 install.command 或在终端运行 ./install.sh --install 重新安装。"
+    warn "$(msg warn_ah_keep_asar)"
     exit 3
 fi
 if ! probe_dir_write_error "$RES_DIR" || [ ! -w "$ASAR_PATH" ]; then
@@ -1405,7 +1760,7 @@ if ! probe_dir_write_error "$RES_DIR" || [ ! -w "$ASAR_PATH" ]; then
         if [ "$NON_INTERACTIVE" -eq 1 ]; then
             die_permission "EACCES" "$RES_DIR"
         fi
-        warn "目标应用目录 (${RES_DIR}) 需要管理员权限写入，正在请求 sudo 授权..."
+        warn "$(msg warn_need_sudo "$RES_DIR")"
         exec sudo -E bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
     else
         die_permission "$PERM_ERR" "$ASAR_PATH"
@@ -1426,14 +1781,14 @@ check_and_quit_running_app() {
 
     WAS_RUNNING=1
     if [ "$NON_INTERACTIVE" -eq 1 ]; then
-        info "非交互模式 (--non-interactive)：保持当前运行中的 Antigravity 会话不中断，下次重启客户端即生效。"
+        info "$(msg info_noninteractive_running)"
         return 0
     fi
 
-    warn "检测到目标 Antigravity 正在运行（${#pids[@]} 个关联进程）。"
-    read -r -p "是否自动关闭它并继续？(Y/N) [默认 Y]: " QUIT_ANS || QUIT_ANS="Y"
+    warn "$(msg warn_app_running "${#pids[@]}")"
+    read -r -p "$(msg prompt_quit_app)" QUIT_ANS || QUIT_ANS="Y"
     if [ -z "$QUIT_ANS" ] || [[ "$QUIT_ANS" =~ ^[Yy] ]]; then
-        info "正在请求 Antigravity 优雅退出..."
+        info "$(msg info_quitting_app)"
         osascript -e 'tell application "Antigravity" to quit' >/dev/null 2>&1 || true
         for _ in {1..20}; do
             if ! pgrep -f "${APP_PATH}/Contents/MacOS/Antigravity" >/dev/null 2>&1; then
@@ -1450,9 +1805,9 @@ check_and_quit_running_app() {
                 sleep 0.25
             done
         fi
-        ok "已关闭 Antigravity"
+        ok "$(msg ok_app_closed)"
     else
-        die "请手动关闭 Antigravity 后重新运行本脚本。"
+        die "$(msg err_quit_manual)"
     fi
 }
 
@@ -1461,13 +1816,13 @@ check_and_quit_running_app
 # ---------- 卸载流程 ----------
 # 只依据 hook 标记决定是否改写 app.asar：找不到锚点通常说明宿主已升级，绝不能用旧备份覆盖新版客户端。
 if [ "$MODE" = "uninstall" ]; then
-    info "正在执行卸载与原厂状态还原..."
+    info "$(msg info_uninstalling)"
     ASAR_INSPECT_JSON="$(run_asar_engine inspect "$ASAR_PATH" --json)" \
-        || die "无法解析当前 app.asar，已保持原文件不变。请运行 ./install.sh --doctor 查看诊断信息。"
+        || die "$(msg err_uninst_unparseable)"
     ASAR_HAS_HOOK=0
     for HOOK_FLAG in hasCurrentHook hasOutdatedHook hasLegacyHook; do
         HOOK_FLAG_VALUE="$(json_bool_field "$ASAR_INSPECT_JSON" "$HOOK_FLAG")" \
-            || die "无法识别 app.asar 的检测结果，已保持原文件不变。请运行 ./install.sh --doctor 查看诊断信息。"
+            || die "$(msg err_uninst_bad_inspect)"
         if [ "$HOOK_FLAG_VALUE" = "true" ]; then
             ASAR_HAS_HOOK=1
         fi
@@ -1480,56 +1835,56 @@ if [ "$MODE" = "uninstall" ]; then
             && run_asar_engine verify-clean "$TMP_RESTORE" >/dev/null; then
             replace_asar_atomically "$TMP_RESTORE"
             remove_stock_backup
-            ok "已从当前 app.asar 无损剥离主题钩子（保留当前客户端版本），并清理原厂备份"
+            ok "$(msg ok_uninst_stripped)"
         else
             rm -f "$TMP_RESTORE"
-            warn "逆向剥离当前 app.asar 失败，正在检查原厂备份是否属于当前客户端版本..."
+            warn "$(msg warn_uninst_strip_failed)"
             if ! stock_backup_matches_host; then
-                die "无法安全还原 app.asar：剥离失败，且没有与当前客户端版本一致的原厂备份。已保持 app.asar 不变，请重新安装 Antigravity 客户端。"
+                die "$(msg err_uninst_no_safe_bak)"
             fi
             if cp -f "$BACKUP_PATH" "$TMP_RESTORE" \
                 && run_asar_engine verify-clean "$TMP_RESTORE" >/dev/null \
                 && [ "$(file_sha256 "$TMP_RESTORE")" = "$STOCK_META_SHA" ]; then
                 replace_asar_atomically "$TMP_RESTORE"
                 remove_stock_backup
-                ok "已从同版本原厂备份还原 app.asar 并清理备份"
+                ok "$(msg ok_uninst_restored_bak)"
             else
                 rm -f "$TMP_RESTORE"
-                die "原厂备份复制后校验失败，已保持 app.asar 不变。请重新安装 Antigravity 客户端。"
+                die "$(msg err_uninst_bak_corrupt)"
             fi
         fi
     elif [ -f "$BACKUP_PATH" ] || [ -f "$BACKUP_META_PATH" ]; then
         remove_stock_backup
-        warn "当前 app.asar 未检测到主题钩子（客户端可能已升级），已跳过还原以避免版本降级，并清理过期的原厂备份。"
+        warn "$(msg warn_uninst_no_hook_stale)"
     else
-        ok "当前 app.asar 已是原厂纯净状态"
+        ok "$(msg ok_uninst_already_clean)"
     fi
 
     if [ -d "$APP_THEME_DIR" ]; then
         rm -rf "$APP_THEME_DIR"
-        ok "已删除 ${APP_THEME_DIR}"
+        ok "$(msg ok_deleted_path "$APP_THEME_DIR")"
     fi
 
     # Real (non-sandbox) apps and tests that explicitly set AG_USER_DATA_DIR also lose the user theme dir.
     # Agents are booted out before the engine dir is deleted, so none is left pointing at a missing script.
     if { ! is_sandbox_app_path || [ -n "${AG_USER_DATA_DIR:-}" ]; } && [ -d "$USER_THEME_DIR" ]; then
         rm -rf "$USER_THEME_DIR"
-        ok "已删除 ${USER_THEME_DIR}"
+        ok "$(msg ok_deleted_path "$USER_THEME_DIR")"
     fi
     if agent_ops_allowed; then
         remove_launch_agents || true
     fi
     if engine_ops_allowed && remove_engine_dir; then
-        ok "已删除自动恢复引擎目录 ${ENGINE_DIR}"
+        ok "$(msg ok_deleted_engine "$ENGINE_DIR")"
     fi
 
     echo ""
-    ok "卸载完成。重启 Antigravity 即恢复原版外观。"
+    ok "$(msg ok_uninst_done)"
     exit 0
 fi
 
 # ---------- 安装流程：1) 预检 app.asar ----------
-ASAR_STATE="$(run_asar_engine inspect "$ASAR_PATH")" || die "解析 app.asar 失败或未找到注入锚点（客户端结构可能已变化，可运行 ./install.sh --doctor 查看诊断信息），已取消修改。"
+ASAR_STATE="$(run_asar_engine inspect "$ASAR_PATH")" || die "$(msg err_inst_unparseable)"
 
 # ---------- 安装流程：2) 原厂备份与逆向剥离自愈 ----------
 mkdir -p "$BACKUP_DIR"
@@ -1541,16 +1896,16 @@ if [ "$ASAR_STATE" = "CLEAN" ]; then
         BAK_HASH="$(file_sha256 "$BACKUP_PATH")"
         if [ "$CUR_HASH" != "$BAK_HASH" ]; then
             write_stock_backup_atomically "$ASAR_PATH"
-            ok "检测到客户端版本已更新，已同步刷新原厂备份 -> ${BACKUP_PATH}"
+            ok "$(msg ok_bak_refreshed "$BACKUP_PATH")"
         else
             if [ ! -f "$BACKUP_META_PATH" ]; then
                 write_stock_backup_metadata
             fi
-            ok "原厂备份已存在且哈希一致 -> ${BACKUP_PATH}"
+            ok "$(msg ok_bak_verified "$BACKUP_PATH")"
         fi
     else
         write_stock_backup_atomically "$ASAR_PATH"
-        ok "已备份原版 app.asar -> ${BACKUP_PATH}"
+        ok "$(msg ok_bak_created "$BACKUP_PATH")"
     fi
 else
     NEED_HEAL=0
@@ -1564,42 +1919,42 @@ else
     fi
 
     if [ "$NEED_HEAL" -eq 1 ]; then
-        info "检测到 app.asar 已注入但原厂备份缺失，正在执行逆向剥离自愈重建备份..."
+        info "$(msg info_bak_healing)"
         TMP_STOCK="${BACKUP_PATH}.tmp.$$"
         rm -f "$TMP_STOCK"
         if run_asar_engine strip "$ASAR_PATH" "$TMP_STOCK" >/dev/null \
             && run_asar_engine verify-clean "$TMP_STOCK" >/dev/null; then
             if ! mv -f "$TMP_STOCK" "$BACKUP_PATH"; then
                 rm -f "$TMP_STOCK"
-                die "原子替换重建的原厂备份失败，原备份保持不变 (${BACKUP_PATH})。"
+                die "$(msg err_bak_heal_replace "$BACKUP_PATH")"
             fi
             fix_user_ownership "$BACKUP_PATH"
             write_stock_backup_metadata
-            ok "已通过自愈引擎重建原厂纯净备份 -> ${BACKUP_PATH}"
+            ok "$(msg ok_bak_healed "$BACKUP_PATH")"
         else
             rm -f "$TMP_STOCK"
-            die "逆向剥离重建原厂备份失败，已保持现有备份不变 (${BACKUP_PATH})。"
+            die "$(msg err_bak_heal_failed "$BACKUP_PATH")"
         fi
     else
         if [ ! -f "$BACKUP_META_PATH" ]; then
             write_stock_backup_metadata
         fi
-        ok "原厂纯净备份校验正常 -> ${BACKUP_PATH}"
+        ok "$(msg ok_bak_ok "$BACKUP_PATH")"
     fi
 fi
 
 # ---------- 安装流程：3) 分发主题文件到用户目录并清理旧版应用包目录 ----------
 mkdir -p "$USER_THEME_DIR"
 for f in "${PAYLOADS[@]}"; do
-    SRC_FILE="$(resolve_payload_file "$f")" || die "无法定位主题载荷文件: ${f}"
+    SRC_FILE="$(resolve_payload_file "$f")" || die "$(msg err_payload_locate "$f")"
     cp -f "$SRC_FILE" "${USER_THEME_DIR}/${f}"
 done
 fix_user_ownership "$USER_DATA_DIR"
 if [ -d "$APP_THEME_DIR" ]; then
     rm -rf "$APP_THEME_DIR"
-    ok "已清理旧版应用包主题目录: ${APP_THEME_DIR}"
+    ok "$(msg ok_legacy_app_theme_cleaned "$APP_THEME_DIR")"
 fi
-ok "主题文件已分发至用户数据目录: ${USER_THEME_DIR}"
+ok "$(msg ok_payloads_deployed "$USER_THEME_DIR")"
 
 # ---------- 安装流程：4) 注入跨平台 Hook 到 app.asar (保留 Info.plist 与签名不动) ----------
 TMP_ASAR="${ASAR_PATH}.tmp.$$"
@@ -1609,23 +1964,23 @@ if INJECT_OUT="$(run_asar_engine inject "$ASAR_PATH" "$TMP_ASAR")"; then
     if run_asar_engine verify-patched "$TMP_ASAR" >/dev/null 2>&1; then
         if mv -f "$TMP_ASAR" "$ASAR_PATH"; then
             DELTA_BYTES="${INJECT_OUT#INJECT_OK:}"
-            ok "app.asar 注入完成（净增 ${DELTA_BYTES} 字节，保留原始 Info.plist 与 Mach-O 签名）"
+            ok "$(msg ok_injected "$DELTA_BYTES")"
         else
             rm -f "$TMP_ASAR"
-            die "替换 app.asar 失败（原 app.asar 未被改动，无需回滚）。"
+            die "$(msg err_inject_replace)"
         fi
     else
         rm -f "$TMP_ASAR"
-        die "临时文件完整性自检失败，已取消替换（原 app.asar 未被改动，无需回滚）。"
+        die "$(msg err_inject_tmp_verify)"
     fi
 else
     rm -f "$TMP_ASAR"
-    die "构建 app.asar 补丁失败（原 app.asar 未被改动，无需回滚）。"
+    die "$(msg err_inject_build)"
 fi
 
 # ---------- 安装流程：5) 最终线上只读自检 ----------
 if run_asar_engine verify-patched "$ASAR_PATH" >/dev/null 2>&1; then
-    ok "最终自检通过：跨平台 Hook 已就绪且 SHA256 整包与 4MB 分块哈希一致"
+    ok "$(msg ok_final_verify)"
 else
     if [ -f "$BACKUP_PATH" ]; then
         TMP_ROLLBACK="${ASAR_PATH}.rollback.tmp.$$"
@@ -1635,14 +1990,14 @@ else
             && [ -n "$BAK_HASH" ] \
             && [ "$(file_sha256 "$TMP_ROLLBACK" 2>/dev/null || true)" = "$BAK_HASH" ] \
             && mv -f "$TMP_ROLLBACK" "$ASAR_PATH"; then
-            warn "已从原厂备份自动回滚 app.asar。"
-            die "最终自检未通过，已回滚修改。"
+            warn "$(msg warn_rolled_back)"
+            die "$(msg err_final_rolled_back)"
         else
             rm -f "$TMP_ROLLBACK"
-            die "最终自检未通过，且自动回滚失败。请手动执行: cp \"${BACKUP_PATH}\" \"${ASAR_PATH}\""
+            die "$(msg err_final_rollback_failed "$BACKUP_PATH" "$ASAR_PATH")"
         fi
     fi
-    die "最终自检未通过（未找到原厂备份，请手动恢复 app.asar 或重新安装 Antigravity）。"
+    die "$(msg err_final_no_backup)"
 fi
 
 # ---------- Install step 6: refresh the engine dir and repoint auto-heal agents at it ----------
@@ -1653,15 +2008,15 @@ fi
 AUTOHEAL_RESULT="HEALED"
 
 echo ""
-printf '%s================ 安装完成 ================%s\n' "$C_CYAN" "$C_RESET"
-echo " 启动或重启 Antigravity，点击右上角主题按钮即可切换 7 大天体系列（Orbital / Prism / Zenith / Lagoon / Solar / Nova / Nebula）× 深浅共 14 款毛玻璃主题。"
-echo " 卸载方式：双击 uninstall.command 或运行 ./install.sh --uninstall"
-printf '%s==========================================%s\n' "$C_CYAN" "$C_RESET"
+printf '%s%s%s\n' "$C_CYAN" "$(msg banner_done_title)" "$C_RESET"
+printf '%s\n' "$(msg banner_done_body)"
+printf '%s\n' "$(msg banner_done_uninstall)"
+printf '%s%s%s\n' "$C_CYAN" "$(msg banner_done_footer)" "$C_RESET"
 
 if [ "$NON_INTERACTIVE" -eq 0 ] && [ "$WAS_RUNNING" -eq 1 ]; then
-    read -r -p "是否立即重新启动 Antigravity？(Y/N) [默认 Y]: " RELAUNCH_ANS || RELAUNCH_ANS="Y"
+    read -r -p "$(msg prompt_relaunch)" RELAUNCH_ANS || RELAUNCH_ANS="Y"
     if [ -z "$RELAUNCH_ANS" ] || [[ "$RELAUNCH_ANS" =~ ^[Yy] ]]; then
         open "$APP_PATH" >/dev/null 2>&1 || true
-        ok "已启动 Antigravity"
+        ok "$(msg ok_app_launched)"
     fi
 fi
