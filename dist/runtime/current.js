@@ -3,9 +3,30 @@
 // 自动注入顶栏主题胶囊切换器 + 下拉菜单选择（深浅自适应交由 Antigravity 宿主原生控制）
 (() => {
 'use strict';
-if (window.__antigravityThemeEngineLoaded) return;
-window.__antigravityThemeEngineLoaded = true;
 const THEME_PACK_VERSION = "v0.3.0";
+const existingEngine = window.__antigravityThemeEngine;
+if (existingEngine && existingEngine.version === THEME_PACK_VERSION) return;
+if (existingEngine && typeof existingEngine.dispose === 'function') {
+try { existingEngine.dispose(); } catch (e) {}
+} else if (!existingEngine && window.__antigravityThemeEngineLoaded) {
+return;
+}
+window.__antigravityThemeEngineLoaded = true;
+let disposed = false;
+const engineController = typeof AbortController === 'function' ? new AbortController() : null;
+const listenerSignal = engineController ? engineController.signal : undefined;
+function listen(target, type, handler, capture) {
+if (!target || typeof target.addEventListener !== 'function') return;
+const opts = listenerSignal
+? (capture ? { capture: true, signal: listenerSignal } : { signal: listenerSignal })
+: Boolean(capture);
+target.addEventListener(type, handler, opts);
+}
+const PANE_TOOLBAR_SELECTOR = '[data-testid="pane-titlebar-toolbar"]';
+const TOGGLE_MAXIMIZE_SELECTOR = '[data-testid="toggle-maximize-pane"]';
+const MEDIA_MODAL_SELECTOR = '[data-testid="media-modal"]';
+const MERMAID_VIEWPORT_SELECTOR = '[data-testid="mermaid-lightbox-viewport"]';
+const SETTINGS_DIALOG_SELECTOR = '[role="dialog"].settings-modal-container, [role="dialog"][aria-label="Settings"]';
 const THEME_PACK_REPO = "Django9944/antigravity-theme";
 const DEFAULT_RELEASE_URL = `https://github.com/${THEME_PACK_REPO}/releases/latest`;
 const UPDATE_CACHE_KEY = 'ag_custom_theme_update_cache_v1';
@@ -271,7 +292,7 @@ return false;
 }
 function actualSurfaceIsDark() {
 const candidates = [];
-const toolbar = document.querySelector('[data-testid="pane-titlebar-toolbar"]');
+const toolbar = document.querySelector(PANE_TOOLBAR_SELECTOR);
 if (toolbar) candidates.push(toolbar);
 if (document.body) candidates.push(document.body);
 candidates.push(document.documentElement);
@@ -680,11 +701,10 @@ lastAppliedOverlay = { color: base.color, symbolColor: base.symbolColor, height:
 safeSetTitleBarOverlay(lastAppliedOverlay, force);
 }
 const MODAL_SELECTOR = [
-'[data-testid="media-modal"]',
-'[data-testid="mermaid-lightbox-viewport"]',
+MEDIA_MODAL_SELECTOR,
+MERMAID_VIEWPORT_SELECTOR,
 '.settings-modal-backdrop',
-'[role="dialog"].settings-modal-container',
-'[role="dialog"][aria-label="Settings"]'
+SETTINGS_DIALOG_SELECTOR
 ].join(', ');
 const SETTINGS_WRAP_SELECTOR = 'div:has(> [role="dialog"][aria-label="Settings"])';
 function installTitleBarOverlayGuard() {
@@ -771,10 +791,10 @@ return state;
 for (const el of nodes) {
 if (!isVisibleNode(el)) continue;
 if (!state.any) state.any = el;
-if (!state.media && el.matches('[data-testid="media-modal"]')) state.media = el;
-if (!state.mermaid && el.matches('[data-testid="mermaid-lightbox-viewport"]')) state.mermaid = el;
+if (!state.media && el.matches(MEDIA_MODAL_SELECTOR)) state.media = el;
+if (!state.mermaid && el.matches(MERMAID_VIEWPORT_SELECTOR)) state.mermaid = el;
 if (!state.settingsBackdrop && el.classList.contains('settings-modal-backdrop')) state.settingsBackdrop = el;
-if (!state.settingsDialog && el.matches('[role="dialog"].settings-modal-container, [role="dialog"][aria-label="Settings"]')) state.settingsDialog = el;
+if (!state.settingsDialog && el.matches(SETTINGS_DIALOG_SELECTOR)) state.settingsDialog = el;
 }
 return state;
 }
@@ -802,7 +822,7 @@ let rawColor = null;
 if (mediaModal) {
 rawColor = getComputedStyle(mediaModal).backgroundColor;
 } else if (mermaidViewport) {
-const backdrop = document.querySelector('div[class*="animate-backdropFadeIn"]:has(~ * [data-testid="mermaid-lightbox-viewport"])');
+const backdrop = document.querySelector(`div[class*="animate-backdropFadeIn"]:has(~ * ${MERMAID_VIEWPORT_SELECTOR})`);
 if (backdrop) rawColor = getComputedStyle(backdrop).backgroundColor;
 } else {
 let settingsWrap = null;
@@ -954,11 +974,11 @@ label.indexOf('关闭') >= 0;
 function installModalDismissListeners() {
 if (modalDismissListenersInstalled) return;
 modalDismissListenersInstalled = true;
-document.addEventListener('keydown', (e) => {
+listen(document, 'keydown', (e) => {
 if (e.key !== 'Escape' || !modalChromeActive) return;
 beginModalDismiss();
 }, true);
-document.addEventListener('click', (e) => {
+listen(document, 'click', (e) => {
 if (!modalChromeActive || !isModalDismissTarget(e.target)) return;
 beginModalDismiss();
 }, true);
@@ -1009,7 +1029,6 @@ syncModalChrome();
 }
 updateSelectorUI(activeId);
 }
-const TOGGLE_MAXIMIZE_SELECTOR = '[data-testid="toggle-maximize-pane"]';
 function syncAuxPaneState(btnsInput) {
 try {
 const root = document.documentElement;
@@ -1026,21 +1045,18 @@ if (maximized) setAttrIfChanged(root, 'data-aux-pane-maximized', 'true');
 else removeAttrIfPresent(root, 'data-aux-pane-maximized');
 } catch (e) {}
 }
-if (!window.__antigravityAuxPaneListenersAttached) {
-window.__antigravityAuxPaneListenersAttached = true;
-document.addEventListener('click', (e) => {
+listen(document, 'click', (e) => {
 if (activeThemeId() === 'stock') return;
 const target = e.target && e.target.closest
 ? e.target.closest(TOGGLE_MAXIMIZE_SELECTOR)
 : null;
 if (target) {
 auxPaneResizingUntil = performance.now() + 350;
-setTimeout(syncAuxPaneState, 50);
-setTimeout(syncAuxPaneState, 200);
-setTimeout(syncAuxPaneState, 360);
+setTimeout(() => { if (!disposed) syncAuxPaneState(); }, 50);
+setTimeout(() => { if (!disposed) syncAuxPaneState(); }, 200);
+setTimeout(() => { if (!disposed) syncAuxPaneState(); }, 360);
 }
 }, true);
-}
 function themePreviewSwatches(t, isDark) {
 if (!t || t.id === 'stock') {
 return isDark
@@ -1140,7 +1156,7 @@ if (a[i] !== b[i]) return false;
 return true;
 }
 function findActiveToolbar(toolbarsInput) {
-const toolbars = toolbarsInput || Array.from(document.querySelectorAll('[data-testid="pane-titlebar-toolbar"]'));
+const toolbars = toolbarsInput || Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
 if (!toolbars.length) return null;
 const measured = [];
 for (const el of toolbars) {
@@ -1163,7 +1179,7 @@ return measured[0].el;
 return toolbars[0] || null;
 }
 function ensureSelectorMounted(forceLayoutCheck = false) {
-const toolbars = Array.from(document.querySelectorAll('[data-testid="pane-titlebar-toolbar"]'));
+const toolbars = Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
 if (!toolbars.length) {
 lastToolbarNodes = [];
 return;
@@ -1172,7 +1188,7 @@ const listChanged = !sameElementList(toolbars, lastToolbarNodes);
 if (!forceLayoutCheck && !listChanged) {
 const existing = document.getElementById('antigravity-theme-selector');
 if (existing && existing.isConnected) {
-const parentTb = existing.closest('[data-testid="pane-titlebar-toolbar"]');
+const parentTb = existing.closest(PANE_TOOLBAR_SELECTOR);
 if (parentTb && !parentTb.closest('[aria-hidden="true"]')) {
 return;
 }
@@ -1259,8 +1275,9 @@ targetBtn.focus();
 }
 }
 }
+let themeMenuListenersInstalled = false;
 function mountThemeSelector(toolbarsInput) {
-const toolbars = toolbarsInput || Array.from(document.querySelectorAll('[data-testid="pane-titlebar-toolbar"]'));
+const toolbars = toolbarsInput || Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
 lastToolbarNodes = toolbars;
 const toolbar = findActiveToolbar(toolbars);
 const mountTarget = resolveToolbarMountTarget(toolbar);
@@ -1495,16 +1512,16 @@ setDropdownOpenState(dropdown, false, btn, { restoreFocus: true });
 setDropdownOpenState(dropdown, false, btn);
 }
 };
-if (!window.__antigravityThemeListenersAttached) {
-window.__antigravityThemeListenersAttached = true;
-document.addEventListener('click', (e) => {
+if (!themeMenuListenersInstalled) {
+themeMenuListenersInstalled = true;
+listen(document, 'click', (e) => {
 const dd = document.getElementById('antigravity-theme-dropdown');
 const b = document.getElementById('antigravity-theme-btn');
 if (dd && b && !b.contains(e.target) && !dd.contains(e.target)) {
 setDropdownOpenState(dd, false, b);
 }
 });
-document.addEventListener('keydown', (e) => {
+listen(document, 'keydown', (e) => {
 if (e.key === 'Escape') {
 const dd = document.getElementById('antigravity-theme-dropdown');
 if (dd && dd.style.display === 'block') {
@@ -1513,14 +1530,14 @@ setDropdownOpenState(dd, false, document.getElementById('antigravity-theme-btn')
 }
 });
 let resizeAnchorQueued = false;
-window.addEventListener('resize', () => {
+listen(window, 'resize', () => {
 const dd = document.getElementById('antigravity-theme-dropdown');
 if (dd) setDropdownOpenState(dd, false);
 if (!resizeAnchorQueued) {
 resizeAnchorQueued = true;
 scheduleFrame(() => {
 resizeAnchorQueued = false;
-ensureSelectorMounted(true);
+if (!disposed) ensureSelectorMounted(true);
 });
 }
 });
@@ -1545,13 +1562,19 @@ installTitleBarOverlayGuard();
 installModalDismissListeners();
 applyTheme(getActiveThemeId(), false);
 reconcileAllPrefs();
+let schemeQueryRef = null;
+let onSchemeChangeRef = null;
 try {
-const schemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
-const onSchemeChange = () => {
+schemeQueryRef = window.matchMedia('(prefers-color-scheme: dark)');
+onSchemeChangeRef = () => {
 syncThemeState();
 };
-if (schemeQuery.addEventListener) schemeQuery.addEventListener('change', onSchemeChange);
-else if (schemeQuery.addListener) schemeQuery.addListener(onSchemeChange);
+if (schemeQueryRef.addEventListener) {
+if (listenerSignal) schemeQueryRef.addEventListener('change', onSchemeChangeRef, { signal: listenerSignal });
+else schemeQueryRef.addEventListener('change', onSchemeChangeRef);
+} else if (schemeQueryRef.addListener) {
+schemeQueryRef.addListener(onSchemeChangeRef);
+}
 } catch (e) {}
 ensureSelectorMounted(true);
 if (activeThemeId() !== 'stock') syncModalChrome();
@@ -1633,6 +1656,7 @@ if (!hasRelevantMutation || structRafQueued) return;
 structRafQueued = true;
 scheduleFrame(() => {
 structRafQueued = false;
+if (disposed) return;
 ensureBodySchemeObserved();
 ensureSelectorMounted(false);
 const customActive = activeThemeId() !== 'stock';
@@ -1655,7 +1679,7 @@ subtree: true
 const SELF_HEAL_INTERVAL_MS = 4000;
 function selfHealTick() {
 try {
-if (document.hidden || !document.body) return;
+if (disposed || document.hidden || !document.body) return;
 ensureBodySchemeObserved();
 installTitleBarOverlayGuard();
 const activeId = activeThemeId();
@@ -1670,13 +1694,62 @@ ensureSelectorMounted(false);
 } catch (e) {}
 }
 const selfHealTimerId = setInterval(selfHealTick, SELF_HEAL_INTERVAL_MS);
-document.addEventListener('visibilitychange', () => {
-if (!document.hidden) selfHealTick();
-});
-window.addEventListener('unload', () => {
+function dispose() {
+if (disposed) return;
+disposed = true;
+try { if (engineController) engineController.abort(); } catch (e) {}
+try {
+if (schemeQueryRef && onSchemeChangeRef) {
+if (!listenerSignal && schemeQueryRef.removeEventListener) {
+schemeQueryRef.removeEventListener('change', onSchemeChangeRef);
+} else if (schemeQueryRef.removeListener) {
+schemeQueryRef.removeListener(onSchemeChangeRef);
+}
+}
+} catch (e) {}
 clearInterval(selfHealTimerId);
+stopModalChromePulse();
+clearModalCloseIntent();
 schemeObs.disconnect();
 structObs.disconnect();
 maximizeObs.disconnect();
+try {
+const removeById = (id) => {
+const node = document.getElementById(id);
+if (node && node.parentNode) node.parentNode.removeChild(node);
+};
+removeById('antigravity-theme-selector');
+removeById('antigravity-theme-dropdown');
+removeById(STYLE_VARS_ID);
+removeById(STYLE_BASE_ID);
+removeById(STYLE_DARK_ID);
+removeById(LEGACY_STYLE_ID);
+} catch (e) {}
+try {
+const native = window.electronNative;
+if (native && native.__antigravityOriginalSetTitleBarOverlay) {
+native.setTitleBarOverlay = native.__antigravityOriginalSetTitleBarOverlay;
+delete native.__antigravityTitleBarGuardInstalled;
+delete native.__antigravityOriginalSetTitleBarOverlay;
+}
+const wcv = native && native.wcvBrowser;
+if (wcv && wcv.__antigravityOriginalSetThemeColor) {
+wcv.setThemeColor = wcv.__antigravityOriginalSetThemeColor;
+delete wcv.__antigravitySurfaceColorGuardInstalled;
+delete wcv.__antigravityOriginalSetThemeColor;
+}
+} catch (e) {}
+if (window.__antigravityThemeEngine && window.__antigravityThemeEngine.version === THEME_PACK_VERSION) {
+delete window.__antigravityThemeEngine;
+}
+delete window.__antigravityThemeEngineLoaded;
+}
+window.__antigravityThemeEngine = {
+version: THEME_PACK_VERSION,
+dispose: dispose
+};
+listen(document, 'visibilitychange', () => {
+if (!document.hidden) selfHealTick();
 });
+listen(window, 'pagehide', dispose);
 })();

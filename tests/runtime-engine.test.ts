@@ -890,6 +890,71 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(intervalCount).toBe(intervalsAfterFirst);
   });
 
+  it('disposes older runtime version and cleans up observers, timers, listeners, and DOM on version change or pagehide (Task 31)', () => {
+    const activeIntervals = new Set<number>();
+    let nextIntervalId = 100;
+    let disconnectCount = 0;
+
+    const win = createWindow((w) => {
+      w.document.body.innerHTML =
+        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      const OrigMO = w.MutationObserver;
+      Object.defineProperty(w, 'MutationObserver', {
+        configurable: true,
+        writable: true,
+        value: class TrackingObserver extends OrigMO {
+          override disconnect(): void {
+            disconnectCount++;
+            super.disconnect();
+          }
+        },
+      });
+      Object.defineProperty(w, 'setInterval', {
+        configurable: true,
+        writable: true,
+        value: (_fn: unknown, _ms?: number) => {
+          const id = ++nextIntervalId;
+          activeIntervals.add(id);
+          return id;
+        },
+      });
+      Object.defineProperty(w, 'clearInterval', {
+        configurable: true,
+        writable: true,
+        value: (id: number) => {
+          activeIntervals.delete(id);
+        },
+      });
+    });
+
+    const olderRuntimeJs = RUNTIME_JS.replace(
+      /const THEME_PACK_VERSION = ['"][^'"]+['"];/,
+      'const THEME_PACK_VERSION = "v0.2.9";',
+    );
+    expect(olderRuntimeJs).not.toBe(RUNTIME_JS);
+
+    win.eval(olderRuntimeJs);
+    expect(win.document.querySelectorAll('#antigravity-theme-selector').length).toBe(1);
+    expect(activeIntervals.size).toBe(1);
+    const engineAfterOld = (win as unknown as { __antigravityThemeEngine?: { version: string } }).__antigravityThemeEngine;
+    expect(engineAfterOld?.version).toBe('v0.2.9');
+
+    // Executing newer runtime disposes the old instance first without duplicating timers/selectors.
+    win.eval(RUNTIME_JS);
+    expect(win.document.querySelectorAll('#antigravity-theme-selector').length).toBe(1);
+    expect(activeIntervals.size).toBe(1);
+    expect(disconnectCount).toBeGreaterThanOrEqual(3);
+    const engineAfterNew = (win as unknown as { __antigravityThemeEngine?: { version: string } }).__antigravityThemeEngine;
+    expect(engineAfterNew?.version).not.toBe('v0.2.9');
+
+    // pagehide disposes cleanly (not relying on unload).
+    const disconnectsBeforeHide = disconnectCount;
+    win.dispatchEvent(new win.Event('pagehide'));
+    expect(activeIntervals.size).toBe(0);
+    expect(disconnectCount).toBeGreaterThan(disconnectsBeforeHide);
+    expect(win.document.querySelectorAll('#antigravity-theme-selector').length).toBe(0);
+  });
+
   it('includes visible update banner in keyboard menu navigation and skips it when hidden (Task 27)', () => {
     const releaseUrl = 'https://github.com/Django9944/antigravity-theme/releases/tag/v9.9.9';
     const openCalls: unknown[][] = [];
