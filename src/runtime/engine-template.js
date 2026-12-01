@@ -117,6 +117,7 @@
 
     const BASE_CSS = __BASE_CSS__;
     const DARK_DELTA_CSS = __DARK_DELTA_CSS__;
+    const SHARED_TOKENS = __SHARED_TOKENS_JSON__;
     const TOKEN_KEYS = __TOKEN_KEYS_JSON__;
     const PRIMARY_TOKEN_IDX = TOKEN_KEYS.indexOf('--primary');
     const THEMES = __THEMES_JSON__;
@@ -145,6 +146,13 @@
         if (theme[cacheKey] !== undefined) return theme[cacheKey];
         const vals = useDark ? theme.td : theme.t;
         let vars = '';
+        const modeShared = useDark ? (SHARED_TOKENS.dark || {}) : (SHARED_TOKENS.light || {});
+        for (const [k, v] of Object.entries(SHARED_TOKENS.all || {})) {
+            if (v) vars += k + ':' + v + ';';
+        }
+        for (const [k, v] of Object.entries(modeShared)) {
+            if (v) vars += k + ':' + v + ';';
+        }
         if (Array.isArray(vals)) {
             for (let i = 0; i < TOKEN_KEYS.length; i++) {
                 const v = vals[i];
@@ -550,7 +558,7 @@
         if (el.disabled !== disabled) el.disabled = disabled;
     }
 
-    function ensureThemeStyleLayers() {
+    function ensureThemeStyleLayers(needBase, needDark) {
         const container = document.head || document.documentElement;
         if (!container) return null;
         const legacyEl = document.getElementById(LEGACY_STYLE_ID);
@@ -570,20 +578,20 @@
         if (!baseEl) {
             baseEl = document.createElement('style');
             baseEl.id = STYLE_BASE_ID;
-            baseEl.textContent = BASE_CSS;
+            if (needBase) baseEl.textContent = BASE_CSS;
             container.appendChild(baseEl);
             recreated = true;
-        } else if (!baseEl.textContent) {
+        } else if (needBase && !baseEl.textContent) {
             baseEl.textContent = BASE_CSS;
             recreated = true;
         }
         if (!darkEl) {
             darkEl = document.createElement('style');
             darkEl.id = STYLE_DARK_ID;
-            darkEl.textContent = DARK_DELTA_CSS;
+            if (needDark) darkEl.textContent = DARK_DELTA_CSS;
             container.appendChild(darkEl);
             recreated = true;
-        } else if (!darkEl.textContent) {
+        } else if (needDark && !darkEl.textContent) {
             darkEl.textContent = DARK_DELTA_CSS;
             recreated = true;
         }
@@ -599,11 +607,11 @@
     }
 
     function syncThemeStyleSheets(theme, dark) {
-        const layers = ensureThemeStyleLayers();
-        if (!layers) return false;
-        const { varsEl, baseEl, darkEl, recreated } = layers;
         const isStock = !theme || theme.id === 'stock';
         const useDark = dark === undefined ? isEffectiveDark() : Boolean(dark);
+        const layers = ensureThemeStyleLayers(!isStock, !isStock && useDark);
+        if (!layers) return false;
+        const { varsEl, baseEl, darkEl, recreated } = layers;
         const desiredKey = currentThemeKey(theme, useDark);
 
         if (recreated || varsEl.dataset.themeKey !== desiredKey) {

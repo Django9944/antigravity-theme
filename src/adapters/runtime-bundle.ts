@@ -211,6 +211,34 @@ export interface CompiledRuntimeBundle {
   readonly currentJs: string;
 }
 
+/** Strips internal comments and leading indentation from engine-template.js while preserving its license header. */
+function compactTemplateJs(js: string): string {
+  const lines = js.split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i]!.trimStart();
+    if (!trimmed) continue;
+    if (i >= 3 && trimmed.startsWith('//')) continue;
+    out.push(trimmed);
+  }
+  return `${out.join('\n')}\n`;
+}
+
+/** Strips CSS comments and non-semantic whitespace when embedding styles into JS. */
+function compactEmbeddedCss(css: string): string {
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  let out = '';
+  for (const rawLine of withoutComments.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const compact = line
+      .replace(/\s*([{};,])\s*/g, '$1')
+      .replace(/^([^:"']+):\s+/, '$1:');
+    out += out && !/[{},;:{]$/.test(out) ? ` ${compact}` : compact;
+  }
+  return out.replace(/;}/g, '}');
+}
+
 /**
  * Compiles all 14 OKLCH SemanticIRs and modular runtime sources into deterministic
  * desktop Electron injection payloads: `dist/runtime/current.css` and `dist/runtime/current.js`.
@@ -268,7 +296,37 @@ export function emitDesktopRuntimeBundle(
     rawPairs.push({ family, light: pair.light, dark: pair.dark, tokens, tokensDark });
   }
 
-  const tokenKeys = [...tokenKeySet].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const allKeys = [...tokenKeySet].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const sharedAll: Record<string, string> = {};
+  const sharedLight: Record<string, string> = {};
+  const sharedDark: Record<string, string> = {};
+  const tokenKeys: string[] = [];
+
+  for (const key of allKeys) {
+    const lightVals = rawPairs.map((p) => p.tokens[key] ?? '');
+    const darkVals = rawPairs.map((p) => p.tokensDark[key] ?? '');
+    const firstLight = lightVals[0] ?? '';
+    const firstDark = darkVals[0] ?? '';
+    const lightConst = lightVals.every((v) => v === firstLight);
+    const darkConst = darkVals.every((v) => v === firstDark);
+
+    if (lightConst && darkConst && firstLight === firstDark) {
+      if (firstLight) sharedAll[key] = firstLight;
+    } else {
+      if (lightConst && firstLight) sharedLight[key] = firstLight;
+      if (darkConst && firstDark) sharedDark[key] = firstDark;
+      if (!lightConst || !darkConst) {
+        tokenKeys.push(key);
+      }
+    }
+  }
+
+  const sharedTokens = {
+    all: sharedAll,
+    light: sharedLight,
+    dark: sharedDark,
+  };
+
   const runtimeThemes: Array<Record<string, unknown>> = rawPairs.map(
     ({ family, light, dark, tokens, tokensDark }) => ({
       id: family,
@@ -281,8 +339,8 @@ export function emitDesktopRuntimeBundle(
       symbolColor: light.runtime.titlebarSymbolColor,
       symbolColorDark: dark.runtime.titlebarSymbolColor,
       icon: light.meta.iconSvg,
-      t: tokenKeys.map((k) => tokens[k] ?? ''),
-      td: tokenKeys.map((k) => tokensDark[k] ?? ''),
+      t: tokenKeys.map((k) => (Object.prototype.hasOwnProperty.call(sharedLight, k) ? '' : (tokens[k] ?? ''))),
+      td: tokenKeys.map((k) => (Object.prototype.hasOwnProperty.call(sharedDark, k) ? '' : (tokensDark[k] ?? ''))),
     }),
   );
 
@@ -293,12 +351,16 @@ export function emitDesktopRuntimeBundle(
     icon: STOCK_ICON_SVG,
   });
 
+  const embeddedBaseCss = compactEmbeddedCss(hostSurfacesCss);
+  const embeddedDarkCss = compactEmbeddedCss(hostDarkCss);
+  const compactedTemplateJs = compactTemplateJs(templateJs);
   const versionTag = version.startsWith('v') ? version : `v${version}`;
-  const currentJs = templateJs
+  const currentJs = compactedTemplateJs
     .replace('__THEME_PACK_VERSION__', () => JSON.stringify(versionTag))
     .replace('__THEME_PACK_REPO__', () => JSON.stringify(repoSlug))
-    .replace('__BASE_CSS__', () => JSON.stringify(hostSurfacesCss))
-    .replace('__DARK_DELTA_CSS__', () => JSON.stringify(hostDarkCss))
+    .replace('__BASE_CSS__', () => JSON.stringify(embeddedBaseCss))
+    .replace('__DARK_DELTA_CSS__', () => JSON.stringify(embeddedDarkCss))
+    .replace('__SHARED_TOKENS_JSON__', () => JSON.stringify(sharedTokens))
     .replace('__TOKEN_KEYS_JSON__', () => JSON.stringify(tokenKeys))
     .replace('__THEMES_JSON__', () => JSON.stringify(runtimeThemes));
 

@@ -469,7 +469,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
 
     const runtimeJs = readFileSync(resolve(DIST_DIR, 'runtime/current.js'), 'utf8');
     expect(() => new vm.Script(runtimeJs, { filename: 'dist/runtime/current.js' })).not.toThrow();
-    expect(Buffer.byteLength(runtimeJs, 'utf8')).toBeLessThan(280 * 1024);
+    expect(Buffer.byteLength(runtimeJs, 'utf8')).toBeLessThan(Math.floor(280 * 1024 * 0.9));
     expect(runtimeJs).toContain(`const THEME_PACK_VERSION = "v${PKG_JSON.version}"`);
     expect(runtimeJs).toMatch(/return\s+['"]orbital['"];/);
     expect(runtimeJs).toContain('"id":"stock"');
@@ -481,12 +481,20 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
   it('uses neutral black shadows on floating popups, tooltips, and menus without bright accent halos', () => {
     const runtimeJs = readFileSync(resolve(DIST_DIR, 'runtime/current.js'), 'utf8');
     const keysMatch = runtimeJs.match(/const TOKEN_KEYS = (\[[\s\S]*?\]);/);
+    const sharedMatch = runtimeJs.match(/const SHARED_TOKENS = (\{[\s\S]*?\});/);
     const match = runtimeJs.match(/const THEMES = (\[[\s\S]*?\]);/);
     const tokenKeysRaw = keysMatch?.[1];
+    const sharedRaw = sharedMatch?.[1];
     const themesRaw = match?.[1];
     expect(tokenKeysRaw).toBeDefined();
+    expect(sharedRaw).toBeDefined();
     expect(themesRaw).toBeDefined();
     const tokenKeys = JSON.parse(tokenKeysRaw!) as string[];
+    const sharedTokens = JSON.parse(sharedRaw!) as {
+      all: Record<string, string>;
+      light: Record<string, string>;
+      dark: Record<string, string>;
+    };
     const themes = JSON.parse(themesRaw!) as Array<{
       id: string;
       t?: string[];
@@ -495,11 +503,19 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       tokensDark?: Record<string, string>;
     }>;
 
-    const toTokenMap = (vals?: string[], legacy?: Record<string, string>): Record<string, string> => {
+    const toTokenMap = (
+      mode: 'light' | 'dark',
+      vals?: string[],
+      legacy?: Record<string, string>,
+    ): Record<string, string> => {
       if (legacy) return legacy;
       expect(vals).toBeDefined();
       expect(vals!.length).toBe(tokenKeys.length);
-      return Object.fromEntries(tokenKeys.map((k, idx) => [k, vals![idx] ?? '']));
+      return {
+        ...sharedTokens.all,
+        ...sharedTokens[mode],
+        ...Object.fromEntries(tokenKeys.map((k, idx) => [k, vals![idx] ?? ''])),
+      };
     };
 
     const requiredShadowVars = ['--ag-shadow-popover', '--ag-shadow-tooltip', '--ag-shadow-floating'] as const;
@@ -509,8 +525,8 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
 
     for (const theme of themes) {
       if (theme.id === 'stock') continue;
-      const lightMap = toTokenMap(theme.t, theme.tokens);
-      const darkMap = toTokenMap(theme.td, theme.tokensDark);
+      const lightMap = toTokenMap('light', theme.t, theme.tokens);
+      const darkMap = toTokenMap('dark', theme.td, theme.tokensDark);
       for (const tokenSet of [lightMap, darkMap]) {
         expect(tokenSet['--ag-popover-border']).toBeTruthy();
         expect(tokenSet['--ag-surface-popover']).toMatch(/^rgba\(/);
