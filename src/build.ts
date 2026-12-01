@@ -13,16 +13,14 @@ import { resolveSemanticIR } from './tokens/semantic.js';
 import { THEME_FAMILIES, VARIANTS } from './variants.js';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const DIST_DIR = resolve(ROOT_DIR, 'dist');
-const STAGE_DIR = resolve(ROOT_DIR, '.dist-staging');
 
 const HOOK_VERSION = 'v3';
 const HOOK_START_MARKER = `/* === Antigravity Custom Theme Hook ${HOOK_VERSION} === */`;
 const HOOK_END_MARKER = '/* === End Antigravity Custom Theme Hook === */';
 const LEGACY_MARKER = 'custom-theme injection hook';
 
-function readPackageMeta(): { name: string; version: string } {
-  const pkgRaw = readFileSync(resolve(ROOT_DIR, 'package.json'), 'utf8');
+function readPackageMeta(rootDir: string): { name: string; version: string } {
+  const pkgRaw = readFileSync(resolve(rootDir, 'package.json'), 'utf8');
   const pkg = JSON.parse(pkgRaw) as { name?: unknown; version?: unknown };
   if (typeof pkg.name !== 'string' || pkg.name.trim().length === 0 || /\s/.test(pkg.name)) {
     throw new Error(`Invalid package.json name: ${String(pkg.name)}`);
@@ -33,15 +31,51 @@ function readPackageMeta(): { name: string; version: string } {
   return { name: pkg.name, version: pkg.version };
 }
 
-export function buildAllThemes(): void {
-  const { name, version } = readPackageMeta();
+function readVerifiedHostVersion(rootManifestPath: string): string {
+  if (!existsSync(rootManifestPath)) {
+    throw new Error(`Missing root manifest.json: ${rootManifestPath}`);
+  }
+  let parsed: { verifiedHostVersion?: unknown };
+  try {
+    parsed = JSON.parse(readFileSync(rootManifestPath, 'utf8')) as {
+      verifiedHostVersion?: unknown;
+    };
+  } catch (err) {
+    throw new Error(
+      `Unreadable or invalid root manifest.json (${rootManifestPath}): ${(err as Error).message}`,
+    );
+  }
+  if (typeof parsed.verifiedHostVersion !== 'string' || !parsed.verifiedHostVersion.trim()) {
+    throw new Error(`Missing or invalid verifiedHostVersion in root manifest.json (${rootManifestPath})`);
+  }
+  return parsed.verifiedHostVersion.trim();
+}
+
+export interface BuildThemesOptions {
+  rootDir?: string;
+  renameImpl?: typeof renameSync;
+}
+
+export function buildAllThemes(options: BuildThemesOptions = {}): void {
+  const rootDir = options.rootDir ?? ROOT_DIR;
+  const renameFn = options.renameImpl ?? renameSync;
+  const distDir = resolve(rootDir, 'dist');
+  const stageDir = resolve(rootDir, '.dist-staging');
+  const backupDir = resolve(rootDir, '.dist-backup');
+  const rootManifestPath = resolve(rootDir, 'manifest.json');
+  const rootManifestTmpPath = resolve(rootDir, 'manifest.json.tmp');
+  const { name, version } = readPackageMeta(rootDir);
+  const existingVerifiedHostVersion = readVerifiedHostVersion(rootManifestPath);
   const seenIds = new Set<string>();
 
-  rmSync(STAGE_DIR, { recursive: true, force: true });
-  mkdirSync(STAGE_DIR, { recursive: true });
+  rmSync(stageDir, { recursive: true, force: true });
+  rmSync(backupDir, { recursive: true, force: true });
+  rmSync(rootManifestTmpPath, { force: true });
+  mkdirSync(stageDir, { recursive: true });
 
   const manifestVariants: Array<Record<string, unknown>> = [];
   const compiledIrs: SemanticIR[] = [];
+  let movedExistingDist = false;
 
   try {
     for (const variant of VARIANTS) {
@@ -55,7 +89,7 @@ export function buildAllThemes(): void {
 
       const ir = resolveSemanticIR(variant, version);
       compiledIrs.push(ir);
-      const variantDir = resolve(STAGE_DIR, variant.id);
+      const variantDir = resolve(stageDir, variant.id);
       mkdirSync(variantDir, { recursive: true });
 
       const dtcgDoc = emitDtcgThemeJson(ir);
@@ -92,7 +126,7 @@ export function buildAllThemes(): void {
       });
     }
 
-    const runtimeDir = resolve(STAGE_DIR, 'runtime');
+    const runtimeDir = resolve(stageDir, 'runtime');
     mkdirSync(runtimeDir, { recursive: true });
     const runtimeBundle = emitDesktopRuntimeBundle(compiledIrs, version);
     writeFileSync(resolve(runtimeDir, 'current.css'), runtimeBundle.currentCss, 'utf8');
@@ -119,23 +153,8 @@ export function buildAllThemes(): void {
       variants: manifestVariants,
     };
 
-    writeFileSync(resolve(STAGE_DIR, 'manifest.json'), serializeDeterministicJson(manifest), 'utf8');
+    writeFileSync(resolve(stageDir, 'manifest.json'), serializeDeterministicJson(manifest), 'utf8');
 
-    // Sync root desktop installer manifest.json with package version
-    const rootManifestPath = resolve(ROOT_DIR, 'manifest.json');
-    let existingVerifiedHostVersion = '2.35.2';
-    if (existsSync(rootManifestPath)) {
-      try {
-        const prev = JSON.parse(readFileSync(rootManifestPath, 'utf8')) as {
-          verifiedHostVersion?: unknown;
-        };
-        if (typeof prev.verifiedHostVersion === 'string' && prev.verifiedHostVersion.trim()) {
-          existingVerifiedHostVersion = prev.verifiedHostVersion.trim();
-        }
-      } catch {
-        // Fallback to default verified host version
-      }
-    }
     const rootDesktopManifest = {
       name: 'antigravity-theme',
       version: `v${version}`,
@@ -156,13 +175,25 @@ export function buildAllThemes(): void {
       payloads: ['current.css', 'current.js'],
       releaseSigningKeys: RELEASE_SIGNING_KEYS,
     };
-    writeFileSync(rootManifestPath, serializeDeterministicJson(rootDesktopManifest), 'utf8');
 
-    // Replace dist/ only after all variants have compiled cleanly
-    rmSync(DIST_DIR, { recursive: true, force: true });
-    renameSync(STAGE_DIR, DIST_DIR);
+    // Atomically swap dist/ first, then update root manifest.json last
+    if (existsSync(distDir)) {
+      renameFn(distDir, backupDir);
+      movedExistingDist = true;
+    }
+    renameFn(stageDir, distDir);
+    writeFileSync(rootManifestTmpPath, serializeDeterministicJson(rootDesktopManifest), 'utf8');
+    renameFn(rootManifestTmpPath, rootManifestPath);
+    if (movedExistingDist) {
+      rmSync(backupDir, { recursive: true, force: true });
+    }
   } catch (err) {
-    rmSync(STAGE_DIR, { recursive: true, force: true });
+    if (movedExistingDist && existsSync(backupDir)) {
+      rmSync(distDir, { recursive: true, force: true });
+      renameFn(backupDir, distDir);
+    }
+    rmSync(rootManifestTmpPath, { force: true });
+    rmSync(stageDir, { recursive: true, force: true });
     throw err;
   }
 
