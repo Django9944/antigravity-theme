@@ -3,6 +3,14 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.3.1
+
+### Patch Changes
+
+- ae706a6: Harden Windows `install.ps1`: enable `Set-StrictMode -Version Latest`, quote empty arguments as `""` in `Format-CmdArg`, decode OEM output for Windows system commands (`schtasks.exe`), relaunch using the current PowerShell host executable (`Get-CurrentPowerShellExe`), align the running-client close prompt default to `Y` with `install.sh`, unregister scheduled tasks before deleting theme/engine directories even if theme files are locked, and separate final-verify rollback execution from failure reporting.
+- 6baf136: Skip full-document modal and maximize-button `querySelectorAll` scans in `structObs` during streaming frames unless added or removed nodes match modal or maximize-pane selectors, and merge the duplicate maximize-button queries into `syncMaximizeControls`.
+- 5b36ce4: Replace the boolean runtime singleton guard with versioned `window.__antigravityThemeEngine` lifecycle management (`dispose()` via `AbortController`, observer disconnects, timer/DOM/guard cleanup, and `pagehide` listener) and consolidate repeated toolbar and modal DOM selectors.
+
 ## 0.3.0
 
 ### Minor Changes

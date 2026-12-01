@@ -30,7 +30,7 @@
 
 ### 3-Step Desktop Onboarding
 
-1. **Download**: Grab **`antigravity-theme-v0.3.0-macos.zip`** or **`antigravity-theme-v0.3.0-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
+1. **Download**: Grab **`antigravity-theme-v0.3.1-macos.zip`** or **`antigravity-theme-v0.3.1-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
 2. **One-Click Install (Double-Click Launchers)**:
 
 | Action | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -171,7 +171,7 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 
 ## Project Status & Local Development
 
-- **Current Version**: `v0.3.0`
+- **Current Version**: `v0.3.1`
 - **Distribution**: [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) (`ZIP` bundles + `SHA256SUMS.txt`) & [npm (`@django9944/antigravity-theme`)](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **License**: [MIT License](./LICENSE)
 
@@ -194,7 +194,13 @@ pnpm preview          # Launch interactive 3-pane preview at http://127.0.0.1:41
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.3.0](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.0) (Latest Release)
+### [v0.3.1](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.1) (Latest Release)
+
+- ae706a6: Harden Windows `install.ps1`: enable `Set-StrictMode -Version Latest`, quote empty arguments as `""` in `Format-CmdArg`, decode OEM output for Windows system commands (`schtasks.exe`), relaunch using the current PowerShell host executable (`Get-CurrentPowerShellExe`), align the running-client close prompt default to `Y` with `install.sh`, unregister scheduled tasks before deleting theme/engine directories even if theme files are locked, and separate final-verify rollback execution from failure reporting.
+- 6baf136: Skip full-document modal and maximize-button `querySelectorAll` scans in `structObs` during streaming frames unless added or removed nodes match modal or maximize-pane selectors, and merge the duplicate maximize-button queries into `syncMaximizeControls`.
+- 5b36ce4: Replace the boolean runtime singleton guard with versioned `window.__antigravityThemeEngine` lifecycle management (`dispose()` via `AbortController`, observer disconnects, timer/DOM/guard cleanup, and `pagehide` listener) and consolidate repeated toolbar and modal DOM selectors.
+
+### [v0.3.0](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.0)
 
 - fc81f60: Upgrade desktop ASAR hook to `v3`: resolve theme payloads strictly from absolute `electron.app.getPath('userData')` and platform `HOME`/`APPDATA` paths instead of `process.resourcesPath`, stop writing `Resources/custom-theme` into the Antigravity application bundle, and clean up legacy bundle theme directories during install/uninstall so subsequent hot-updates require zero bundle write privileges.
 - 9c79d30: Add English default CLI output with automatic Chinese (`zh*`) localization to `install.sh` and `install.ps1` (overridable via `AGT_LANG`), and ship English `check-update.command` / `check-update.bat` launchers alongside `检查更新.command` / `检查更新.bat`.
