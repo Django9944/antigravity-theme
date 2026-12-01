@@ -1829,6 +1829,66 @@ try {
             }
         });
 
+        test('install.sh distinguishes EPERM, EACCES, EROFS with exit code 3 and covers full EACCES sandbox path (INS-04)', () => {
+            const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+            assert.ok(
+                !shText.includes('请检查 SIP 或文件系统只读状态'),
+                'install.sh must replace the old generic permission error prompt'
+            );
+            const region = shText.match(/#region WritePermissionHelpers\n([\s\S]*?)\n#endregion WritePermissionHelpers/);
+            assert.ok(region, 'install.sh must keep the self-contained WritePermissionHelpers region');
+
+            const helperPath = path.join(tmpDir, 'write-perm-helpers.sh');
+            fs.writeFileSync(helperPath, `${region[1]}\n`, 'utf8');
+
+            const unitHarness = [
+                `source ${shQuote(helperPath)}`,
+                'e1="$(classify_write_error_code "mktemp: /Applications/Antigravity.app/Contents/Resources/.agt-write-probe.abc: Operation not permitted")"',
+                'e2="$(classify_write_error_code "mktemp: /Applications/Antigravity.app/Contents/Resources/.agt-write-probe.abc: Permission denied")"',
+                'e3="$(classify_write_error_code "mktemp: /Volumes/Antigravity/Antigravity.app/Contents/Resources/.agt-write-probe.abc: Read-only file system")"',
+                '[ "$e1" = "EPERM" ] || { echo "expected EPERM got $e1" >&2; exit 91; }',
+                '[ "$e2" = "EACCES" ] || { echo "expected EACCES got $e2" >&2; exit 92; }',
+                '[ "$e3" = "EROFS" ] || { echo "expected EROFS got $e3" >&2; exit 93; }',
+                'exit 0'
+            ].join('\n');
+            const classifyRes = spawnSync('bash', ['-c', unitHarness], { encoding: 'utf8' });
+            assert.equal(classifyRes.status, 0, `classify_write_error_code harness failed:\n${output(classifyRes)}`);
+
+            for (const [code, checks] of [
+                ['EPERM', ['EPERM', '系统设置 → 隐私与安全性 → App 管理']],
+                ['EROFS', ['EROFS', '只读卷', 'SIP']],
+                ['EACCES', ['EACCES', 'sudo', '写权限']]
+            ]) {
+                const subRes = spawnSync(
+                    'bash',
+                    ['-c', `source ${shQuote(helperPath)}; die_permission ${code} "/Applications/Antigravity.app/Contents/Resources"`],
+                    { encoding: 'utf8' }
+                );
+                assert.equal(subRes.status, 3, `${code}: die_permission must exit 3 (got ${subRes.status}):\n${output(subRes)}`);
+                for (const substr of checks) {
+                    assert.ok(subRes.stderr.includes(substr), `${code}: stderr must mention "${substr}":\n${subRes.stderr}`);
+                }
+            }
+
+            // Full sandbox EACCES path
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const sb = makeUnixSandbox('Ins04Perm', stockBuf, '2.36.0');
+            const stockSha = sha256(fs.readFileSync(sb.fakeAsar));
+            fs.chmodSync(sb.fakeRes, 0o555);
+            try {
+                if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+                    const r = sb.run('--install');
+                    assert.equal(r.status, 3, `EACCES sandbox install must exit 3 (got ${r.status}):\n${output(r)}`);
+                    const txt = output(r);
+                    assert.ok(txt.includes('EACCES'), `EACCES sandbox stderr/stdout must mention EACCES:\n${txt}`);
+                    assert.ok(txt.includes('sudo') && txt.includes('写权限'), `EACCES sandbox must explain sudo/写权限:\n${txt}`);
+                    assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), stockSha, 'app.asar must remain untouched on EACCES');
+                }
+            } finally {
+                fs.chmodSync(sb.fakeRes, 0o755);
+            }
+        });
+
         // HEAL-01..04 / CP-9: every path below is a sandbox; AG_LAUNCH_AGENTS_DIR + AG_LAUNCHCTL_BIN opt the
         // sandbox into agent handling against a launchctl stub, AG_ENGINE_DIR redirects the engine directory.
         const makeAutoHealSandbox = (name, asarBuf, { appParent = 'Applications', engineParent = 'Application Support' } = {}) => {
