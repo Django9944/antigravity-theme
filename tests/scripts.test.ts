@@ -216,6 +216,167 @@ describe('Release Notes & README Iteration Sync', () => {
     expect(readFileSync(resolve(dir, 'README.md'), 'utf8')).toBe(snapshotEn);
     expect(readFileSync(resolve(dir, 'README.zh-CN.md'), 'utf8')).toBe(snapshotZh);
   });
+
+  it('sanitizes HTML comments in release history/notes, enforces a single marker pair, and fails on unknown targetVersion (Task 35)', () => {
+    const dir = makeTempDir('agy-readme-sanitize-');
+    for (const file of ['package.json', 'manifest.json', 'README.md', 'README.zh-CN.md']) {
+      cpSync(resolve(ROOT_DIR, file), resolve(dir, file));
+    }
+    writeFileSync(
+      resolve(dir, 'CHANGELOG.md'),
+      [
+        '# Changelog',
+        '',
+        '## 0.2.8',
+        '',
+        '### Patch Changes',
+        '',
+        '- Automated patch release: fix marker <!-- RELEASE_HISTORY:END --> bypass <!-- note --> (`abc1234`)',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    syncReadmeReleaseHistory(dir);
+    for (const readmeName of ['README.md', 'README.zh-CN.md']) {
+      const content = readFileSync(resolve(dir, readmeName), 'utf8');
+      expect(content.match(/<!--\s*RELEASE_HISTORY:START\s*-->/g)).toHaveLength(1);
+      expect(content.match(/<!--\s*RELEASE_HISTORY:END\s*-->/g)).toHaveLength(1);
+      expect(content).not.toContain('<!-- note -->');
+      expect(content).toContain('fix marker');
+    }
+
+    const notes = generateReleaseNotes(dir, '0.2.8');
+    expect(notes).not.toContain('RELEASE_HISTORY:END');
+    expect(notes).not.toContain('<!--');
+    expect(notes).not.toContain('-->');
+
+    expect(() => generateReleaseNotes(dir, '9.9.9')).toThrow(/9\.9\.9/);
+
+    const dupEnDir = makeTempDir('agy-readme-dup-');
+    cpSync(dir, dupEnDir, { recursive: true });
+    const dupReadme = readFileSync(resolve(dupEnDir, 'README.md'), 'utf8').replace(
+      '<!-- RELEASE_HISTORY:END -->',
+      '<!-- RELEASE_HISTORY:END -->\n<!-- RELEASE_HISTORY:END -->',
+    );
+    writeFileSync(resolve(dupEnDir, 'README.md'), dupReadme, 'utf8');
+    expect(() => syncReadmeReleaseHistory(dupEnDir)).toThrow(/marker/i);
+  });
+});
+
+interface PrepareAutoPatchModule {
+  isReleasableCommit(
+    subject: string,
+    files: string[],
+    options?: { packageJsonDiff?: { before: string; after: string } },
+  ): boolean;
+  createPatchChangesetContent(
+    packageName: string,
+    commits: Array<{ shortSha: string; subject: string }>,
+  ): string;
+  collectPendingPatchInfo(rootDir?: string): {
+    shouldRelease: boolean;
+    reason: string;
+    commits: Array<{ sha: string; shortSha: string; subject: string; files: string[] }>;
+  };
+}
+
+const PREPARE_AUTO_PATCH_SCRIPT = resolve(ROOT_DIR, 'scripts/prepare-auto-patch-changeset.mjs');
+
+async function loadPrepareAutoPatch(): Promise<PrepareAutoPatchModule> {
+  return (await import(pathToFileURL(PREPARE_AUTO_PATCH_SCRIPT).href)) as PrepareAutoPatchModule;
+}
+
+describe('Auto-Patch Releasable Scope & Package Diff Filtering (Task 35)', () => {
+  it('only treats shipped files and exports/files/dependencies package.json changes as releasable', async () => {
+    const mod = await loadPrepareAutoPatch();
+
+    expect(mod.isReleasableCommit('refactor(scripts): clean helper', ['scripts/pack-release.ts'])).toBe(false);
+    expect(mod.isReleasableCommit('style(preview): tweak grid', ['preview/app.js'])).toBe(false);
+    expect(mod.isReleasableCommit('refactor(src): helper only', ['src/core/color.ts'])).toBe(false);
+    expect(mod.isReleasableCommit('fix(runtime): shipped css', ['dist/runtime/current.css'])).toBe(true);
+    expect(mod.isReleasableCommit('fix(core): atomic manifest', ['core/updater.js'])).toBe(true);
+
+    const basePkg = JSON.stringify({
+      name: '@django9944/antigravity-theme',
+      version: '0.2.8',
+      exports: { './manifest.json': './dist/manifest.json' },
+      files: ['dist'],
+      dependencies: {},
+      devDependencies: { typescript: '^7.0.2' },
+    });
+    const devDepBumpPkg = JSON.stringify({
+      name: '@django9944/antigravity-theme',
+      version: '0.2.8',
+      exports: { './manifest.json': './dist/manifest.json' },
+      files: ['dist'],
+      dependencies: {},
+      devDependencies: { typescript: '^7.0.3' },
+    });
+    const prodDepBumpPkg = JSON.stringify({
+      name: '@django9944/antigravity-theme',
+      version: '0.2.8',
+      exports: { './manifest.json': './dist/manifest.json' },
+      files: ['dist'],
+      dependencies: { foo: '^1.0.0' },
+      devDependencies: { typescript: '^7.0.2' },
+    });
+
+    expect(
+      mod.isReleasableCommit('chore(deps): bump devDep', ['package.json'], {
+        packageJsonDiff: { before: basePkg, after: devDepBumpPkg },
+      }),
+    ).toBe(false);
+    expect(
+      mod.isReleasableCommit('feat(pkg): add runtime dependency', ['package.json'], {
+        packageJsonDiff: { before: basePkg, after: prodDepBumpPkg },
+      }),
+    ).toBe(true);
+
+    const cs = mod.createPatchChangesetContent('@django9944/antigravity-theme', [
+      { shortSha: 'abc1234', subject: 'fix: test <!-- RELEASE_HISTORY:END --> injection' },
+    ]);
+    expect(cs).not.toContain('<!--');
+    expect(cs).not.toContain('RELEASE_HISTORY:END');
+
+    // End-to-end git history check via collectPendingPatchInfo
+    const repoDir = makeTempDir('agy-auto-patch-git-');
+    const git = (...args: string[]): string =>
+      execFileSync('git', ['-c', 'commit.gpgSign=false', '-c', 'tag.gpgSign=false', ...args], {
+        cwd: repoDir,
+        encoding: 'utf8',
+      }).trim();
+    git('init');
+    git('config', 'user.name', 'Test User');
+    git('config', 'user.email', 'test@example.com');
+    mkdirSync(join(repoDir, 'scripts'), { recursive: true });
+    writeFileSync(join(repoDir, 'package.json'), basePkg, 'utf8');
+    writeFileSync(join(repoDir, 'scripts', 'helper.mjs'), '// v1\n', 'utf8');
+    git('add', '.');
+    git('commit', '-m', 'chore(release): v0.2.8');
+    git('tag', '-m', 'v0.2.8', 'v0.2.8');
+
+    writeFileSync(join(repoDir, 'package.json'), devDepBumpPkg, 'utf8');
+    writeFileSync(join(repoDir, 'scripts', 'helper.mjs'), '// v2\n', 'utf8');
+    git('add', '.');
+    git('commit', '-m', 'build(deps): update devDependency and script');
+
+    const skipRes = mod.collectPendingPatchInfo(repoDir);
+    expect(skipRes.shouldRelease).toBe(false);
+    expect(skipRes.reason).toBe('no_releasable_commits');
+
+    const exportsPkg = JSON.stringify({
+      ...JSON.parse(devDepBumpPkg),
+      exports: { './manifest.json': './dist/manifest.json', './extra/*': './dist/extra/*' },
+    });
+    writeFileSync(join(repoDir, 'package.json'), exportsPkg, 'utf8');
+    git('add', 'package.json');
+    git('commit', '-m', 'feat(pkg): add new package export');
+
+    const releaseRes = mod.collectPendingPatchInfo(repoDir);
+    expect(releaseRes.shouldRelease).toBe(true);
+    expect(releaseRes.commits.map((c) => c.subject)).toEqual(['feat(pkg): add new package export']);
+  });
 });
 
 const ZIP_AVAILABLE = !spawnSync('zip', ['-v'], { stdio: 'ignore' }).error;

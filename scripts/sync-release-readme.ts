@@ -120,6 +120,22 @@ export function parseChangelogReleases(changelogMarkdown: string): ChangelogRele
   return releases;
 }
 
+export function sanitizeReleaseText(text: string, preserveNewlines = false): string {
+  const withoutComments = String(text ?? '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<!--|-->/g, '');
+  if (preserveNewlines) {
+    return withoutComments
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+  return withoutComments
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 /**
  * Renders the Markdown block placed inside `<!-- RELEASE_HISTORY:START --> ... <!-- RELEASE_HISTORY:END -->`.
  */
@@ -144,19 +160,27 @@ export function renderReadmeReleaseHistory(
     const heading = `### [${tag}](${repoUrl}/releases/tag/${tag}) ${badge}`.trim();
     const localizedBullets =
       locale === 'zh-CN' ? ZH_BULLET_TRANSLATIONS[rel.version] : undefined;
-    const activeBullets =
+    const activeBullets = (
       localizedBullets ??
       (locale === 'zh-CN'
         ? rel.bullets.map((b) => b.replace(/^Automated patch release:\s*/i, '自动补丁发版：'))
-        : rel.bullets);
+        : rel.bullets)
+    )
+      .map((b) => sanitizeReleaseText(b))
+      .filter((b) => b.length > 0);
+    const sanitizedBody = sanitizeReleaseText(rel.body, true);
     const items =
       activeBullets.length > 0
         ? activeBullets.map((b) => `- ${b}`).join('\n')
-        : rel.body || (locale === 'zh-CN' ? '- 常规维护与质量门禁更新。' : '- Maintenance update.');
+        : sanitizedBody || (locale === 'zh-CN' ? '- 常规维护与质量门禁更新。' : '- Maintenance update.');
     blocks.push(`${heading}\n\n${items}`);
   });
 
   return blocks.join('\n\n');
+}
+
+function countMarkerOccurrences(content: string, marker: string): number {
+  return content.split(marker).length - 1;
 }
 
 function replaceBetweenMarkers(
@@ -164,11 +188,13 @@ function replaceBetweenMarkers(
   replacementBody: string,
   fileLabel: string,
 ): string {
+  const startCount = countMarkerOccurrences(content, RELEASE_HISTORY_START);
+  const endCount = countMarkerOccurrences(content, RELEASE_HISTORY_END);
   const startIdx = content.indexOf(RELEASE_HISTORY_START);
   const endIdx = content.indexOf(RELEASE_HISTORY_END);
-  if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) {
+  if (startCount !== 1 || endCount !== 1 || startIdx === -1 || endIdx === -1 || endIdx < startIdx) {
     throw new Error(
-      `Missing ${RELEASE_HISTORY_START} ... ${RELEASE_HISTORY_END} markers in ${fileLabel}`,
+      `Expected exactly 1 ${RELEASE_HISTORY_START} ... ${RELEASE_HISTORY_END} marker pair in ${fileLabel} (found start=${startCount}, end=${endCount})`,
     );
   }
   const before = content.slice(0, startIdx + RELEASE_HISTORY_START.length);
@@ -257,12 +283,21 @@ export function generateReleaseNotes(
 
   const changelogRaw = readFileSync(resolve(rootDir, 'CHANGELOG.md'), 'utf8');
   const releases = parseChangelogReleases(changelogRaw);
-  const matching = releases.find((r) => r.version === version) ?? releases[0];
+  const matching = targetVersion
+    ? releases.find((r) => r.version === version)
+    : releases[0];
+  if (targetVersion && !matching) {
+    throw new Error(`Version v${version} not found in CHANGELOG.md`);
+  }
 
+  const sanitizedBullets = matching
+    ? matching.bullets.map((b) => sanitizeReleaseText(b)).filter((b) => b.length > 0)
+    : [];
+  const sanitizedBody = matching ? sanitizeReleaseText(matching.body, true) : '';
   const iterationBody = matching
-    ? matching.bullets.length > 0
-      ? matching.bullets.map((b) => `- ${b}`).join('\n')
-      : matching.body
+    ? sanitizedBullets.length > 0
+      ? sanitizedBullets.map((b) => `- ${b}`).join('\n')
+      : sanitizedBody || `- Release ${tag} of ${pkg.name}.`
     : `- Release ${tag} of ${pkg.name}.`;
 
   return [
