@@ -106,7 +106,13 @@ jobs:
       - name: Checkout (no persisted credentials, no dependency install)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
 
       - name: Download updated baseline
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -134,26 +140,109 @@ jobs:
             commit -q -m "chore(upstream): sync Antigravity App baseline (${LATEST_HEADING})"
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Push sync branch
+      - name: Look up open Upstream Sync PR & labels
+        id: lookup_pr
+        if: steps.commit.outputs.changed == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          script: |
+            const syncBranch = 'chore/upstream-antigravity-sync';
+            const openPrs = await github.rest.pulls.list({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              head: `${context.repo.owner}:${syncBranch}`,
+              base: 'main',
+            });
+            if (openPrs.data.length > 0) {
+              const pr = openPrs.data[0];
+              core.setOutput('pr_number', String(pr.number));
+              core.setOutput('pr_url', pr.html_url);
+              core.setOutput('pr_labels_json', JSON.stringify((pr.labels || []).map((l) => l.name)));
+            } else {
+              core.setOutput('pr_number', '');
+              core.setOutput('pr_url', '');
+              core.setOutput('pr_labels_json', '[]');
+            }
+
+      - name: Guard and push sync branch
+        id: push_guard
         if: steps.commit.outputs.changed == 'true'
         env:
           PUSH_TOKEN: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
-        run: git push --force "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/chore/upstream-antigravity-sync
+          PR_LABELS_JSON: ${{ steps.lookup_pr.outputs.pr_labels_json }}
+        run: |
+          set -euo pipefail
+          RES="$(node .github/scripts/bot-branch-guard.mjs \
+            --branch "chore/upstream-antigravity-sync" \
+            --base-ref "HEAD~1" \
+            --remote-url "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            --pr-labels-json "$PR_LABELS_JSON" \
+            --push)"
+          echo "$RES"
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const data = JSON.parse(process.argv[1]);
+            const outFile = process.env.GITHUB_OUTPUT;
+            const writeOutput = (key, val) => {
+              const delim = "EOF_" + crypto.randomBytes(12).toString("hex");
+              fs.appendFileSync(outFile, key + "<<" + delim + "\n" + String(val) + "\n" + delim + "\n");
+            };
+            writeOutput("push_action", data.action);
+            writeOutput("push_reason", data.reason);
+            writeOutput("non_bot_json", JSON.stringify(data.nonBotCommits || []));
+          ' "$RES"
 
       - name: Open or update automated Upstream Sync PR & Tracking Issue
+        if: steps.commit.outputs.changed == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           LATEST_HEADING: ${{ needs.check-upstream.outputs.latest }}
           ADDED_ENTRIES_JSON: ${{ needs.check-upstream.outputs.added_entries }}
           ADDED_HOST_VARS_JSON: ${{ needs.check-upstream.outputs.added_host_vars }}
           HAS_AUTO_PR_TOKEN: ${{ secrets.AUTO_PR_TOKEN != '' }}
+          PUSH_ACTION: ${{ steps.push_guard.outputs.push_action }}
+          PUSH_REASON: ${{ steps.push_guard.outputs.push_reason }}
+          NON_BOT_JSON: ${{ steps.push_guard.outputs.non_bot_json }}
+          EXISTING_PR_NUMBER: ${{ steps.lookup_pr.outputs.pr_number }}
         with:
           github-token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
           script: |
+            const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
             const latest = process.env.LATEST_HEADING || 'unknown';
             const addedEntries = JSON.parse(process.env.ADDED_ENTRIES_JSON || '[]');
             const addedHostVars = JSON.parse(process.env.ADDED_HOST_VARS_JSON || '[]');
             const syncBranch = 'chore/upstream-antigravity-sync';
+
+            if (process.env.PUSH_ACTION !== 'push') {
+              const existingNum = Number(process.env.EXISTING_PR_NUMBER || 0);
+              if (process.env.PUSH_REASON === 'non_bot_commits' && existingNum > 0) {
+                const { formatBotSkipComment } = await import(
+                  pathToFileURL(path.resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/bot-branch-guard.mjs')).href
+                );
+                const nonBotCommits = JSON.parse(process.env.NON_BOT_JSON || '[]');
+                const commentBody = formatBotSkipComment({ branch: syncBranch, nonBotCommits });
+                const marker = commentBody.split('\n')[0];
+                const { data: comments } = await github.rest.issues.listComments({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existingNum,
+                  per_page: 50,
+                });
+                if (!comments.some((c) => typeof c.body === 'string' && c.body.includes(marker))) {
+                  await github.rest.issues.createComment({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: existingNum,
+                    body: commentBody,
+                  });
+                }
+              }
+              return;
+            }
 
             const prTitle = `chore(upstream): sync Antigravity App baseline (${latest})`.slice(0, 256);
             const issueTitle = `[Upstream Sync] Antigravity App update detected: ${latest}`.slice(0, 256);
@@ -183,6 +272,7 @@ jobs:
             });
 
             let prUrl = '';
+            let prNumber = 0;
             if (openPrs.data.length > 0) {
               const pr = openPrs.data[0];
               await github.rest.pulls.update({
@@ -193,6 +283,7 @@ jobs:
                 body,
               });
               prUrl = pr.html_url;
+              prNumber = pr.number;
             } else {
               const createdPr = await github.rest.pulls.create({
                 owner: context.repo.owner,
@@ -209,6 +300,7 @@ jobs:
                 labels: ['upstream-sync'],
               });
               prUrl = createdPr.data.html_url;
+              prNumber = createdPr.data.number;
             }
 
             if (process.env.HAS_AUTO_PR_TOKEN !== 'true') {
@@ -217,6 +309,13 @@ jobs:
                 repo: context.repo.repo,
                 workflow_id: 'ci.yml',
                 ref: syncBranch,
+              });
+              await github.rest.actions.createWorkflowDispatch({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                workflow_id: 'pr-title.yml',
+                ref: syncBranch,
+                inputs: { pr_number: String(prNumber) },
               });
             }
 
@@ -308,3 +407,45 @@ jobs:
                 state_reason: 'completed',
               });
             }
+
+  notify-failure:
+    name: Open or Update Workflow Failure Alert
+    needs: [check-upstream, open-sync-pr, close-converged]
+    if: ${{ always() && (needs.check-upstream.result == 'failure' || needs.open-sync-pr.result == 'failure' || needs.close-converged.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout alert helper (no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/workflow-failure-alert.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Create or update workflow failure alert issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+            const { upsertFailureAlert } = await import(
+              pathToFileURL(path.resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/workflow-failure-alert.mjs')).href
+            );
+            const needsMap = JSON.parse(process.env.NEEDS_JSON || '{}');
+            const failedJobs = Object.entries(needsMap)
+              .filter(([, job]) => job && job.result === 'failure')
+              .map(([name]) => name);
+            await upsertFailureAlert({
+              github,
+              context,
+              workflowName: process.env.WORKFLOW_NAME || 'Upstream Antigravity App Sync',
+              failedJobs,
+            });

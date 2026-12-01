@@ -5,15 +5,16 @@ on:
   schedule:
     - cron: '0 0 * * *'
 
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
 
 jobs:
   close-stale-feedback:
     name: Close PRs labeled "feedback left" after 7 days of inactivity
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Sweep inactive feedback PRs
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -49,3 +50,45 @@ jobs:
                 state: 'closed',
               });
             }
+
+  notify-failure:
+    name: Open or Update Workflow Failure Alert
+    needs: [close-stale-feedback]
+    if: ${{ always() && needs.close-stale-feedback.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout alert helper (no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/workflow-failure-alert.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Create or update workflow failure alert issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+            const { upsertFailureAlert } = await import(
+              pathToFileURL(path.resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/workflow-failure-alert.mjs')).href
+            );
+            const needsMap = JSON.parse(process.env.NEEDS_JSON || '{}');
+            const failedJobs = Object.entries(needsMap)
+              .filter(([, job]) => job && job.result === 'failure')
+              .map(([name]) => name);
+            await upsertFailureAlert({
+              github,
+              context,
+              workflowName: process.env.WORKFLOW_NAME || 'Close Stale Feedback PRs',
+              failedJobs,
+            });

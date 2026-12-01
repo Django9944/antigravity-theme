@@ -5,15 +5,16 @@ on:
   schedule:
     - cron: '0 0 1 * *'
 
-permissions:
-  contents: read
-  issues: write
+permissions: {}
 
 jobs:
   link_checker:
     name: Check Markdown links and maintain single rolling report issue
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
     env:
       REPORT_FILE: links-report.md
     steps:
@@ -71,3 +72,45 @@ jobs:
         uses: peter-evans/close-issue@05dff7ca07116e5707cfb3a3cd4af7bb5e43524c # v3.0.2
         with:
           issue-number: ${{ steps.last_issue.outputs.issue_number }}
+
+  notify-failure:
+    name: Open or Update Workflow Failure Alert
+    needs: [link_checker]
+    if: ${{ always() && needs.link_checker.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout alert helper (no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/workflow-failure-alert.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Create or update workflow failure alert issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+            const { upsertFailureAlert } = await import(
+              pathToFileURL(path.resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/workflow-failure-alert.mjs')).href
+            );
+            const needsMap = JSON.parse(process.env.NEEDS_JSON || '{}');
+            const failedJobs = Object.entries(needsMap)
+              .filter(([, job]) => job && job.result === 'failure')
+              .map(([name]) => name);
+            await upsertFailureAlert({
+              github,
+              context,
+              workflowName: process.env.WORKFLOW_NAME || 'Links Checker',
+              failedJobs,
+            });
