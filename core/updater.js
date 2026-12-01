@@ -1,7 +1,8 @@
 #!/usr/bin/env node
+// @ts-check
 'use strict';
 
-process.noAsar = true;
+/** @type {NodeJS.Process & { noAsar?: boolean }} */ (process).noAsar = true;
 
 const fs = require('fs');
 const path = require('path');
@@ -800,6 +801,12 @@ function renameWithRetrySync(fromPath, toPath) {
     throw lastErr;
 }
 
+/**
+ * @param {string} stagingDir
+ * @param {string} repoDir
+ * @param {string[]} [themeDirs]
+ * @param {{ platform?: string, onBeforeCommitFile?: (targetPath: string) => void }} [options]
+ */
 function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform, onBeforeCommitFile } = {}) {
     assertSafeStagingTree(stagingDir);
     const allowlist = getPlatformAllowlist(platform, { allowDefaultOnLinux: true });
