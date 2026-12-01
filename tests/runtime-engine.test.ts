@@ -101,7 +101,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(varsEl!.nextElementSibling).toBe(baseEl);
     expect(baseEl!.nextElementSibling).toBe(darkEl);
     expect(baseEl!.textContent!.length).toBeGreaterThan(50_000);
-    expect(darkEl!.textContent!.length).toBeGreaterThan(10_000);
+    expect(darkEl!.textContent).toBe('');
     expect(baseEl!.disabled).toBe(false);
     expect(baseEl!.media).toBe('all');
     expect(darkEl!.disabled).toBe(true);
@@ -166,6 +166,8 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(win.document.documentElement.getAttribute('data-ag-color-scheme')).toBe('dark');
     expect(darkEl!.disabled).toBe(false);
     expect(darkEl!.media).toBe('all');
+    expect(darkEl!.textContent!.length).toBeGreaterThan(10_000);
+    expect(darkTextWrites).toBe(1);
 
     win.document.documentElement.classList.remove('dark');
     await flushMicrotasks();
@@ -173,8 +175,56 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(darkEl!.disabled).toBe(true);
     expect(darkEl!.media).toBe('not all');
 
+    win.document.documentElement.classList.add('dark');
+    await flushMicrotasks();
+    expect(darkEl!.disabled).toBe(false);
+
     expect(baseTextWrites).toBe(0);
-    expect(darkTextWrites).toBe(0);
+    expect(darkTextWrites).toBe(1);
+  });
+
+  it('fills base stylesheet lazily on first custom theme and dark stylesheet lazily on first dark entry (Task 30)', async () => {
+    const win = createWindow((w) => {
+      w.localStorage.setItem('antigravity_selected_theme', 'stock');
+      w.document.body.innerHTML =
+        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+    });
+
+    win.eval(RUNTIME_JS);
+
+    const varsEl = win.document.getElementById('antigravity-theme-vars') as {
+      textContent: string | null;
+      disabled: boolean;
+    } | null;
+    const baseEl = win.document.getElementById('antigravity-theme-base') as {
+      textContent: string | null;
+      disabled: boolean;
+    } | null;
+    const darkEl = win.document.getElementById('antigravity-theme-dark') as {
+      textContent: string | null;
+      disabled: boolean;
+    } | null;
+    expect(varsEl).not.toBeNull();
+    expect(baseEl).not.toBeNull();
+    expect(darkEl).not.toBeNull();
+    expect(baseEl!.textContent).toBe('');
+    expect(darkEl!.textContent).toBe('');
+    expect(baseEl!.disabled).toBe(true);
+    expect(darkEl!.disabled).toBe(true);
+
+    const orbitalItem = win.document.querySelector(
+      '.antigravity-theme-item[data-theme-id="orbital"]',
+    ) as { click(): void } | null;
+    orbitalItem!.click();
+    expect(baseEl!.textContent!.length).toBeGreaterThan(50_000);
+    expect(baseEl!.disabled).toBe(false);
+    expect(darkEl!.textContent).toBe('');
+    expect(darkEl!.disabled).toBe(true);
+
+    win.document.documentElement.classList.add('dark');
+    await flushMicrotasks();
+    expect(darkEl!.textContent!.length).toBeGreaterThan(10_000);
+    expect(darkEl!.disabled).toBe(false);
   });
 
   it('coalesces streaming DOM mutations to 1 rAF with 0 getBoundingClientRect calls and ignores .xterm (F1)', async () => {
