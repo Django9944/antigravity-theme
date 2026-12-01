@@ -819,6 +819,35 @@ try {
         r = runPatcher(['doctor', safeAsar, '--json']);
         assert.equal(r.status, 0, r.stderr);
         assert.equal(JSON.parse(r.stdout).fuses.plistHeaderMatch, false);
+
+        // RunAsNode (fuse 0) reporting in doctor --json and text output
+        const buildFuseApp = (name, runAsNodeByte) => {
+            const appDir = path.join(tmpDir, name);
+            const resDir = path.join(appDir, 'Contents', 'Resources');
+            const fwDir = path.join(appDir, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A');
+            fs.mkdirSync(resDir, { recursive: true });
+            fs.mkdirSync(fwDir, { recursive: true });
+            const asarPath = path.join(resDir, 'app.asar');
+            fs.writeFileSync(asarPath, stockBuf);
+            const sentinel = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii');
+            const wire = Buffer.concat([sentinel, Buffer.from([1, 9]), Buffer.from(`${runAsNodeByte}01100011`, 'ascii')]);
+            fs.writeFileSync(path.join(fwDir, 'Electron Framework'), wire);
+            return asarPath;
+        };
+        const rnOn = buildFuseApp('FuseRunAsNodeOn.app', '1');
+        const rnOff = buildFuseApp('FuseRunAsNodeOff.app', '0');
+        let rOn = runPatcher(['doctor', rnOn, '--json']);
+        assert.equal(rOn.status, 0, rOn.stderr);
+        assert.equal(JSON.parse(rOn.stdout).fuses.runAsNodeEnabled, true);
+        let rOnTxt = runPatcher(['doctor', rnOn]);
+        assert.equal(rOnTxt.status, 0, rOnTxt.stderr);
+        assert.match(rOnTxt.stdout, /Fuse RunAsNode\s+:\s+Enabled/);
+        let rOff = runPatcher(['doctor', rnOff, '--json']);
+        assert.equal(rOff.status, 0, rOff.stderr);
+        assert.equal(JSON.parse(rOff.stdout).fuses.runAsNodeEnabled, false);
+        let rOffTxt = runPatcher(['doctor', rnOff]);
+        assert.equal(rOffTxt.status, 0, rOffTxt.stderr);
+        assert.match(rOffTxt.stdout, /Fuse RunAsNode\s+:\s+Disabled/);
     });
 
     test('Multi-block (>4MB) utils.js integrity calculation and round-trip', () => {
@@ -1158,7 +1187,223 @@ try {
         });
     }
 
+    if (process.platform === 'win32') {
+        test('Windows install.ps1 verifies AGT_NODE_OK probe token, enforces timeout, and skips probing in non-engine modes (INS-02)', () => {
+            const psExe = 'powershell.exe';
+            const probeDir = path.join(tmpDir, 'WinProbeSandbox');
+            const appDir = path.join(probeDir, 'FakeApp');
+            const resDir = path.join(appDir, 'resources');
+            fs.mkdirSync(resDir, { recursive: true });
+            fs.writeFileSync(path.join(resDir, 'app.asar'), createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n'));
+
+            const silentCmd = path.join(probeDir, 'silent-node.cmd');
+            fs.writeFileSync(silentCmd, '@echo off\r\nexit /b 0\r\n', 'utf8');
+
+            const ps1Path = path.join(ROOT, 'install.ps1');
+            const ps1Text = fs.readFileSync(ps1Path, 'utf8');
+            const region = ps1Text.match(/#region RuntimeProbeHelpers\r?\n([\s\S]*?)\r?\n#endregion RuntimeProbeHelpers/);
+            assert.ok(region, 'install.ps1 must keep the self-contained RuntimeProbeHelpers region');
+
+            const probeHarness = path.join(probeDir, 'probe-harness.ps1');
+            fs.writeFileSync(
+                probeHarness,
+                [
+                    '$ErrorActionPreference = "Stop"',
+                    region[1],
+                    '$sw = [System.Diagnostics.Stopwatch]::StartNew()',
+                    `$slow = Invoke-ProcessCaptured -FilePath '${psExe}' -Arguments @("-NoProfile", "-Command", "Start-Sleep -Seconds 30") -TimeoutMs 1000`,
+                    '$sw.Stop()',
+                    'if (-not $slow.TimedOut) { throw "Expected timeout" }',
+                    'if ($sw.ElapsedMilliseconds -ge 8000) { throw "Timeout took too long: $($sw.ElapsedMilliseconds)" }',
+                    `$realOk = Test-JsRuntimeBinary -FilePath '${process.execPath.replace(/'/g, "''")}' -Environment @{ 'ELECTRON_NO_ASAR' = '1' } -TimeoutMs 5000`,
+                    'if (-not $realOk) { throw "Expected real node to pass AGT_NODE_OK probe" }',
+                    `$silentFail = Test-JsRuntimeBinary -FilePath '${silentCmd.replace(/'/g, "''")}' -Environment @{} -TimeoutMs 3000`,
+                    'if ($silentFail) { throw "Expected exit-0 script without AGT_NODE_OK to fail probe" }',
+                    'Write-Output "WIN_PROBE_OK"'
+                ].join('\r\n'),
+                'utf8'
+            );
+            const hr = spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', probeHarness], { encoding: 'utf8' });
+            assert.equal(hr.status, 0, `Windows probe harness failed:\n${hr.stdout}\n${hr.stderr}`);
+            assert.ok(hr.stdout.includes('WIN_PROBE_OK'));
+
+            // Non-engine mode (-DisableAutoHeal) must succeed even with no node on PATH
+            const sys32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+            const psDir = path.join(sys32, 'WindowsPowerShell', 'v1.0');
+            const noNodeEnv = { ...process.env };
+            for (const key of Object.keys(noNodeEnv)) {
+                if (key.toLowerCase() === 'path') delete noNodeEnv[key];
+            }
+            noNodeEnv.Path = `${sys32};${psDir}`;
+            const disRes = spawnSync(
+                path.join(psDir, 'powershell.exe'),
+                ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path, '-AppPath', appDir, '-DisableAutoHeal', '-NonInteractive'],
+                { encoding: 'utf8', env: noNodeEnv }
+            );
+            assert.equal(disRes.error, undefined, `Windows -DisableAutoHeal spawn error: ${disRes.error?.message}`);
+            assert.equal(disRes.status, 0, `Windows -DisableAutoHeal without node failed:\n${disRes.stdout}\n${disRes.stderr}`);
+        });
+    }
+
     if (process.platform === 'darwin' || process.platform === 'linux') {
+        test('Unix install.sh probes runtime with AGT_NODE_OK + timeout, skips probes for non-engine modes, and parses updater --format env in one shot (INS-02, INS-07)', () => {
+            const updater = require(UPDATER);
+            assert.equal(typeof updater.formatEnvLines, 'function', 'updater must export formatEnvLines');
+            const envText = updater.formatEnvLines({
+                REPO: 'Django9944/antigravity-theme',
+                HAS_UPDATE: true,
+                SUMMARY_LINE: ['line 1', 'line\n2']
+            });
+            assert.ok(envText.includes('REPO=Django9944/antigravity-theme\n'));
+            assert.ok(envText.includes('HAS_UPDATE=1\n'));
+            assert.ok(envText.includes('SUMMARY_LINE=line 2\n'));
+
+            const probeBox = path.join(tmpDir, 'UnixProbeBox');
+            const fakeApp = path.join(probeBox, 'SleepApp.app');
+            const fakeMac = path.join(fakeApp, 'Contents', 'MacOS');
+            const fakeRes = path.join(fakeApp, 'Contents', 'Resources');
+            const fakeUserData = path.join(probeBox, 'UserData');
+            const fakeHome = path.join(probeBox, 'Home');
+            const badNodeDir = path.join(probeBox, 'bad-node');
+            const realNodeDir = path.join(probeBox, 'real-node');
+            fs.mkdirSync(fakeMac, { recursive: true });
+            fs.mkdirSync(fakeRes, { recursive: true });
+            fs.mkdirSync(fakeUserData, { recursive: true });
+            fs.mkdirSync(fakeHome, { recursive: true });
+            fs.mkdirSync(badNodeDir, { recursive: true });
+            fs.mkdirSync(realNodeDir, { recursive: true });
+            fs.writeFileSync(path.join(fakeRes, 'app.asar'), createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n'));
+
+            // Fake Antigravity binary ignores ELECTRON_RUN_AS_NODE and sleeps 60s
+            const sleepBin = path.join(fakeMac, 'Antigravity');
+            fs.writeFileSync(sleepBin, '#!/bin/sh\nsleep 60\n', { mode: 0o755 });
+            // First node on PATH exits 0 without emitting AGT_NODE_OK
+            fs.writeFileSync(path.join(badNodeDir, 'node'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+            // Second node on PATH wraps real Node.js
+            fs.writeFileSync(path.join(realNodeDir, 'node'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+
+            const probeEnv = {
+                ...process.env,
+                HOME: fakeHome,
+                AG_USER_DATA_DIR: fakeUserData,
+                AG_LAUNCHCTL_BIN: writeLaunchctlStub(path.join(probeBox, 'launchctl')).stubPath,
+                AG_PROBE_TIMEOUT_SEC: '1',
+                PATH: `${badNodeDir}:${realNodeDir}:/usr/bin:/bin`
+            };
+
+            const t0 = Date.now();
+            const docRes = spawnSync(
+                'bash',
+                [path.join(ROOT, 'install.sh'), '--doctor', '--app-path', fakeApp, '--non-interactive'],
+                { encoding: 'utf8', env: probeEnv, timeout: 15000 }
+            );
+            const elapsedMs = Date.now() - t0;
+            assert.equal(docRes.status, 0, `doctor failed:\n${docRes.stdout}\n${docRes.stderr}`);
+            assert.ok(elapsedMs < 8000, `probe must time out quickly instead of sleeping 60s (took ${elapsedMs}ms)`);
+            assert.match(docRes.stdout, /Runtime:\s+.*real-node\/node/, 'must skip silent fake node and fall back to real-node');
+
+            // Non-engine mode (--disable-auto-heal) must not probe the sleeping binary even with a 60s timeout
+            const noProbeEnv = {
+                ...probeEnv,
+                AG_PROBE_TIMEOUT_SEC: '60',
+                PATH: `${badNodeDir}:/usr/bin:/bin`
+            };
+            const t1 = Date.now();
+            const disRes = spawnSync(
+                'bash',
+                [path.join(ROOT, 'install.sh'), '--disable-auto-heal', '--app-path', fakeApp, '--non-interactive'],
+                { encoding: 'utf8', env: noProbeEnv, timeout: 15000 }
+            );
+            const disElapsed = Date.now() - t1;
+            assert.equal(disRes.status, 0, `disable-auto-heal failed:\n${disRes.stdout}\n${disRes.stderr}`);
+            assert.ok(disElapsed < 3000, `non-engine mode must skip runtime probe (took ${disElapsed}ms)`);
+
+            // --update parses updater output in one runtime invocation per command (check + download), no extra -e JSON.parse spawns
+            const updPkg = path.join(probeBox, 'upd-pkg');
+            const updCore = path.join(updPkg, 'core');
+            const updRuntime = path.join(updPkg, 'dist', 'runtime');
+            const updStage = path.join(probeBox, 'upd-stage');
+            const updStageRuntime = path.join(updStage, 'dist', 'runtime');
+            fs.mkdirSync(updCore, { recursive: true });
+            fs.mkdirSync(updRuntime, { recursive: true });
+            fs.mkdirSync(updStageRuntime, { recursive: true });
+            fs.copyFileSync(path.join(ROOT, 'install.sh'), path.join(updPkg, 'install.sh'));
+            fs.copyFileSync(path.join(ROOT, 'core', 'asar-patcher.js'), path.join(updCore, 'asar-patcher.js'));
+            fs.copyFileSync(path.join(ROOT, 'core', 'package.json'), path.join(updCore, 'package.json'));
+            fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.css'), path.join(updRuntime, 'current.css'));
+            fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.js'), path.join(updRuntime, 'current.js'));
+            fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.css'), path.join(updStageRuntime, 'current.css'));
+            fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.js'), path.join(updStageRuntime, 'current.js'));
+            const manifestObj = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+            fs.writeFileSync(path.join(updPkg, 'manifest.json'), JSON.stringify({ ...manifestObj, version: 'v0.2.7' }, null, 2));
+            fs.writeFileSync(path.join(updStage, 'manifest.json'), JSON.stringify({ ...manifestObj, version: 'v0.2.8' }, null, 2));
+
+            // Inject the fake patched app.asar so --update takes the hot-update path
+            const patchRes = runPatcher(['inject', path.join(fakeRes, 'app.asar'), path.join(fakeRes, 'app.patched.asar')]);
+            assert.equal(patchRes.status, 0);
+            fs.copyFileSync(path.join(fakeRes, 'app.patched.asar'), path.join(fakeRes, 'app.asar'));
+
+            // Stub core/updater.js using the real formatEnvLines helper so --format env is exercised end-to-end
+            fs.writeFileSync(
+                path.join(updCore, 'updater.js'),
+                [
+                    `'use strict';`,
+                    `const realUpdater = require(${JSON.stringify(UPDATER)});`,
+                    `const args = process.argv.slice(2);`,
+                    `const cmd = args[0];`,
+                    `if (!args.includes('--format') && cmd !== 'apply') { console.error('expected --format env'); process.exit(9); }`,
+                    `if (cmd === 'check') {`,
+                    `  process.stdout.write(realUpdater.formatEnvLines({`,
+                    `    REPO: 'Django9944/antigravity-theme',`,
+                    `    CURRENT_VERSION: 'v0.2.7',`,
+                    `    REMOTE_TAG: 'v0.2.8',`,
+                    `    HAS_UPDATE: true,`,
+                    `    PUBLISHED_AT: '2026-12-01',`,
+                    `    HTML_URL: 'https://github.com/Django9944/antigravity-theme/releases/tag/v0.2.8',`,
+                    `    SUMMARY_LINE: ['Signed update test']`,
+                    `  }));`,
+                    `} else if (cmd === 'download') {`,
+                    `  process.stdout.write(realUpdater.formatEnvLines({`,
+                    `    REMOTE_TAG: 'v0.2.8',`,
+                    `    OLD_VERSION: 'v0.2.7',`,
+                    `    NEW_VERSION: 'v0.2.8',`,
+                    `    OLD_HOOK_VERSION: ${JSON.stringify(manifestObj.hookVersion)},`,
+                    `    NEW_HOOK_VERSION: ${JSON.stringify(manifestObj.hookVersion)},`,
+                    `    HOOK_CHANGED: false,`,
+                    `    SIGNATURE_VERIFIED: true,`,
+                    `    SIGNING_KEY_ID: '2026-11',`,
+                    `    CHECKSUM_VERIFIED: true,`,
+                    `    STAGING_DIR: ${JSON.stringify(updStage)}`,
+                    `  }));`,
+                    `} else if (cmd === 'apply') {`,
+                    `  console.log('APPLY_OK');`,
+                    `} else { process.exit(1); }`
+                ].join('\n'),
+                'utf8'
+            );
+
+            // Count every node invocation (excluding the initial AGT_NODE_OK probe)
+            const countFile = path.join(probeBox, 'node-calls.log');
+            const countDir = path.join(probeBox, 'count-node');
+            fs.mkdirSync(countDir, { recursive: true });
+            fs.writeFileSync(
+                path.join(countDir, 'node'),
+                `#!/bin/sh\nif [ "\${1:-}" != "-e" ] || [ "\${2:-}" != "process.stdout.write('AGT_NODE_OK')" ]; then printf '%s\\n' "$*" >> "${countFile}"; fi\nexec "${process.execPath}" "$@"\n`,
+                { mode: 0o755 }
+            );
+            const updRes = spawnSync(
+                'bash',
+                [path.join(updPkg, 'install.sh'), '--update', '--app-path', fakeApp, '--non-interactive'],
+                {
+                    encoding: 'utf8',
+                    env: { ...probeEnv, PATH: `${countDir}:/usr/bin:/bin` }
+                }
+            );
+            assert.equal(updRes.status, 0, `install.sh --update failed:\n${updRes.stdout}\n${updRes.stderr}`);
+            const nodeCalls = fs.readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean);
+            assert.equal(nodeCalls.length, 4, `expected exactly 4 runtime calls (check, download, inspect, apply), got ${nodeCalls.length}:\n${nodeCalls.join('\n')}`);
+        });
+
         test('Unix install.sh end-to-end sandbox install -> doctor -> uninstall -> auto-heal', () => {
             const fakeApp = path.join(tmpDir, 'FakeAntigravity.app');
             const fakeRes = path.join(fakeApp, 'Contents', 'Resources');

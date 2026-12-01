@@ -210,6 +210,7 @@ function Resolve-PayloadFile([string]$FileName) {
     return $null
 }
 
+#region RuntimeProbeHelpers
 function Format-CmdArg([string]$Arg) {
     if ($null -eq $Arg) { return '""' }
     if ($Arg -notmatch '[\s"]') { return $Arg }
@@ -220,7 +221,8 @@ function Invoke-ProcessCaptured {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
         [Parameter(Mandatory = $true)][string[]]$Arguments,
-        [hashtable]$Environment = @{}
+        [hashtable]$Environment = @{},
+        [int]$TimeoutMs = 0
     )
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $FilePath
@@ -239,47 +241,87 @@ function Invoke-ProcessCaptured {
     [void]$proc.Start()
     $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
     $stderrTask = $proc.StandardError.ReadToEndAsync()
-    $proc.WaitForExit()
+    $timedOut = $false
+    if ($TimeoutMs -gt 0) {
+        if (-not $proc.WaitForExit($TimeoutMs)) {
+            $timedOut = $true
+            try { $proc.Kill() } catch { }
+            try { [void]$proc.WaitForExit(1000) } catch { }
+        }
+    } else {
+        $proc.WaitForExit()
+    }
+    $exitCode = if ($timedOut) { 5 } else { $proc.ExitCode }
+    $stdoutText = ''
+    $stderrText = ''
+    if (-not $timedOut) {
+        $stdoutText = $stdoutTask.GetAwaiter().GetResult().Trim()
+        $stderrText = $stderrTask.GetAwaiter().GetResult().Trim()
+    }
     return [PSCustomObject]@{
-        ExitCode = $proc.ExitCode
-        Stdout   = $stdoutTask.GetAwaiter().GetResult().Trim()
-        Stderr   = $stderrTask.GetAwaiter().GetResult().Trim()
+        ExitCode = $exitCode
+        Stdout   = $stdoutText
+        Stderr   = $stderrText
+        TimedOut = $timedOut
     }
 }
 
+function Test-JsRuntimeBinary {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [hashtable]$Environment = @{},
+        [int]$TimeoutMs = 0
+    )
+    if ($TimeoutMs -le 0) {
+        $envTimeout = 0
+        if ($env:AG_PROBE_TIMEOUT_MS -and [int]::TryParse($env:AG_PROBE_TIMEOUT_MS, [ref]$envTimeout) -and $envTimeout -gt 0) {
+            $TimeoutMs = $envTimeout
+        } else {
+            $TimeoutMs = 10000
+        }
+    }
+    try {
+        $probe = Invoke-ProcessCaptured -FilePath $FilePath -Arguments @('-e', "process.stdout.write('AGT_NODE_OK')") -Environment $Environment -TimeoutMs $TimeoutMs
+        return ((-not $probe.TimedOut) -and ($probe.ExitCode -eq 0) -and ($probe.Stdout -ceq 'AGT_NODE_OK'))
+    } catch {
+        return $false
+    }
+}
+#endregion RuntimeProbeHelpers
+
 function Try-SelectUpdaterRuntime {
     $candidates = @()
+    $skipDefaultElectron = $false
     if ($AppPath) {
         $cleanApp = $AppPath.Trim().Trim('"').TrimEnd('\', '/')
         if ($cleanApp) {
             $candidates += (Join-Path $cleanApp 'Antigravity.exe')
             $candidates += (Join-Path (Split-Path -Parent $cleanApp) 'Antigravity.exe')
+            if ($cleanApp.StartsWith([System.IO.Path]::GetTempPath().TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) {
+                $skipDefaultElectron = $true
+            }
         }
     }
-    if ($env:LOCALAPPDATA) {
+    if (-not $skipDefaultElectron -and $env:LOCALAPPDATA) {
         $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\Antigravity\Antigravity.exe')
     }
     foreach ($exe in $candidates) {
         if ($exe -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
-            try {
-                $probe = Invoke-ProcessCaptured -FilePath $exe -Arguments @('-e', 'process.exit(0)') -Environment @{
-                    'ELECTRON_RUN_AS_NODE' = '1'
-                    'ELECTRON_NO_ASAR'     = '1'
+            $envMap = @{ 'ELECTRON_RUN_AS_NODE' = '1'; 'ELECTRON_NO_ASAR' = '1' }
+            if (Test-JsRuntimeBinary -FilePath $exe -Environment $envMap) {
+                return [PSCustomObject]@{
+                    Binary = $exe
+                    Env    = $envMap
                 }
-                if ($probe.ExitCode -eq 0) {
-                    return [PSCustomObject]@{
-                        Binary = $exe
-                        Env    = @{ 'ELECTRON_RUN_AS_NODE' = '1'; 'ELECTRON_NO_ASAR' = '1' }
-                    }
-                }
-            } catch { }
+            }
         }
     }
-    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-    if ($nodeCmd -and $nodeCmd.Source) {
-        return [PSCustomObject]@{
-            Binary = $nodeCmd.Source
-            Env    = @{ 'ELECTRON_NO_ASAR' = '1' }
+    foreach ($cmd in @(Get-Command node -All -ErrorAction SilentlyContinue)) {
+        if ($cmd.Source -and (Test-JsRuntimeBinary -FilePath $cmd.Source -Environment @{ 'ELECTRON_NO_ASAR' = '1' })) {
+            return [PSCustomObject]@{
+                Binary = $cmd.Source
+                Env    = @{ 'ELECTRON_NO_ASAR' = '1' }
+            }
         }
     }
     return $null
@@ -298,19 +340,24 @@ if ($CheckUpdate) {
 
         $optRuntime = if (Test-Path -LiteralPath $UpdaterScript) { Try-SelectUpdaterRuntime } else { $null }
         if ($optRuntime) {
-            $chk = Invoke-ProcessCaptured -FilePath $optRuntime.Binary -Arguments @($UpdaterScript, 'check', '--platform', 'windows') -Environment $optRuntime.Env
+            $chk = Invoke-ProcessCaptured -FilePath $optRuntime.Binary -Arguments @($UpdaterScript, 'check', '--platform', 'windows', '--format', 'env') -Environment $optRuntime.Env
             if ($chk.ExitCode -eq 0 -and $chk.Stdout) {
-                try {
-                    $chkObj = $chk.Stdout | ConvertFrom-Json
-                    $remoteTag = [string]$chkObj.remoteTag
-                    if ($chkObj.publishedAt) { $publishedAt = [string]$chkObj.publishedAt }
-                    if ($chkObj.htmlUrl -and ([string]$chkObj.htmlUrl -match '^https://github\.com/')) {
-                        $htmlUrl = [string]$chkObj.htmlUrl
+                $summaryLines = @()
+                foreach ($line in ($chk.Stdout -split "`r?`n")) {
+                    $eq = $line.IndexOf('=')
+                    if ($eq -le 0) { continue }
+                    $k = $line.Substring(0, $eq)
+                    $v = $line.Substring($eq + 1)
+                    switch ($k) {
+                        'REMOTE_TAG'   { $remoteTag = $v }
+                        'PUBLISHED_AT' { if ($v) { $publishedAt = $v } }
+                        'HTML_URL'     { if ($v -and ($v -match '^https://github\.com/')) { $htmlUrl = $v } }
+                        'HAS_UPDATE'   { $hasUpdate = ($v -eq '1') }
+                        'SUMMARY_LINE' { if ($v) { $summaryLines += $v } }
                     }
-                    $hasUpdate = [bool]$chkObj.hasUpdate
-                    if ($chkObj.summary) { $summary = (@($chkObj.summary)) -join "`n" }
-                    $usedUpdater = $true
-                } catch { }
+                }
+                if ($summaryLines.Count -gt 0) { $summary = $summaryLines -join "`n" }
+                if ($remoteTag) { $usedUpdater = $true }
             }
         }
 
@@ -460,24 +507,22 @@ function Get-ClientResources {
 function Select-AsarRuntime([string]$ResourcesDir) {
     $appRoot = Split-Path -Parent $ResourcesDir
     $electronExe = Join-Path $appRoot 'Antigravity.exe'
-    if (Test-Path -LiteralPath $electronExe) {
-        $probe = Invoke-ProcessCaptured -FilePath $electronExe -Arguments @('-e', 'process.exit(0)') -Environment @{
-            'ELECTRON_RUN_AS_NODE' = '1'
-            'ELECTRON_NO_ASAR'     = '1'
-        }
-        if ($probe.ExitCode -eq 0) {
+    if (Test-Path -LiteralPath $electronExe -PathType Leaf) {
+        $envMap = @{ 'ELECTRON_RUN_AS_NODE' = '1'; 'ELECTRON_NO_ASAR' = '1' }
+        if (Test-JsRuntimeBinary -FilePath $electronExe -Environment $envMap) {
             return [PSCustomObject]@{
                 Binary = $electronExe
-                Env    = @{ 'ELECTRON_RUN_AS_NODE' = '1'; 'ELECTRON_NO_ASAR' = '1' }
+                Env    = $envMap
             }
         }
     }
 
-    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-    if ($nodeCmd -and $nodeCmd.Source) {
-        return [PSCustomObject]@{
-            Binary = $nodeCmd.Source
-            Env    = @{ 'ELECTRON_NO_ASAR' = '1' }
+    foreach ($cmd in @(Get-Command node -All -ErrorAction SilentlyContinue)) {
+        if ($cmd.Source -and (Test-JsRuntimeBinary -FilePath $cmd.Source -Environment @{ 'ELECTRON_NO_ASAR' = '1' })) {
+            return [PSCustomObject]@{
+                Binary = $cmd.Source
+                Env    = @{ 'ELECTRON_NO_ASAR' = '1' }
+            }
         }
     }
 
@@ -802,8 +847,6 @@ function Move-CleanAsarIntoPlace([string]$CleanTmp) {
 }
 Ok "已定位客户端：$ResDir"
 
-$Runtime = Select-AsarRuntime -ResourcesDir $ResDir
-
 # ---------- 停用宿主升级自动恢复 (-DisableAutoHeal) ----------
 if ($DisableAutoHeal) {
     if ($IsSandbox) {
@@ -823,6 +866,7 @@ if ($DisableAutoHeal) {
 
 # ---------- 只读诊断模式 (-Doctor) ----------
 if ($Doctor) {
+    $Runtime = Select-AsarRuntime -ResourcesDir $ResDir
     $appExe = Join-Path (Split-Path -Parent $ResDir) 'Antigravity.exe'
     $appVer = 'unknown'
     if (Test-Path -LiteralPath $appExe) {
@@ -866,6 +910,8 @@ if ($EnableAutoHeal) {
     Write-Host "    停用命令：powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -DisableAutoHeal" -ForegroundColor Gray
     exit 0
 }
+
+$Runtime = Select-AsarRuntime -ResourcesDir $ResDir
 
 # ---------- 静默自愈模式 (-AutoHeal) ----------
 if ($AutoHeal) {
@@ -924,53 +970,85 @@ if ($Update) {
         Die "缺少更新引擎 core\updater.js —— 请在完整的主题包目录内运行本脚本。"
     }
     Info "正在检查并拉取最新发行版 ($Repo)..."
-    $chk = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'check', '--platform', 'windows') -Environment $Runtime.Env
+    $chk = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'check', '--platform', 'windows', '--format', 'env') -Environment $Runtime.Env
     if ($chk.ExitCode -ne 0) {
         Die "检查更新失败：$($chk.Stderr)"
     }
-    $chkObj = $chk.Stdout | ConvertFrom-Json
-    if (-not $chkObj.hasUpdate) {
+    $chkRemoteTag = ''
+    $chkHasUpdate = $false
+    $chkSummaryLines = @()
+    foreach ($line in ($chk.Stdout -split "`r?`n")) {
+        $eq = $line.IndexOf('=')
+        if ($eq -le 0) { continue }
+        $k = $line.Substring(0, $eq)
+        $v = $line.Substring($eq + 1)
+        switch ($k) {
+            'REMOTE_TAG'   { $chkRemoteTag = $v }
+            'HAS_UPDATE'   { $chkHasUpdate = ($v -eq '1') }
+            'SUMMARY_LINE' { if ($v) { $chkSummaryLines += $v } }
+        }
+    }
+    if (-not $chkHasUpdate) {
         Ok "当前已是最新版本 ($CurrentVersion)，无需更新。"
         exit 0
     }
 
-    if ($chkObj.summary -and @($chkObj.summary).Count -gt 0) {
-        Write-Host "`n本次版本更新描述 ($($chkObj.remoteTag))：" -ForegroundColor Yellow
-        Write-Host ((@($chkObj.summary)) -join "`n") -ForegroundColor Gray
+    if ($chkSummaryLines.Count -gt 0) {
+        Write-Host "`n本次版本更新描述 ($chkRemoteTag)：" -ForegroundColor Yellow
+        Write-Host ($chkSummaryLines -join "`n") -ForegroundColor Gray
         Write-Host ""
     }
 
-    Info "发现新版本 $($chkObj.remoteTag)，正在下载并校验签名与 SHA256SUMS.txt..."
+    Info "发现新版本 $chkRemoteTag，正在下载并校验签名与 SHA256SUMS.txt..."
     $tmpUpdDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ag-theme-update-" + [System.Guid]::NewGuid().ToString('N').Substring(0, 8))
     try {
-        $dl = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'download', $tmpUpdDir, '--platform', 'windows') -Environment $Runtime.Env
+        $dl = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'download', $tmpUpdDir, '--platform', 'windows', '--format', 'env') -Environment $Runtime.Env
         if ($dl.ExitCode -ne 0) {
             Die "下载、Ed25519 签名或 SHA256 校验失败：$($dl.Stderr)"
         }
-        $dlObj = $dl.Stdout | ConvertFrom-Json
-        if ((-not $dlObj.signatureVerified) -or (-not $dlObj.checksumVerified)) {
+        $dlRemoteTag = ''
+        $dlStagingDir = ''
+        $dlHookChanged = $false
+        $dlSigOk = $false
+        $dlSigKeyId = ''
+        $dlChecksumOk = $false
+        foreach ($line in ($dl.Stdout -split "`r?`n")) {
+            $eq = $line.IndexOf('=')
+            if ($eq -le 0) { continue }
+            $k = $line.Substring(0, $eq)
+            $v = $line.Substring($eq + 1)
+            switch ($k) {
+                'REMOTE_TAG'         { $dlRemoteTag = $v }
+                'STAGING_DIR'        { $dlStagingDir = $v }
+                'HOOK_CHANGED'       { $dlHookChanged = ($v -eq '1') }
+                'SIGNATURE_VERIFIED' { $dlSigOk = ($v -eq '1') }
+                'SIGNING_KEY_ID'     { $dlSigKeyId = $v }
+                'CHECKSUM_VERIFIED'  { $dlChecksumOk = ($v -eq '1') }
+            }
+        }
+        if ((-not $dlSigOk) -or (-not $dlChecksumOk)) {
             Die "下载包未通过 Ed25519 签名或 SHA256SUMS.txt 完整性校验，已终止更新。"
         }
-        $sigKeyLabel = if ($dlObj.signingKeyId) { $dlObj.signingKeyId } else { 'unknown' }
+        $sigKeyLabel = if ($dlSigKeyId) { $dlSigKeyId } else { 'unknown' }
         Ok "Ed25519 签名 (key=$sigKeyLabel) 与 ZIP 完整性校验通过 (SHA256SUMS.txt)"
 
         $curStateRes = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
         $curState = if ($curStateRes.ExitCode -eq 0) { $curStateRes.Stdout } else { 'UNKNOWN' }
 
-        if ((-not $dlObj.hookChanged) -and ($curState -eq $ExpectedPatchState)) {
+        if ((-not $dlHookChanged) -and ($curState -eq $ExpectedPatchState)) {
             Info "Hook 无需变动，执行零中断热更新..."
-            $applyArgs = @($UpdaterScript, 'apply', '--platform', 'windows', [string]$dlObj.stagingDir, $ScriptDir) + $ThemeDirs
+            $applyArgs = @($UpdaterScript, 'apply', '--platform', 'windows', $dlStagingDir, $ScriptDir) + $ThemeDirs
             $ap = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments $applyArgs -Environment $Runtime.Env
             if ($ap.ExitCode -ne 0) {
                 Die "热更新文件同步失败：$($ap.Stderr)"
             }
             # The update lands next to this script first; syncing the engine makes auto-heal use it too.
             Update-EngineAndTasks
-            Ok "热更新完成：$CurrentVersion -> $($dlObj.remoteTag)！在 Antigravity 窗口按 Ctrl + R 即可秒级生效。"
+            Ok "热更新完成：$CurrentVersion -> $dlRemoteTag！在 Antigravity 窗口按 Ctrl + R 即可秒级生效。"
             exit 0
         } else {
-            Info "检测到需要重新注入 app.asar (hookChanged=$($dlObj.hookChanged), state=$curState)，正在同步文件并重新安装..."
-            $ap = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'apply', '--platform', 'windows', [string]$dlObj.stagingDir, $ScriptDir) -Environment $Runtime.Env
+            Info "检测到需要重新注入 app.asar (hookChanged=$dlHookChanged, state=$curState)，正在同步文件并重新安装..."
+            $ap = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'apply', '--platform', 'windows', $dlStagingDir, $ScriptDir) -Environment $Runtime.Env
             if ($ap.ExitCode -ne 0) {
                 Die "更新文件同步失败：$($ap.Stderr)"
             }

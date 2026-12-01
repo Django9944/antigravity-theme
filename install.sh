@@ -621,41 +621,102 @@ if [ "$AUTO_HEAL_RUN" -eq 1 ]; then
     trap autoheal_on_exit EXIT
 fi
 
+# ---------- 探测 JS 运行时 (必须输出 AGT_NODE_OK 且受超时保护) ----------
+probe_timeout_seconds() {
+    local t="${AG_PROBE_TIMEOUT_SEC:-10}"
+    if [[ $t =~ ^[1-9][0-9]*$ ]]; then
+        printf '%s\n' "$t"
+    else
+        printf '10\n'
+    fi
+}
+
+probe_js_binary() {
+    local bin="$1"
+    shift
+    [ -x "$bin" ] && [ ! -d "$bin" ] || return 1
+    local timeout_sec max_ticks out_file pid rc ticks out
+    timeout_sec="$(probe_timeout_seconds)"
+    max_ticks=$((timeout_sec * 10))
+    out_file="$(mktemp "${TMPDIR:-/tmp}/agt-probe.XXXXXX" 2>/dev/null)" || return 1
+    env "$@" "$bin" -e "process.stdout.write('AGT_NODE_OK')" </dev/null >"$out_file" 2>/dev/null &
+    pid=$!
+    ticks=0
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$ticks" -ge "$max_ticks" ]; then
+            kill -TERM "$pid" 2>/dev/null || true
+            sleep 0.1 2>/dev/null || true
+            kill -KILL "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            rm -f "$out_file"
+            return 5
+        fi
+        sleep 0.1 2>/dev/null || sleep 1
+        ticks=$((ticks + 1))
+    done
+    rc=0
+    wait "$pid" 2>/dev/null || rc=$?
+    out="$(cat "$out_file" 2>/dev/null || true)"
+    rm -f "$out_file"
+    [ "$rc" -eq 0 ] && [ "$out" = "AGT_NODE_OK" ]
+}
+
+collect_node_candidates() {
+    local old_ifs="$IFS" dir cand
+    local seen="|"
+    IFS=':'
+    for dir in ${PATH:-}; do
+        [ -n "$dir" ] || continue
+        cand="${dir%/}/node"
+        if [ -x "$cand" ] && [ ! -d "$cand" ] && [[ "$seen" != *"|${cand}|"* ]]; then
+            seen="${seen}${cand}|"
+            printf '%s\n' "$cand"
+        fi
+    done
+    IFS="$old_ifs"
+    for cand in "/opt/homebrew/bin/node" "/usr/local/bin/node"; do
+        if [ -x "$cand" ] && [ ! -d "$cand" ] && [[ "$seen" != *"|${cand}|"* ]]; then
+            seen="${seen}${cand}|"
+            printf '%s\n' "$cand"
+        fi
+    done
+}
+
 # ---------- 检查更新分支 ----------
 probe_optional_js_runtime() {
     OPT_NODE_BIN=""
     OPT_NODE_ENV=()
     local electron_candidates=()
+    local skip_default_electron=0
     if [ -n "$CUSTOM_APP_PATH" ]; then
         local cclean="${CUSTOM_APP_PATH%/}"
         electron_candidates+=("${cclean}/Contents/MacOS/Antigravity")
+        case "$cclean" in
+            /tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) skip_default_electron=1 ;;
+        esac
     fi
-    electron_candidates+=(
-        "/Applications/Antigravity.app/Contents/MacOS/Antigravity"
-        "${USER_HOME}/Applications/Antigravity.app/Contents/MacOS/Antigravity"
-    )
+    if [ "$skip_default_electron" -eq 0 ]; then
+        electron_candidates+=(
+            "/Applications/Antigravity.app/Contents/MacOS/Antigravity"
+            "${USER_HOME}/Applications/Antigravity.app/Contents/MacOS/Antigravity"
+        )
+    fi
+    local bin
     for bin in "${electron_candidates[@]}"; do
-        if [ -x "$bin" ]; then
-            if ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$bin" -e "process.exit(0)" >/dev/null 2>&1; then
-                OPT_NODE_BIN="$bin"
-                OPT_NODE_ENV=("ELECTRON_RUN_AS_NODE=1" "ELECTRON_NO_ASAR=1")
-                return 0
-            fi
+        if probe_js_binary "$bin" "ELECTRON_RUN_AS_NODE=1" "ELECTRON_NO_ASAR=1"; then
+            OPT_NODE_BIN="$bin"
+            OPT_NODE_ENV=("ELECTRON_RUN_AS_NODE=1" "ELECTRON_NO_ASAR=1")
+            return 0
         fi
     done
-    local sys_node=""
-    if command -v node >/dev/null 2>&1; then
-        sys_node="$(command -v node)"
-    elif [ -x "/opt/homebrew/bin/node" ]; then
-        sys_node="/opt/homebrew/bin/node"
-    elif [ -x "/usr/local/bin/node" ]; then
-        sys_node="/usr/local/bin/node"
-    fi
-    if [ -n "$sys_node" ]; then
-        OPT_NODE_BIN="$sys_node"
-        OPT_NODE_ENV=("ELECTRON_NO_ASAR=1")
-        return 0
-    fi
+    while IFS= read -r bin; do
+        [ -n "$bin" ] || continue
+        if probe_js_binary "$bin" "ELECTRON_NO_ASAR=1"; then
+            OPT_NODE_BIN="$bin"
+            OPT_NODE_ENV=("ELECTRON_NO_ASAR=1")
+            return 0
+        fi
+    done < <(collect_node_candidates)
     return 1
 }
 
@@ -668,17 +729,18 @@ if [ "$MODE" = "check-update" ]; then
     HAS_UPDATE=0
 
     if [ -f "$UPDATER_SCRIPT" ] && probe_optional_js_runtime; then
-        UPD_CHECK_JSON="$(env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" "$UPDATER_SCRIPT" check --platform macos 2>/dev/null || true)"
-        if [ -n "$UPD_CHECK_JSON" ]; then
-            PARSED_CHK="$(printf '%s' "$UPD_CHECK_JSON" | env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')||'{}'); console.log(JSON.stringify([d.remoteTag||'', d.publishedAt||'近期', d.htmlUrl||'', d.hasUpdate?'1':'0', (d.summary||[]).join('\n')]));" 2>/dev/null || true)"
-            if [ -n "$PARSED_CHK" ]; then
-                REMOTE_TAG="$(printf '%s' "$PARSED_CHK" | env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(a[0]);")"
-                PUBLISHED_AT="$(printf '%s' "$PARSED_CHK" | env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(a[1]);")"
-                HTML_URL="$(printf '%s' "$PARSED_CHK" | env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(a[2]);")"
-                HAS_UPDATE="$(printf '%s' "$PARSED_CHK" | env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(a[3]);")"
-                SUMMARY_TEXT="$(printf '%s' "$PARSED_CHK" | env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(a[4]);")"
-                [ -n "$HTML_URL" ] || HTML_URL="$RELEASES_URL"
-            fi
+        UPD_CHECK_ENV="$(env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" "$UPDATER_SCRIPT" check --platform macos --format env 2>/dev/null || true)"
+        if [ -n "$UPD_CHECK_ENV" ]; then
+            while IFS='=' read -r _k _v; do
+                case "$_k" in
+                    REMOTE_TAG) REMOTE_TAG="$_v" ;;
+                    PUBLISHED_AT) [ -n "$_v" ] && PUBLISHED_AT="$_v" ;;
+                    HTML_URL) [ -n "$_v" ] && HTML_URL="$_v" ;;
+                    HAS_UPDATE) [ "$_v" = "1" ] && HAS_UPDATE=1 || HAS_UPDATE=0 ;;
+                    SUMMARY_LINE) SUMMARY_TEXT="${SUMMARY_TEXT:+${SUMMARY_TEXT}$'\n'}${_v}" ;;
+                esac
+            done <<< "$UPD_CHECK_ENV"
+            [ -n "$HTML_URL" ] || HTML_URL="$RELEASES_URL"
         fi
     fi
 
@@ -820,34 +882,30 @@ NODE_ENV_ARGS=()
 
 select_asar_runtime() {
     if [ -f "$PATCHER_SCRIPT" ]; then
-        local electron_candidates=(
-            "${APP_PATH}/Contents/MacOS/Antigravity"
-            "/Applications/Antigravity.app/Contents/MacOS/Antigravity"
-            "${USER_HOME}/Applications/Antigravity.app/Contents/MacOS/Antigravity"
-        )
+        local electron_candidates=("${APP_PATH}/Contents/MacOS/Antigravity")
+        if ! is_sandbox_app_path; then
+            electron_candidates+=(
+                "/Applications/Antigravity.app/Contents/MacOS/Antigravity"
+                "${USER_HOME}/Applications/Antigravity.app/Contents/MacOS/Antigravity"
+            )
+        fi
+        local bin
         for bin in "${electron_candidates[@]}"; do
-            if [ -x "$bin" ]; then
-                if ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$bin" -e "process.exit(0)" >/dev/null 2>&1; then
-                    NODE_BIN="$bin"
-                    NODE_ENV_ARGS=("ELECTRON_RUN_AS_NODE=1" "ELECTRON_NO_ASAR=1")
-                    return 0
-                fi
+            if probe_js_binary "$bin" "ELECTRON_RUN_AS_NODE=1" "ELECTRON_NO_ASAR=1"; then
+                NODE_BIN="$bin"
+                NODE_ENV_ARGS=("ELECTRON_RUN_AS_NODE=1" "ELECTRON_NO_ASAR=1")
+                return 0
             fi
         done
 
-        if command -v node >/dev/null 2>&1; then
-            NODE_BIN="$(command -v node)"
-            NODE_ENV_ARGS=("ELECTRON_NO_ASAR=1")
-            return 0
-        elif [ -x "/opt/homebrew/bin/node" ]; then
-            NODE_BIN="/opt/homebrew/bin/node"
-            NODE_ENV_ARGS=("ELECTRON_NO_ASAR=1")
-            return 0
-        elif [ -x "/usr/local/bin/node" ]; then
-            NODE_BIN="/usr/local/bin/node"
-            NODE_ENV_ARGS=("ELECTRON_NO_ASAR=1")
-            return 0
-        fi
+        while IFS= read -r bin; do
+            [ -n "$bin" ] || continue
+            if probe_js_binary "$bin" "ELECTRON_NO_ASAR=1"; then
+                NODE_BIN="$bin"
+                NODE_ENV_ARGS=("ELECTRON_NO_ASAR=1")
+                return 0
+            fi
+        done < <(collect_node_candidates)
     fi
 
     if command -v python3 >/dev/null 2>&1; then
@@ -858,7 +916,10 @@ select_asar_runtime() {
     die "未找到可用的 Node.js 运行时或 Python 3，无法处理 app.asar。"
 }
 
-select_asar_runtime
+case "$MODE" in
+    disable-auto-heal|enable-auto-heal) ;;
+    *) select_asar_runtime ;;
+esac
 
 # ---------- 核心 ASAR 处理引擎 (统一调用 core/asar-patcher.js，Python 3 读取 manifest.json 兜底) ----------
 run_asar_engine() {
@@ -1045,6 +1106,7 @@ def read_fuse_wire_from_binary(bin_path):
                         return {
                             "fuseVersion": fuse_ver,
                             "fuseCount": fuse_cnt,
+                            "runAsNodeEnabled": read_flag(0),
                             "asarIntegrityValidationEnabled": read_flag(4),
                             "onlyLoadAppFromAsarEnabled": read_flag(5),
                         }
@@ -1103,6 +1165,7 @@ def inspect_host_fuses(target_path, buf_bytes, jlen):
         "binaryPath": bin_path,
         "fuseVersion": wire["fuseVersion"] if wire else None,
         "fuseCount": wire["fuseCount"] if wire else None,
+        "runAsNodeEnabled": wire["runAsNodeEnabled"] if wire else None,
         "asarIntegrityValidationEnabled": wire["asarIntegrityValidationEnabled"] if wire else None,
         "onlyLoadAppFromAsarEnabled": wire["onlyLoadAppFromAsarEnabled"] if wire else None,
         "actualHeaderSha256": actual_hdr_sha,
@@ -1233,6 +1296,8 @@ elif action == "doctor":
             "fuses": fuses,
         }, indent=2))
     else:
+        run_as_node_flag = fuses.get("runAsNodeEnabled")
+        run_as_node_label = "Enabled" if run_as_node_flag is True else ("Disabled" if run_as_node_flag is False else "Unavailable")
         fuse_flag = fuses.get("asarIntegrityValidationEnabled")
         fuse_label = "Enabled (BLOCKED)" if fuse_flag is True else ("Disabled (safe)" if fuse_flag is False else "Unavailable")
         plist_match = fuses.get("plistHeaderMatch")
@@ -1246,6 +1311,7 @@ elif action == "doctor":
         print(f"Matched Anchor : {matched_anchor or '<NONE>'}")
         print(f"Integrity OK   : {integ_ok}")
         print(f"Bounds OK      : {bounds_ok}")
+        print(f"Fuse RunAsNode : {run_as_node_label}")
         print(f"Fuse Integrity : {fuse_label}")
         print(f"Plist Hash     : {plist_label}")
         print("--------------------------------------------------")
@@ -1555,15 +1621,22 @@ if [ "$MODE" = "update" ]; then
     [ "$NODE_BIN" != "PYTHON3_FALLBACK" ] || die "在线自动更新需要 Node.js / Antigravity 内置运行时。"
     [ -f "$UPDATER_SCRIPT" ] || die "缺少更新引擎 core/updater.js —— 请在完整目录内运行。"
     info "正在检查并拉取最新发行版 (${REPO})..."
-    CHECK_JSON="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" check --platform macos)" || die "检查更新失败，请检查网络连接。"
-    HAS_UPDATE="$(printf '%s' "$CHECK_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.hasUpdate ? '1' : '0');")"
-    REMOTE_TAG="$(printf '%s' "$CHECK_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.remoteTag || '');")"
+    CHECK_ENV="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" check --platform macos --format env)" || die "检查更新失败，请检查网络连接。"
+    HAS_UPDATE="0"
+    REMOTE_TAG=""
+    SUMMARY_TEXT=""
+    while IFS='=' read -r _k _v; do
+        case "$_k" in
+            HAS_UPDATE) HAS_UPDATE="$_v" ;;
+            REMOTE_TAG) REMOTE_TAG="$_v" ;;
+            SUMMARY_LINE) SUMMARY_TEXT="${SUMMARY_TEXT:+${SUMMARY_TEXT}$'\n'}${_v}" ;;
+        esac
+    done <<< "$CHECK_ENV"
     if [ "$HAS_UPDATE" != "1" ]; then
         ok "当前已是最新版本 (${CURRENT_VERSION})，无需更新。"
         exit 0
     fi
 
-    SUMMARY_TEXT="$(printf '%s' "$CHECK_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log((d.summary||[]).join('\n'));")"
     if [ -n "$SUMMARY_TEXT" ]; then
         printf "\n${C_YELLOW}本次版本更新描述 (${REMOTE_TAG})：${C_RESET}\n"
         printf "${C_GRAY}%s${C_RESET}\n\n" "$SUMMARY_TEXT"
@@ -1572,12 +1645,21 @@ if [ "$MODE" = "update" ]; then
     info "发现新版本 ${REMOTE_TAG}，正在下载并校验签名与 SHA256SUMS.txt..."
     TMP_UPD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ag-theme-update.XXXXXX")"
     trap 'rm -rf "$TMP_UPD_DIR"' EXIT
-    DL_JSON="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" download "$TMP_UPD_DIR" --platform macos)" || die "下载、Ed25519 签名或 SHA256 校验失败，已终止更新。"
-    STAGING_DIR="$(printf '%s' "$DL_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.stagingDir);")"
-    HOOK_CHANGED="$(printf '%s' "$DL_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.hookChanged ? '1' : '0');")"
-    SIG_OK="$(printf '%s' "$DL_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.signatureVerified ? '1' : '0');")"
-    SIG_KEY_ID="$(printf '%s' "$DL_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.signingKeyId || '');")"
-    CHECKSUM_OK="$(printf '%s' "$DL_JSON" | env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.checksumVerified ? '1' : '0');")"
+    DL_ENV="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" download "$TMP_UPD_DIR" --platform macos --format env)" || die "下载、Ed25519 签名或 SHA256 校验失败，已终止更新。"
+    STAGING_DIR=""
+    HOOK_CHANGED="0"
+    SIG_OK="0"
+    SIG_KEY_ID=""
+    CHECKSUM_OK="0"
+    while IFS='=' read -r _k _v; do
+        case "$_k" in
+            STAGING_DIR) STAGING_DIR="$_v" ;;
+            HOOK_CHANGED) HOOK_CHANGED="$_v" ;;
+            SIGNATURE_VERIFIED) SIG_OK="$_v" ;;
+            SIGNING_KEY_ID) SIG_KEY_ID="$_v" ;;
+            CHECKSUM_VERIFIED) CHECKSUM_OK="$_v" ;;
+        esac
+    done <<< "$DL_ENV"
     if [ "$SIG_OK" != "1" ] || [ "$CHECKSUM_OK" != "1" ]; then
         die "下载包未通过 Ed25519 签名或 SHA256SUMS.txt 完整性校验，已终止更新。"
     fi
