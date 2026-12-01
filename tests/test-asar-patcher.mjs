@@ -548,7 +548,7 @@ try {
         const ps1 = ps1Raw.toString('utf8');
         assert.ok(ps1.includes('AntigravityTheme-AutoHeal'));
         assert.ok(ps1.includes('AntigravityTheme-AutoHeal-Periodic'));
-        assert.ok(ps1.includes("'HOURLY'"));
+        assert.ok(ps1.includes('-RepetitionInterval (New-TimeSpan -Hours 4)'));
         assert.ok(ps1.includes('AntigravityCustomThemes-AutoHeal'));
 
         for (const bat of ['install.bat', 'uninstall.bat', '检查更新.bat']) {
@@ -1181,6 +1181,68 @@ try {
             r = runPs([...psBase, '-Uninstall']);
             assert.equal(r.status, 0, `install.ps1 -Uninstall failed:\n${winOutput(r)}`);
             assert.ok(!fs.existsSync(engineDir), 'uninstall must remove the engine dir');
+        });
+
+        test('Windows install.ps1 builds Register-ScheduledTask specs with user logon + 4h triggers, battery/timeout settings, and conhost headless support (HEAL-02, Task 17)', () => {
+            const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+            const ps1Text = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+            const targetRegion = ps1Text.match(/#region AutoHealTaskTarget\r?\n([\s\S]*?)\r?\n#endregion AutoHealTaskTarget/);
+            const regRegion = ps1Text.match(/#region AutoHealTaskRegistration\r?\n([\s\S]*?)\r?\n#endregion AutoHealTaskRegistration/);
+            assert.ok(targetRegion, 'install.ps1 must keep AutoHealTaskTarget region');
+            assert.ok(regRegion, 'install.ps1 must define self-contained AutoHealTaskRegistration region');
+
+            const enginePs1 = 'C:\\Users\\Example User\\AppData\\Local\\antigravity-theme\\engine\\install.ps1';
+            const appDir = 'C:\\Users\\Example User\\AppData\\Local\\Programs\\Antigravity';
+            const harness = path.join(tmpDir, 'task-register-harness.ps1');
+            fs.writeFileSync(
+                harness,
+                [
+                    '\uFEFF$ErrorActionPreference = "Stop"',
+                    targetRegion[1],
+                    regRegion[1],
+                    `$engine = '${enginePs1}'`,
+                    `$app = '${appDir}'`,
+                    '$captured = @()',
+                    '$registerStub = { param($spec) $script:captured += $spec }',
+                    '',
+                    '# Case 1: legacy console fallback (powershell.exe directly)',
+                    '$specLegacy = New-AutoHealTaskSpec -EngineScript $engine -AppPath $app -UserId $env:USERNAME -TaskName "AntigravityTheme-AutoHeal" -UseConhostHeadless:$false',
+                    'Register-AutoHealScheduledTask -TaskSpec $specLegacy -RegisterFn $registerStub',
+                    '$s1 = $captured[0]',
+                    'if ($s1.TaskName -ne "AntigravityTheme-AutoHeal") { throw "Unexpected TaskName: $($s1.TaskName)" }',
+                    'if ($s1.Triggers.Count -ne 2) { throw "Expected 2 triggers (logon + periodic), got $($s1.Triggers.Count)" }',
+                    'if ($s1.Triggers[0].UserId -ne $env:USERNAME) { throw "Logon trigger UserId mismatch: $($s1.Triggers[0].UserId)" }',
+                    'if ($s1.Triggers[1].Repetition.Interval -ne "PT4H") { throw "Periodic trigger Interval mismatch: $($s1.Triggers[1].Repetition.Interval)" }',
+                    'if ($s1.Settings.DisallowStartIfOnBatteries -ne $false) { throw "AllowStartIfOnBatteries must be true (Disallow=false)" }',
+                    'if ($s1.Settings.StopIfGoingOnBatteries -ne $false) { throw "DontStopIfGoingOnBatteries must be true (Stop=false)" }',
+                    'if ($s1.Settings.ExecutionTimeLimit -ne "PT10M") { throw "ExecutionTimeLimit mismatch: $($s1.Settings.ExecutionTimeLimit)" }',
+                    'if ($s1.Action.Execute -ne "powershell.exe") { throw "Legacy Action.Execute mismatch: $($s1.Action.Execute)" }',
+                    'if ($s1.Principal.UserId -ne $env:USERNAME) { throw "Principal.UserId mismatch: $($s1.Principal.UserId)" }',
+                    'if (($s1.Principal.RunLevel -ne "Limited") -and ($s1.Principal.RunLevel -ne 0)) { throw "Principal.RunLevel mismatch: $($s1.Principal.RunLevel)" }',
+                    '$xml1 = "<Task><Actions><Exec><Command>$($s1.Action.Execute)</Command><Arguments>$([System.Security.SecurityElement]::Escape($s1.Action.Arguments))</Arguments></Exec></Actions></Task>"',
+                    'if (-not (Test-AutoHealTaskTargetsEngine -TaskXml $xml1 -EngineScript $engine)) { throw "Legacy action did not target engine script" }',
+                    '',
+                    '# Case 2: conhost.exe --headless support on Win11 22H2+',
+                    '$specHeadless = New-AutoHealTaskSpec -EngineScript $engine -AppPath $app -UserId $env:USERNAME -TaskName "AntigravityTheme-AutoHeal" -UseConhostHeadless:$true',
+                    'Register-AutoHealScheduledTask -TaskSpec $specHeadless -RegisterFn $registerStub',
+                    '$s2 = $captured[1]',
+                    'if ($s2.Action.Execute -ne "conhost.exe") { throw "Headless Action.Execute mismatch: $($s2.Action.Execute)" }',
+                    'if (-not $s2.Action.Arguments.StartsWith("--headless powershell.exe ")) { throw "Headless Arguments mismatch: $($s2.Action.Arguments)" }',
+                    '$xml2 = "<Task><Actions><Exec><Command>$($s2.Action.Execute)</Command><Arguments>$([System.Security.SecurityElement]::Escape($s2.Action.Arguments))</Arguments></Exec></Actions></Task>"',
+                    'if (-not (Test-AutoHealTaskTargetsEngine -TaskXml $xml2 -EngineScript $engine)) { throw "Headless action did not target engine script" }',
+                    '',
+                    '# Case 3: migration detection for schtasks defaults vs modern settings',
+                    '$oldXml = "<Task><Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries></Settings><Actions><Exec><Arguments>-NoProfile -File `"$engine`" -AutoHeal</Arguments></Exec></Actions></Task>"',
+                    'if (-not (Test-AutoHealTaskNeedsMigration -TaskXml $oldXml -EngineScript $engine)) { throw "Old schtasks task with DisallowStartIfOnBatteries=true must migrate" }',
+                    '$modernXml = "<Task><Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries></Settings><Actions><Exec><Arguments>--headless powershell.exe -NoProfile -File `"$engine`" -AutoHeal</Arguments></Exec></Actions></Task>"',
+                    'if (Test-AutoHealTaskNeedsMigration -TaskXml $modernXml -EngineScript $engine) { throw "Modern task must not require migration" }',
+                    'Write-Output "WIN_TASK_REG_OK"'
+                ].join('\r\n'),
+                'utf8'
+            );
+            const r = spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', harness], { encoding: 'utf8' });
+            assert.equal(r.status, 0, `Windows task registration harness failed:\n${r.stdout}\n${r.stderr}`);
+            assert.ok(r.stdout.includes('WIN_TASK_REG_OK'));
         });
     }
 
@@ -2283,6 +2345,13 @@ try {
         assert.ok(ps1Src.includes('app.asar.stock-backup'), 'install.ps1 must migrate/clean legacy app.asar.stock-backup');
         assert.ok(ps1Src.includes('custom-theme-autoheal.log'), 'install.ps1 must log and rotate auto-heal status');
         assert.ok(ps1Src.includes('Write-AutoHealLog'), 'install.ps1 must define Write-AutoHealLog');
+        assert.ok(ps1Src.includes('#region AutoHealTaskRegistration'), 'install.ps1 must define AutoHealTaskRegistration region');
+        assert.ok(ps1Src.includes('Register-ScheduledTask'), 'install.ps1 must use Register-ScheduledTask');
+        assert.ok(ps1Src.includes('-AllowStartIfOnBatteries'), 'install.ps1 must enable AllowStartIfOnBatteries');
+        assert.ok(ps1Src.includes('-DontStopIfGoingOnBatteries'), 'install.ps1 must enable DontStopIfGoingOnBatteries');
+        assert.ok(ps1Src.includes('-ExecutionTimeLimit'), 'install.ps1 must set ExecutionTimeLimit');
+        assert.ok(ps1Src.includes('conhost.exe') && ps1Src.includes('--headless'), 'install.ps1 must support headless conhost');
+        assert.ok(!ps1Src.includes("'/Create'"), 'install.ps1 must not register tasks via schtasks /Create');
 
         const shSrc = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
         assert.ok(shSrc.includes('rotate_autoheal_log'), 'install.sh must rotate custom-theme-autoheal.log');

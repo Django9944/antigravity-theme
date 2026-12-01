@@ -127,6 +127,13 @@ function Test-IsSandboxPath([string]$PathValue) {
 }
 
 function Remove-ScheduledTaskIfExists([string]$TaskName) {
+    try {
+        $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        if ($existing) {
+            Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop
+            return $true
+        }
+    } catch { }
     $q = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Query', '/TN', $TaskName)
     if ($q.ExitCode -eq 0) {
         $del = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Delete', '/TN', $TaskName, '/F')
@@ -137,6 +144,13 @@ function Remove-ScheduledTaskIfExists([string]$TaskName) {
 
 # Returns $null when the task does not exist or cannot be queried.
 function Get-ScheduledTaskXml([string]$TaskName) {
+    try {
+        $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        if ($task) {
+            $exported = Export-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+            if ($exported) { return $exported }
+        }
+    } catch { }
     $q = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Query', '/TN', $TaskName, '/XML')
     if ($q.ExitCode -ne 0 -or -not $q.Stdout) { return $null }
     return $q.Stdout
@@ -182,6 +196,83 @@ function Test-AutoHealTaskTargetsEngine {
     return [string]::Equals($actual, $expected, [System.StringComparison]::OrdinalIgnoreCase)
 }
 #endregion AutoHealTaskTarget
+
+#region AutoHealTaskRegistration
+# Self-contained (no script globals): tests/test-asar-patcher.mjs extracts this region to verify task definitions without mutating the host scheduler.
+function Test-SupportsHeadlessConhost {
+    param(
+        [int]$OsBuild = [System.Environment]::OSVersion.Version.Build,
+        [string]$ConhostPath = (Join-Path ([System.Environment]::GetFolderPath('System')) 'conhost.exe')
+    )
+    return ($OsBuild -ge 22621) -and (Test-Path -LiteralPath $ConhostPath -PathType Leaf)
+}
+
+function Test-AutoHealTaskNeedsMigration {
+    param([string]$TaskXml, [string]$EngineScript)
+    if (-not (Test-AutoHealTaskTargetsEngine -TaskXml $TaskXml -EngineScript $EngineScript)) {
+        return $true
+    }
+    if ($TaskXml -match '(?i)<DisallowStartIfOnBatteries>\s*true\s*</DisallowStartIfOnBatteries>') {
+        return $true
+    }
+    return $false
+}
+
+function New-AutoHealTaskSpec {
+    param(
+        [Parameter(Mandatory = $true)][string]$EngineScript,
+        [string]$AppPath = '',
+        [string]$UserId = $env:USERNAME,
+        [string]$TaskName = 'AntigravityTheme-AutoHeal',
+        [Nullable[bool]]$UseConhostHeadless = $null
+    )
+    $psArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$EngineScript`" -AutoHeal"
+    if ($AppPath) {
+        # Drop trailing slashes: in "C:\dir\" the \" would be parsed as an escaped quote.
+        $cleanAppPath = $AppPath.Trim().Trim('"').TrimEnd('\', '/')
+        if ($cleanAppPath) {
+            $psArgs += " -AppPath `"$cleanAppPath`""
+        }
+    }
+    $useHeadless = if ($null -ne $UseConhostHeadless) { [bool]$UseConhostHeadless } else { Test-SupportsHeadlessConhost }
+    $execute = if ($useHeadless) { 'conhost.exe' } else { 'powershell.exe' }
+    $argument = if ($useHeadless) { "--headless powershell.exe $psArgs" } else { $psArgs }
+
+    $action = New-ScheduledTaskAction -Execute $execute -Argument $argument
+    $logonTrigger = New-ScheduledTaskTrigger -AtLogOn -User $UserId
+    $periodicTrigger = New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.AddMinutes(5)) -RepetitionInterval (New-TimeSpan -Hours 4)
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -StartWhenAvailable
+    $principal = New-ScheduledTaskPrincipal -UserId $UserId -LogonType Interactive -RunLevel Limited
+
+    return [pscustomobject]@{
+        TaskName = $TaskName
+        Action = $action
+        Triggers = @($logonTrigger, $periodicTrigger)
+        Settings = $settings
+        Principal = $principal
+        UseConhostHeadless = $useHeadless
+    }
+}
+
+function Register-AutoHealScheduledTask {
+    param(
+        [Parameter(Mandatory = $true)]$TaskSpec,
+        [scriptblock]$RegisterFn = $null
+    )
+    if ($null -eq $RegisterFn) {
+        Register-ScheduledTask `
+            -TaskName $TaskSpec.TaskName `
+            -Action $TaskSpec.Action `
+            -Trigger $TaskSpec.Triggers `
+            -Settings $TaskSpec.Settings `
+            -Principal $TaskSpec.Principal `
+            -Force `
+            -ErrorAction Stop | Out-Null
+    } else {
+        & $RegisterFn $TaskSpec
+    }
+}
+#endregion AutoHealTaskRegistration
 
 if (-not (Test-Path -LiteralPath $ManifestPath)) {
     Die "缺少清单文件 manifest.json —— 请在完整的主题包目录内运行本脚本。"
@@ -672,35 +763,30 @@ function Remove-EngineDir {
 
 # ---------- Auto-heal scheduled tasks: the command always runs the engine's install.ps1 ----------
 function Register-AutoHealTasks {
-    $taskCmd = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$EngineScript`" -AutoHeal"
-    if ($AppPath) {
-        # Drop trailing slashes: in "C:\dir\" the \" would be parsed as an escaped quote.
-        $cleanAppPath = $AppPath.Trim().Trim('"').TrimEnd('\', '/')
-        $taskCmd += " -AppPath `"$cleanAppPath`""
+    $spec = New-AutoHealTaskSpec -TaskName $AutoHealTaskName -EngineScript $EngineScript -AppPath $AppPath -UserId $env:USERNAME
+    try {
+        Register-AutoHealScheduledTask -TaskSpec $spec
+    } catch {
+        throw "创建计划任务失败：$($_.Exception.Message)"
     }
-    $crt = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Create', '/F', '/SC', 'ONLOGON', '/TN', $AutoHealTaskName, '/TR', $taskCmd)
-    if ($crt.ExitCode -ne 0) {
-        throw "创建计划任务失败：$($crt.Stderr) $($crt.Stdout)"
-    }
-    $crtPeriodic = Invoke-ProcessCaptured -FilePath 'schtasks.exe' -Arguments @('/Create', '/F', '/SC', 'HOURLY', '/MO', '4', '/TN', $AutoHealPeriodicTask, '/TR', $taskCmd)
-    if ($crtPeriodic.ExitCode -ne 0) {
-        Warn "每 4 小时定时自愈任务创建失败（已保留登录触发任务）：$($crtPeriodic.Stderr) $($crtPeriodic.Stdout)"
-    }
+    [void](Remove-ScheduledTaskIfExists $AutoHealPeriodicTask)
 }
 
-# Every install repoints tasks that do not run the engine copy and drops the legacy task name;
+# Every install repoints legacy schtasks or stale tasks that do not run the engine copy and drops the legacy task name;
 # it never creates tasks nobody enabled.
 function Update-AutoHealTasks {
     $needRegister = $false
-    foreach ($name in @($AutoHealTaskName, $AutoHealPeriodicTask)) {
-        $xml = Get-ScheduledTaskXml $name
-        if ($xml -and -not (Test-AutoHealTaskTargetsEngine -TaskXml $xml -EngineScript $EngineScript)) { $needRegister = $true }
+    $mainXml = Get-ScheduledTaskXml $AutoHealTaskName
+    if ($mainXml -and (Test-AutoHealTaskNeedsMigration -TaskXml $mainXml -EngineScript $EngineScript)) {
+        $needRegister = $true
     }
+    $hasPeriodic = ($null -ne (Get-ScheduledTaskXml $AutoHealPeriodicTask))
     $hasLegacy = ($null -ne (Get-ScheduledTaskXml $LegacyAutoHealTask))
+    if ($hasPeriodic) { $needRegister = $true }
     if (-not $needRegister -and -not $hasLegacy) { return }
     try {
         Register-AutoHealTasks
-        Ok "自动修复计划任务已改为运行引擎目录中的脚本 ($EngineScript)"
+        Ok "自动修复计划任务已迁移并指向引擎目录中的脚本 ($EngineScript)"
     } catch {
         Warn "改写自动修复计划任务失败（$($_.Exception.Message)），请运行 install.ps1 -EnableAutoHeal 重试。"
         return
@@ -947,7 +1033,7 @@ if ($EnableAutoHeal) {
     if (Remove-ScheduledTaskIfExists $LegacyAutoHealTask) {
         Ok "已清理旧版计划任务 ($LegacyAutoHealTask)"
     }
-    Ok "已启用宿主升级自动恢复计划任务 ($AutoHealTaskName 登录触发 + $AutoHealPeriodicTask 每 4 小时巡检)"
+    Ok "已启用宿主升级自动恢复计划任务 ($AutoHealTaskName 登录触发 + 每 4 小时巡检)"
     Write-Host "    引擎脚本：$EngineScript" -ForegroundColor Gray
     Write-Host "    停用命令：powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -DisableAutoHeal" -ForegroundColor Gray
     exit 0
