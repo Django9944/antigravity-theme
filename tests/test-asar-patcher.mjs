@@ -1484,6 +1484,51 @@ try {
             assert.equal(disRes.status, 0, `Windows -DisableAutoHeal without node failed:\n${disRes.stdout}\n${disRes.stderr}`);
         });
 
+        const withReadLock = async (targetPath, fn) => {
+            const lockPsExe = resolveWindowsPowerShellExe(true);
+            const lockScript = [
+                '$ErrorActionPreference = "Stop"',
+                '$stream = [System.IO.File]::Open($env:AGT_LOCK_TARGET, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)',
+                'try {',
+                '  Write-Output "LOCKED"',
+                '  [Console]::Out.Flush()',
+                '  [void][Console]::In.ReadLine()',
+                '} finally {',
+                '  $stream.Dispose()',
+                '}'
+            ].join('; ');
+            const locker = spawn(lockPsExe, ['-NoProfile', '-Command', lockScript], {
+                env: { ...process.env, AGT_LOCK_TARGET: targetPath },
+                stdio: ['pipe', 'pipe', 'pipe']
+            });
+            await new Promise((resolve, reject) => {
+                let out = '';
+                let err = '';
+                const timer = setTimeout(() => reject(new Error(`Timed out waiting for Windows lock on ${targetPath}: out=${out} err=${err}`)), 10000);
+                locker.stdout.on('data', (d) => {
+                    out += d.toString('utf8');
+                    if (out.includes('LOCKED')) {
+                        clearTimeout(timer);
+                        resolve();
+                    }
+                });
+                locker.stderr.on('data', (d) => { err += d.toString('utf8'); });
+                locker.on('exit', (code) => {
+                    clearTimeout(timer);
+                    reject(new Error(`Lock helper exited early (${code}): out=${out} err=${err}`));
+                });
+            });
+            try {
+                return await fn();
+            } finally {
+                await new Promise((resolve) => {
+                    locker.once('close', resolve);
+                    try { locker.stdin.write('unlock\n'); locker.stdin.end(); } catch { locker.kill(); resolve(); }
+                    setTimeout(() => { try { locker.kill(); } catch {} resolve(); }, 3000);
+                });
+            }
+        };
+
         await testAsync('Windows install.ps1 writes stock backup atomically, backfills missing metadata, and reports "无需回滚" when locked (INS-05, WIN-02, INS-01)', async () => {
             const psExe = resolveWindowsPowerShellExe(true);
             const ps1Path = path.join(ROOT, 'install.ps1');
@@ -1518,50 +1563,6 @@ try {
                         child.on('close', (status) => resolve({ status, stdout, stderr }));
                     })
                 };
-            };
-
-            const withReadLock = async (targetPath, fn) => {
-                const lockScript = [
-                    '$ErrorActionPreference = "Stop"',
-                    '$stream = [System.IO.File]::Open($env:AGT_LOCK_TARGET, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)',
-                    'try {',
-                    '  Write-Output "LOCKED"',
-                    '  [Console]::Out.Flush()',
-                    '  [void][Console]::In.ReadLine()',
-                    '} finally {',
-                    '  $stream.Dispose()',
-                    '}'
-                ].join('; ');
-                const locker = spawn(psExe, ['-NoProfile', '-Command', lockScript], {
-                    env: { ...process.env, AGT_LOCK_TARGET: targetPath },
-                    stdio: ['pipe', 'pipe', 'pipe']
-                });
-                await new Promise((resolve, reject) => {
-                    let out = '';
-                    let err = '';
-                    const timer = setTimeout(() => reject(new Error(`Timed out waiting for Windows lock on ${targetPath}: out=${out} err=${err}`)), 10000);
-                    locker.stdout.on('data', (d) => {
-                        out += d.toString('utf8');
-                        if (out.includes('LOCKED')) {
-                            clearTimeout(timer);
-                            resolve();
-                        }
-                    });
-                    locker.stderr.on('data', (d) => { err += d.toString('utf8'); });
-                    locker.on('exit', (code) => {
-                        clearTimeout(timer);
-                        reject(new Error(`Lock helper exited early (${code}): out=${out} err=${err}`));
-                    });
-                });
-                try {
-                    return await fn();
-                } finally {
-                    await new Promise((resolve) => {
-                        locker.once('close', resolve);
-                        try { locker.stdin.write('unlock\n'); locker.stdin.end(); } catch { locker.kill(); resolve(); }
-                        setTimeout(() => { try { locker.kill(); } catch {} resolve(); }, 3000);
-                    });
-                }
             };
 
             // 1) Metadata backfill for pre-0.2.6 CLEAN app.asar.stock missing app.asar.stock.json.
@@ -1715,11 +1716,24 @@ try {
                 [
                     '"use strict";',
                     'const fs = require("node:fs");',
-                    'const { spawnSync } = require("node:child_process");',
+                    'const { spawn, spawnSync } = require("node:child_process");',
                     'const action = process.argv[2];',
                     'const target = process.argv[3] || "";',
                     'if (action === "verify-patched" && !target.includes(".tmp.")) {',
-                    '    try { fs.chmodSync(target, 0o444); } catch {}',
+                    '    const bak = process.env.AG_FAIL_BAK_PATH;',
+                    '    const rel = process.env.AG_LOCK_RELEASE_FILE;',
+                    '    const ready = process.env.AG_LOCK_READY_FILE;',
+                    '    if (bak && rel && ready) {',
+                    '        const psCmd = `$s = [System.IO.File]::Open($env:AGT_B, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); try { [System.IO.File]::WriteAllText($env:AGT_READY, "1"); $n = 0; while (-not (Test-Path -LiteralPath $env:AGT_REL) -and $n -lt 100) { Start-Sleep -Milliseconds 50; $n++ } } finally { $s.Dispose() }`;',
+                    '        const locker = spawn(process.env.AG_PS_EXE || "powershell.exe", ["-NoProfile", "-Command", psCmd], {',
+                    '            detached: true,',
+                    '            stdio: "ignore",',
+                    '            env: { ...process.env, AGT_B: bak, AGT_REL: rel, AGT_READY: ready }',
+                    '        });',
+                    '        locker.unref();',
+                    '        const deadline = Date.now() + 8000;',
+                    '        while (!fs.existsSync(ready) && Date.now() < deadline) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); }',
+                    '    }',
                     '    console.error("SYNTHETIC_FINAL_VERIFY_FAIL");',
                     '    process.exit(1);',
                     '}',
@@ -1732,18 +1746,35 @@ try {
             const rbRes = path.join(rbApp, 'resources');
             const rbUser = path.join(tmpDir, 'WinT40RollbackUser');
             const rbAsar = path.join(rbRes, 'app.asar');
+            const rbBak = path.join(rbUser, 'custom-theme-backup', 'app.asar.stock');
             fs.mkdirSync(rbRes, { recursive: true });
             fs.mkdirSync(rbUser, { recursive: true });
             fs.writeFileSync(rbAsar, stockBuf);
             for (const exe of engines) {
-                const rbEnv = { ...process.env, AG_USER_DATA_DIR: rbUser, AGT_LANG: 'en' };
-                const rbRun = spawnSync(exe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(pkgCopy, 'install.ps1'), '-AppPath', rbApp, '-NonInteractive'], { encoding: 'utf8', env: rbEnv });
-                try { fs.chmodSync(rbAsar, 0o666); } catch {}
-                const rbOut = `${rbRun.stdout}\n${rbRun.stderr}`;
-                assert.notEqual(rbRun.status, 0, `final verify failure must exit non-zero under ${exe}`);
-                assert.doesNotMatch(rbOut, /rolled back to stock backup/i, `must not claim rollback succeeded when backup restore fails under ${exe}:\n${rbOut}`);
-                assert.match(rbOut, /auto-rollback failed/i, `must explicitly report auto-rollback failure under ${exe}:\n${rbOut}`);
-                fs.writeFileSync(rbAsar, stockBuf);
+                const relFile = path.join(tmpDir, `rb-release-${engines.indexOf(exe)}.flag`);
+                const readyFile = path.join(tmpDir, `rb-ready-${engines.indexOf(exe)}.flag`);
+                try {
+                    const rbEnv = {
+                        ...process.env,
+                        AG_USER_DATA_DIR: rbUser,
+                        AG_FAIL_BAK_PATH: rbBak,
+                        AG_LOCK_RELEASE_FILE: relFile,
+                        AG_LOCK_READY_FILE: readyFile,
+                        AG_PS_EXE: psExe,
+                        AGT_LANG: 'en'
+                    };
+                    const rbRun = spawnSync(exe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(pkgCopy, 'install.ps1'), '-AppPath', rbApp, '-NonInteractive'], { encoding: 'utf8', env: rbEnv });
+                    const rbOut = `${rbRun.stdout}\n${rbRun.stderr}`;
+                    assert.notEqual(rbRun.status, 0, `final verify failure must exit non-zero under ${exe}`);
+                    assert.doesNotMatch(rbOut, /rolled back to stock backup/i, `must not claim rollback succeeded when backup restore fails under ${exe}:\n${rbOut}`);
+                    assert.match(rbOut, /auto-rollback failed/i, `must explicitly report auto-rollback failure under ${exe}:\n${rbOut}`);
+                } finally {
+                    try { fs.writeFileSync(relFile, 'done'); } catch {}
+                    await new Promise((r) => setTimeout(r, 150));
+                    try { fs.rmSync(relFile, { force: true }); } catch {}
+                    try { fs.rmSync(readyFile, { force: true }); } catch {}
+                    fs.writeFileSync(rbAsar, stockBuf);
+                }
             }
         });
     }
