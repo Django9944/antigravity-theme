@@ -48,6 +48,16 @@ const NOVA_ICON_SVG =
 const NEBULA_ICON_SVG =
   '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="ag-svg-nebula" x1="3" y1="2" x2="13" y2="14" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#C4B5FD"/><stop offset="46%" stop-color="#8B5CF6"/><stop offset="100%" stop-color="#5B21B6"/></linearGradient><linearGradient id="ag-svg-nebula-spark" x1="11" y1="1.9" x2="15" y2="5.8" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#C084FC"/></linearGradient></defs><g><ellipse cx="8" cy="5.15" rx="2.05" ry="3.1" transform="rotate(0 8 8.6)" fill="url(#ag-svg-nebula)"/><ellipse cx="8" cy="5.15" rx="2.05" ry="3.1" transform="rotate(72 8 8.6)" fill="url(#ag-svg-nebula)"/><ellipse cx="8" cy="5.15" rx="2.05" ry="3.1" transform="rotate(144 8 8.6)" fill="url(#ag-svg-nebula)"/><ellipse cx="8" cy="5.15" rx="2.05" ry="3.1" transform="rotate(216 8 8.6)" fill="url(#ag-svg-nebula)"/><ellipse cx="8" cy="5.15" rx="2.05" ry="3.1" transform="rotate(288 8 8.6)" fill="url(#ag-svg-nebula)"/><circle cx="8" cy="8.6" r="1.5" fill="#F5E9FF" fill-opacity="0.96"/><circle cx="8" cy="8.6" r="0.55" fill="#6D28D9"/><path d="M8 3.15V6.4" stroke="#F3E8FF" stroke-width="0.8" stroke-linecap="round" stroke-opacity="0.8"/></g><path d="M13.05 1.9L13.55 3.35L15 3.85L13.55 4.35L13.05 5.8L12.55 4.35L11.1 3.85L12.55 3.35Z" fill="url(#ag-svg-nebula-spark)"/></svg>';
 
+// APCA Lc >= 60 floor for dark-surface accent text across lower-luminance hues (yellow/green/magenta).
+const DARK_ACCENT_MIN_LIGHTNESS = 0.805;
+// APCA Lc >= 65 / WCAG AA floor for dark-mode secondary UI copy over matte glass surfaces.
+const DARK_FG_SECONDARY_LIGHTNESS = 0.856;
+// White-on-accent approve button surface bounds achieving >= 4.5:1 WCAG AA across all family hues.
+const DARK_APPROVE_BTN_LIGHTNESS = 0.495;
+const DARK_APPROVE_BTN_CHROMA = 0.132;
+const LIGHT_APPROVE_BTN_LIGHTNESS = 0.448;
+const LIGHT_APPROVE_BTN_CHROMA = 0.138;
+
 function rehueColor(c: OklchColor, h: number): OklchColor {
   return c.alpha === undefined ? oklch(c.l, c.c, h) : oklch(c.l, c.c, h, c.alpha);
 }
@@ -60,7 +70,7 @@ function buildDarkPalette(spec: FamilySpec): PrimitivePalette {
   };
   const baseGrade = base.chromatic[spec.accentRole];
   chromatic[spec.accentRole] = {
-    default: oklch(Math.max(baseGrade.default.l, 0.805), baseGrade.default.c, spec.accentHue),
+    default: oklch(Math.max(baseGrade.default.l, DARK_ACCENT_MIN_LIGHTNESS), baseGrade.default.c, spec.accentHue),
     bright: rehueColor(baseGrade.bright, spec.accentHue),
     tint: rehueColor(baseGrade.tint, spec.accentHue),
   };
@@ -77,14 +87,14 @@ function buildDarkPalette(spec: FamilySpec): PrimitivePalette {
       borderSubtle: rehueColor(base.neutral.borderSubtle, h),
       borderStrong: rehueColor(base.neutral.borderStrong, h),
       fgMuted: rehueColor(base.neutral.fgMuted, h),
-      fgSecondary: oklch(0.856, base.neutral.fgSecondary.c, h),
+      fgSecondary: oklch(DARK_FG_SECONDARY_LIGHTNESS, base.neutral.fgSecondary.c, h),
       fgPrimary: rehueColor(base.neutral.fgPrimary, h),
       fgInverse: rehueColor(base.neutral.fgInverse, h),
     },
     chromatic,
     solidColors: {
       ...base.solidColors,
-      approveBtnBg: oklch(0.495, 0.132, spec.accentHue),
+      approveBtnBg: oklch(DARK_APPROVE_BTN_LIGHTNESS, DARK_APPROVE_BTN_CHROMA, spec.accentHue),
     },
     glass: {
       ...base.glass,
@@ -133,7 +143,7 @@ function buildLightPalette(spec: FamilySpec): PrimitivePalette {
     chromatic,
     solidColors: {
       ...base.solidColors,
-      approveBtnBg: oklch(0.448, 0.138, spec.accentHue),
+      approveBtnBg: oklch(LIGHT_APPROVE_BTN_LIGHTNESS, LIGHT_APPROVE_BTN_CHROMA, spec.accentHue),
     },
     glass: {
       ...base.glass,
