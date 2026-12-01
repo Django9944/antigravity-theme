@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, type KeyObject } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
 import {
   chmodSync,
   cpSync,
@@ -888,6 +889,77 @@ describe('Preview HTTP Server Security & Routing (P2-4)', () => {
       if (symlinkCreated) {
         const symRes = await fetch(`${base}/preview/evil-link.html`);
         expect(symRes.status).toBe(403);
+      }
+    } finally {
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    }
+  });
+
+  it('prevents protocol-relative open redirects and blocks raw encoded traversal, backslashes, and directory symlinks (Task 36)', async () => {
+    const dir = makeTempDir('agy-preview-raw-');
+    const outsideDir = join(dir, 'outside');
+    mkdirSync(resolve(dir, 'preview', 'sub'), { recursive: true });
+    mkdirSync(resolve(dir, 'dist'), { recursive: true });
+    mkdirSync(outsideDir, { recursive: true });
+    writeFileSync(resolve(dir, 'preview', 'index.html'), '<h1>Preview</h1>', 'utf8');
+    writeFileSync(resolve(dir, 'preview', 'sub', 'file.txt'), 'ok', 'utf8');
+    writeFileSync(resolve(dir, 'dist', 'index.html'), '<h1>Dist</h1>', 'utf8');
+    writeFileSync(resolve(dir, 'package.json'), '{"private":true}', 'utf8');
+    writeFileSync(resolve(outsideDir, 'secret.txt'), 'secret', 'utf8');
+
+    let dirSymlinkCreated = false;
+    try {
+      symlinkSync(outsideDir, resolve(dir, 'preview', 'ext-dir'), 'dir');
+      dirSymlinkCreated = true;
+    } catch {
+      // Skip directory symlink check on restricted Windows environments
+    }
+
+    const rawGet = (port: number, rawPath: string): Promise<{ status: number; location?: string; body: string }> =>
+      new Promise((resolveReq, rejectReq) => {
+        const req = httpRequest({ hostname: '127.0.0.1', port, path: rawPath, method: 'GET' }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => {
+            resolveReq({
+              status: res.statusCode ?? 0,
+              location: typeof res.headers.location === 'string' ? res.headers.location : undefined,
+              body: Buffer.concat(chunks).toString('utf8'),
+            });
+          });
+        });
+        req.on('error', rejectReq);
+        req.end();
+      });
+
+    const server = createPreviewServer(dir);
+    await new Promise<void>((resolveListen) => {
+      server.listen(0, '127.0.0.1', () => resolveListen());
+    });
+
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') throw new Error('Unexpected server address');
+
+      const redirRes = await rawGet(addr.port, '/%2fevil.example.com%2f..%2fdist');
+      expect(redirRes.status).toBe(302);
+      expect(redirRes.location).toBe('/dist/');
+      expect(redirRes.location?.startsWith('//')).toBe(false);
+
+      const encTrav = await rawGet(addr.port, '/preview/..%2fpackage.json');
+      expect(encTrav.status).toBe(403);
+
+      const bsTrav = await rawGet(addr.port, '/preview%5c..%5cpackage.json');
+      expect(bsTrav.status).toBe(403);
+
+      const bsNested = await rawGet(addr.port, '/preview/sub%5cfile.txt');
+      expect(bsNested.status).toBe(403);
+
+      if (dirSymlinkCreated) {
+        const dirSymRoot = await rawGet(addr.port, '/preview/ext-dir');
+        expect(dirSymRoot.status).toBe(403);
+        const dirSymFile = await rawGet(addr.port, '/preview/ext-dir/secret.txt');
+        expect(dirSymFile.status).toBe(403);
       }
     } finally {
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
