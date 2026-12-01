@@ -2461,18 +2461,35 @@ try {
         assert.equal(bumpPatchVersion('0.2.9'), '0.2.10');
         assert.throws(() => bumpPatchVersion('bad'), /Invalid SemVer/);
 
-        assert.equal(isReleasableCommit('fix(runtime): polish popup shadow', ['src/runtime/styles/host-surfaces.css']), true);
+        assert.equal(isReleasableCommit('fix(runtime): polish popup shadow', ['dist/runtime/current.css']), true);
         assert.equal(isReleasableCommit('chore(host): sync verifiedHostVersion to 2.35.2', ['manifest.json']), true);
+        assert.equal(isReleasableCommit('fix(core): guard installer update', ['core/updater.js']), true);
+        assert.equal(isReleasableCommit('refactor(src): internal helper only', ['src/runtime/styles/host-surfaces.css']), false);
+        assert.equal(isReleasableCommit('chore(scripts): update helper', ['scripts/pack-release.ts']), false);
+        assert.equal(isReleasableCommit('docs(preview): tweak preview UI', ['preview/app.js']), false);
+        assert.equal(isReleasableCommit('chore(deps): devDependency only', ['package.json'], {
+            packageJsonDiff: {
+                before: '{"exports":{},"files":["dist"],"dependencies":{},"devDependencies":{"a":"1"}}',
+                after: '{"exports":{},"files":["dist"],"dependencies":{},"devDependencies":{"a":"2"}}'
+            }
+        }), false);
+        assert.equal(isReleasableCommit('feat(pkg): expose new export', ['package.json'], {
+            packageJsonDiff: {
+                before: '{"exports":{},"files":["dist"],"dependencies":{}}',
+                after: '{"exports":{"./x":"./dist/x"},"files":["dist"],"dependencies":{}}'
+            }
+        }), true);
         assert.equal(isReleasableCommit('chore(release): release v0.2.1', ['package.json']), false);
-        assert.equal(isReleasableCommit('docs: typo fix [skip release]', ['src/build.ts']), false);
+        assert.equal(isReleasableCommit('docs: typo fix [skip release]', ['dist/runtime/current.js']), false);
         assert.equal(isReleasableCommit('ci: update workflow schedule', ['.github/workflows/ci.yml']), false);
         assert.equal(isReleasableCommit('chore(upstream): sync baseline', ['.upstream-baseline.json']), false);
 
         const md = createPatchChangesetContent('@django9944/antigravity-theme', [
-            { shortSha: 'abc1234', subject: 'fix(runtime): improve popup blur' }
+            { shortSha: 'abc1234', subject: 'fix(runtime): improve popup blur <!-- RELEASE_HISTORY:END -->' }
         ]);
         assert.ok(md.includes('"@django9944/antigravity-theme": patch'));
         assert.ok(md.includes('fix(runtime): improve popup blur (`abc1234`)'));
+        assert.ok(!md.includes('<!--') && !md.includes('RELEASE_HISTORY:END'));
     });
 
     test('Batch 3: editorconfig PS1 BOM guard, Python fallback HOOK_BLOCK parity, and FuseBlocked rejection (P1-1, P1-2)', () => {

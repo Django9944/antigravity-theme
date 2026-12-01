@@ -11,22 +11,76 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
 
-const RELEASABLE_PREFIXES = ['src/', 'core/', 'dist/', 'preview/', 'scripts/'];
+const RELEASABLE_PREFIXES = ['dist/', 'core/'];
 const RELEASABLE_FILES = new Set([
     'manifest.json',
-    'package.json',
     'install.sh',
     'install.command',
     'uninstall.command',
     '检查更新.command',
+    'check-update.command',
     'install.ps1',
     'install.bat',
     'uninstall.bat',
-    '检查更新.bat'
+    '检查更新.bat',
+    'check-update.bat'
 ]);
 
 /**
+ * Canonicalizes a JSON value so object key order does not trigger false diffs.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function canonicalJson(value) {
+    if (value === undefined) return 'undefined';
+    if (value === null || typeof value !== 'object') return JSON.stringify(value);
+    if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
+    const entries = Object.entries(/** @type {Record<string, unknown>} */ (value))
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`);
+    return `{${entries.join(',')}}`;
+}
+
+/**
+ * Returns `true` when `package.json` changed in `exports`, `files`, or `dependencies`.
+ * @param {string | null | undefined} beforeJsonText
+ * @param {string | null | undefined} afterJsonText
+ * @returns {boolean}
+ */
+export function hasReleasablePackageJsonChange(beforeJsonText, afterJsonText) {
+    if (!beforeJsonText || !afterJsonText) return true;
+    try {
+        const beforePkg = JSON.parse(beforeJsonText);
+        const afterPkg = JSON.parse(afterJsonText);
+        for (const key of ['exports', 'files', 'dependencies']) {
+            if (canonicalJson(beforePkg?.[key]) !== canonicalJson(afterPkg?.[key])) {
+                return true;
+            }
+        }
+        return false;
+    } catch {
+        return true;
+    }
+}
+
+/**
+ * Strips HTML comments and line breaks from commit subjects written into changesets.
+ * @param {string} text
+ * @returns {string}
+ */
+export function sanitizeChangesetSubject(text) {
+    return String(text || '')
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/<!--|-->/g, '')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+}
+
+/**
  * Increments the patch component of a `X.Y.Z` SemVer string.
+ * @param {string} version
+ * @returns {string}
  */
 export function bumpPatchVersion(version) {
     const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version || '').trim());
@@ -38,8 +92,12 @@ export function bumpPatchVersion(version) {
 
 /**
  * Determines whether a commit touching `files` with `subject` warrants an automated patch release.
+ * @param {string} subject
+ * @param {string[]} files
+ * @param {{ packageJsonChanged?: boolean, packageJsonDiff?: { before: string | null, after: string | null } }} [options]
+ * @returns {boolean}
  */
-export function isReleasableCommit(subject, files) {
+export function isReleasableCommit(subject, files, options = {}) {
     const cleanSubject = String(subject || '').trim();
     if (!cleanSubject) return false;
     if (cleanSubject.startsWith('chore(release):') || cleanSubject.includes('[skip release]')) {
@@ -48,6 +106,15 @@ export function isReleasableCommit(subject, files) {
     if (!Array.isArray(files) || files.length === 0) return false;
     return files.some((file) => {
         const f = String(file || '').replace(/\\/g, '/').trim();
+        if (f === 'package.json') {
+            if (options.packageJsonDiff) {
+                return hasReleasablePackageJsonChange(
+                    options.packageJsonDiff.before,
+                    options.packageJsonDiff.after
+                );
+            }
+            return Boolean(options.packageJsonChanged);
+        }
         if (RELEASABLE_FILES.has(f)) return true;
         return RELEASABLE_PREFIXES.some((prefix) => f.startsWith(prefix));
     });
@@ -55,9 +122,14 @@ export function isReleasableCommit(subject, files) {
 
 /**
  * Renders a Changesets `patch` markdown file summarizing unreleased commits.
+ * @param {string} packageName
+ * @param {Array<{ shortSha: string, subject: string }>} commits
+ * @returns {string}
  */
 export function createPatchChangesetContent(packageName, commits) {
-    const summaryLines = commits.map((c) => `${c.subject} (\`${c.shortSha}\`)`).join('; ');
+    const summaryLines = commits
+        .map((c) => `${sanitizeChangesetSubject(c.subject)} (\`${c.shortSha}\`)`)
+        .join('; ');
     return `---\n"${packageName}": patch\n---\n\nAutomated patch release: ${summaryLines}\n`;
 }
 
@@ -139,7 +211,23 @@ export function collectPendingPatchInfo(rootDir = DEFAULT_ROOT) {
         const subject = subjectParts.join('\t').trim();
         const filesRaw = gitText(rootDir, ['show', '--name-only', '--format=', sha]);
         const files = filesRaw.split(/\r?\n/).filter(Boolean);
-        if (isReleasableCommit(subject, files)) {
+        let packageJsonDiff;
+        if (files.some((file) => String(file || '').replace(/\\/g, '/').trim() === 'package.json')) {
+            let before = null;
+            let after = null;
+            try {
+                before = gitText(rootDir, ['show', `${sha}^:package.json`]);
+            } catch {
+                before = null;
+            }
+            try {
+                after = gitText(rootDir, ['show', `${sha}:package.json`]);
+            } catch {
+                after = null;
+            }
+            packageJsonDiff = { before, after };
+        }
+        if (isReleasableCommit(subject, files, packageJsonDiff ? { packageJsonDiff } : undefined)) {
             commits.push({
                 sha,
                 shortSha: sha.slice(0, 7),
