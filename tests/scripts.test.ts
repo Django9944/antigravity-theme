@@ -1105,3 +1105,163 @@ describe('CI Automation Bot Branch Guard & Failure Alerts', () => {
     expect(match?.number).toBe(12);
   });
 });
+
+interface CheckReleaseStateModule {
+  checkGitHubReleaseState(input: {
+    repo: string;
+    tag: string;
+    token?: string;
+    fetchFn?: (url: string, init?: RequestInit) => Promise<{
+      status: number;
+      statusText?: string;
+      json(): Promise<unknown>;
+      text?(): Promise<string>;
+    }>;
+  }): Promise<'published' | 'draft' | 'missing'>;
+  checkNpmPackageVersion(input: {
+    pkgName: string;
+    version: string;
+    fetchFn?: (url: string, init?: RequestInit) => Promise<{
+      status: number;
+      statusText?: string;
+      text?(): Promise<string>;
+    }>;
+  }): Promise<'published' | 'missing'>;
+}
+
+const RELEASE_STATE_SCRIPT = resolve(ROOT_DIR, '.github/scripts/check-release-state.mjs');
+
+async function loadReleaseStateChecker(): Promise<CheckReleaseStateModule> {
+  return (await import(pathToFileURL(RELEASE_STATE_SCRIPT).href)) as CheckReleaseStateModule;
+}
+
+describe('CI Release State API Checks & Pages Symlink Guard', () => {
+  it('distinguishes 200 published, 404+draft, 404 missing, and explicit GitHub API errors', async () => {
+    const checker = await loadReleaseStateChecker();
+
+    await expect(
+      checker.checkGitHubReleaseState({
+        repo: 'Django9944/antigravity-theme',
+        tag: 'v0.3.0',
+        fetchFn: async (url) => {
+          expect(url).toBe('https://api.github.com/repos/Django9944/antigravity-theme/releases/tags/v0.3.0');
+          return { status: 200, json: async () => ({ draft: false, tag_name: 'v0.3.0' }) };
+        },
+      }),
+    ).resolves.toBe('published');
+
+    await expect(
+      checker.checkGitHubReleaseState({
+        repo: 'Django9944/antigravity-theme',
+        tag: 'v0.3.0',
+        fetchFn: async (url) => {
+          if (url.endsWith('/releases/tags/v0.3.0')) {
+            return { status: 404, json: async () => ({ message: 'Not Found' }) };
+          }
+          expect(url).toBe('https://api.github.com/repos/Django9944/antigravity-theme/releases?per_page=100');
+          return {
+            status: 200,
+            json: async () => [
+              { draft: true, tag_name: 'v0.3.0' },
+              { draft: false, tag_name: 'v0.2.8' },
+            ],
+          };
+        },
+      }),
+    ).resolves.toBe('draft');
+
+    await expect(
+      checker.checkGitHubReleaseState({
+        repo: 'Django9944/antigravity-theme',
+        tag: 'v0.3.0',
+        fetchFn: async (url) => {
+          if (url.endsWith('/releases/tags/v0.3.0')) {
+            return { status: 404, json: async () => ({ message: 'Not Found' }) };
+          }
+          return { status: 200, json: async () => [{ draft: false, tag_name: 'v0.2.8' }] };
+        },
+      }),
+    ).resolves.toBe('missing');
+
+    await expect(
+      checker.checkGitHubReleaseState({
+        repo: 'Django9944/antigravity-theme',
+        tag: 'v0.3.0',
+        fetchFn: async () => ({
+          status: 403,
+          statusText: 'Forbidden',
+          json: async () => ({ message: 'API rate limit exceeded' }),
+          text: async () => 'API rate limit exceeded',
+        }),
+      }),
+    ).rejects.toThrow(/403/);
+
+    await expect(
+      checker.checkGitHubReleaseState({
+        repo: 'Django9944/antigravity-theme',
+        tag: 'v0.3.0',
+        fetchFn: async () => {
+          throw new Error('ECONNRESET');
+        },
+      }),
+    ).rejects.toThrow(/ECONNRESET/);
+  });
+
+  it('distinguishes npm 200 published, 404 missing, and explicit registry errors', async () => {
+    const checker = await loadReleaseStateChecker();
+
+    await expect(
+      checker.checkNpmPackageVersion({
+        pkgName: '@django9944/antigravity-theme',
+        version: '0.3.0',
+        fetchFn: async (url) => {
+          expect(url).toBe('https://registry.npmjs.org/%40django9944%2Fantigravity-theme/0.3.0');
+          return { status: 200 };
+        },
+      }),
+    ).resolves.toBe('published');
+
+    await expect(
+      checker.checkNpmPackageVersion({
+        pkgName: '@django9944/antigravity-theme',
+        version: '0.3.0',
+        fetchFn: async () => ({ status: 404 }),
+      }),
+    ).resolves.toBe('missing');
+
+    for (const status of [429, 500, 503]) {
+      await expect(
+        checker.checkNpmPackageVersion({
+          pkgName: '@django9944/antigravity-theme',
+          version: '0.3.0',
+          fetchFn: async () => ({
+            status,
+            statusText: 'Registry Error',
+            text: async () => 'upstream error',
+          }),
+        }),
+      ).rejects.toThrow(new RegExp(String(status)));
+    }
+  });
+
+  it('rejects any symlink inside a staged Pages bundle pointing outside _site', () => {
+    const root = makeTempDir('agy-pages-sym-');
+    const siteDir = join(root, '_site');
+    const externalFile = join(root, 'outside-secret.txt');
+    mkdirSync(join(siteDir, 'preview'), { recursive: true });
+    writeFileSync(externalFile, 'secret', 'utf8');
+    writeFileSync(join(siteDir, 'index.html'), '<h1>OK</h1>', 'utf8');
+
+    let symOk = false;
+    try {
+      symlinkSync(externalFile, join(siteDir, 'preview', 'leak.txt'));
+      symOk = true;
+    } catch {
+      // Skip on restricted Windows filesystems without symlink privilege.
+    }
+    if (!symOk) return;
+
+    const res = spawnSync('bash', ['-c', 'test -z "$(find "$1" -type l)"', '_', siteDir], { encoding: 'utf8' });
+    expect(res.status).not.toBe(0);
+  });
+});
