@@ -30,7 +30,7 @@
 
 ### 三步一键启用
 
-1. **下载安装包**：前往 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 下载对应系统的 **`antigravity-theme-v0.3.1-macos.zip`** 或 **`antigravity-theme-v0.3.1-windows.zip`** 并解压。
+1. **下载安装包**：前往 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 下载对应系统的 **`antigravity-theme-v0.3.2-macos.zip`** 或 **`antigravity-theme-v0.3.2-windows.zip`** 并解压。
 2. **双击脚本一键操作**：
 
 | 操作 | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -171,7 +171,7 @@ gh attestation verify antigravity-theme-v<ver>-macos.zip --repo Django9944/antig
 
 ## 当前项目状态与本地开发
 
-- **当前版本**：`v0.3.1`
+- **当前版本**：`v0.3.2`
 - **发布渠道**：[GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 与 [npm（`@django9944/antigravity-theme`）](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **开源协议**：[MIT License](./LICENSE)
 
@@ -194,7 +194,11 @@ pnpm preview          # 在 http://127.0.0.1:4173/preview/ 启动三栏交互仿
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.3.1](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.1) （当前最新版本 / Latest）
+### [v0.3.2](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.2) （当前最新版本 / Latest）
+
+- 5e9382f: Prevent confirmation dialogs and nested Base UI submenus from bleeding background text through by excluding dialog popups from `[data-base-ui-portal]` popover rules and raising modal/popover surface opacity.
+
+### [v0.3.1](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.1)
 
 - ae706a6: Harden Windows `install.ps1`: enable `Set-StrictMode -Version Latest`, quote empty arguments as `""` in `Format-CmdArg`, decode OEM output for Windows system commands (`schtasks.exe`), relaunch using the current PowerShell host executable (`Get-CurrentPowerShellExe`), align the running-client close prompt default to `Y` with `install.sh`, unregister scheduled tasks before deleting theme/engine directories even if theme files are locked, and separate final-verify rollback execution from failure reporting.
 - 6baf136: Skip full-document modal and maximize-button `querySelectorAll` scans in `structObs` during streaming frames unless added or removed nodes match modal or maximize-pane selectors, and merge the duplicate maximize-button queries into `syncMaximizeControls`.

@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.3.2
+
+### Patch Changes
+
+- 5e9382f: Prevent confirmation dialogs and nested Base UI submenus from bleeding background text through by excluding dialog popups from `[data-base-ui-portal]` popover rules and raising modal/popover surface opacity.
+
 ## 0.3.1
 
 ### Patch Changes
