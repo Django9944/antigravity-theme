@@ -68,6 +68,11 @@ export function createPreviewServer(rootDir = ROOT_DIR): import('node:http').Ser
     return;
   }
 
+  if (decodedPath.includes('\\')) {
+    sendText(res, 403, 'Forbidden');
+    return;
+  }
+
   if (decodedPath === '/' || decodedPath === '/preview') {
     res.writeHead(302, {
       Location: '/preview/',
@@ -110,7 +115,7 @@ export function createPreviewServer(rootDir = ROOT_DIR): import('node:http').Ser
     if (stat.isDirectory()) {
       if (!decodedPath.endsWith('/')) {
         res.writeHead(302, {
-          Location: `${decodedPath}/`,
+          Location: `/${segments.map((seg) => encodeURIComponent(seg)).join('/')}/`,
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
         });
