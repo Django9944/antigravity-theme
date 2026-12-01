@@ -1233,7 +1233,7 @@ try {
                 ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path, '-AppPath', appDir, '-DisableAutoHeal', '-NonInteractive'],
                 { encoding: 'utf8', env: { ...process.env, PATH: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32') } }
             );
-            assert.equal(disRes.status, 0, `Windows -DisableAutoHeal without node failed:\n${winOutput(disRes)}`);
+            assert.equal(disRes.status, 0, `Windows -DisableAutoHeal without node failed:\n${disRes.stdout}\n${disRes.stderr}`);
         });
     }
 
