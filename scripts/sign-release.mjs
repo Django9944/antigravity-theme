@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 // Signs and verifies release checksum files with Ed25519. Zero dependencies (node:crypto only),
 // so the protected publish job can run it without `pnpm install`.
 //

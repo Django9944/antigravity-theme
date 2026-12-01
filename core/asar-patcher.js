@@ -1,9 +1,10 @@
 #!/usr/bin/env node
+// @ts-check
 'use strict';
 
 // Ensure Electron's built-in ASAR filesystem intercept never hijacks fs calls when run directly
 if (require.main === module) {
-    process.noAsar = true;
+    /** @type {NodeJS.Process & { noAsar?: boolean }} */ (process).noAsar = true;
 }
 
 const fs = require('fs');

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 'use strict';
 
 import fs from 'node:fs';
@@ -201,7 +202,11 @@ function httpsGet(url, { allowedHosts, pathPrefix = '', maxRedirects = 5, timeou
     });
 }
 
-/** Buffers a response of at most `maxBytes`. */
+/**
+ * Buffers a response of at most `maxBytes`.
+ * @param {string} url
+ * @param {{ maxBytes: number, allowedHosts: readonly string[], pathPrefix?: string, maxRedirects?: number, timeoutMs?: number, requestFn?: (url: string, options: import('node:https').RequestOptions, onResponse: (res: import('node:http').IncomingMessage) => void) => import('node:http').ClientRequest }} options
+ */
 export function fetchBuffer(url, { maxBytes, ...options }) {
     return httpsGet(url, options, (res, req) => new Promise((resolve, reject) => {
         const declared = Number(res.headers['content-length']);

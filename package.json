@@ -58,7 +58,7 @@
   ],
   "scripts": {
     "build": "tsx src/build.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.js.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:asar": "node tests/test-asar-patcher.mjs",
