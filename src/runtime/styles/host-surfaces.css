@@ -635,6 +635,10 @@ div[class*="animate-modalFadeIn"]:not([class*="inset-0"]):not(:has([data-testid=
   box-shadow: var(--ag-shadow-popover) !important;
 }
 
+:is([role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [data-dialog-popup], [data-alert-dialog-popup], [data-radix-dialog-content], [data-radix-alert-dialog-content]):not(.settings-modal-container):not([aria-label="Settings"]):not([data-testid^="overview-panel-host-"]):not([data-testid="media-modal"]) button:not([class*="bg-primary"]):not([class*="bg-destructive"]):not([class*="bg-red-"]):not([class*="bg-blue-"]):not(:disabled):is(:hover, :focus-visible) {
+  background-color: rgba(15, 23, 42, 0.08) !important;
+}
+
 [role="menuitem"],
 [role="option"] {
   color: var(--ag-fg) !important;

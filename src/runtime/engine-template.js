@@ -1201,7 +1201,7 @@
 
         if (dropdown) {
             if (activeId !== 'stock') {
-                const fallbackBg = isDarkTheme ? 'rgba(18, 24, 34, 0.78)' : 'rgba(248, 251, 255, 0.88)';
+                const fallbackBg = isDarkTheme ? 'rgba(18, 24, 34, 1)' : 'rgba(248, 251, 255, 1)';
                 const fallbackBorder = isDarkTheme ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.10)';
                 const fallbackShadow = isDarkTheme
                     ? '0 14px 36px rgba(0, 0, 0, 0.62), 0 4px 12px rgba(0, 0, 0, 0.38)'
@@ -1210,11 +1210,11 @@
                 dropdown.style.borderColor = `var(--ag-popover-border, ${fallbackBorder})`;
                 dropdown.style.boxShadow = `var(--ag-shadow-popover, ${fallbackShadow})`;
             } else if (isDarkTheme) {
-                dropdown.style.background = 'rgba(24, 24, 27, 0.94)';
+                dropdown.style.background = 'rgba(24, 24, 27, 1)';
                 dropdown.style.borderColor = 'rgba(255, 255, 255, 0.12)';
                 dropdown.style.boxShadow = '0 14px 36px rgba(0, 0, 0, 0.62), 0 4px 12px rgba(0, 0, 0, 0.38)';
             } else {
-                dropdown.style.background = 'rgba(255, 255, 255, 0.96)';
+                dropdown.style.background = 'rgba(255, 255, 255, 1)';
                 dropdown.style.borderColor = 'rgba(0, 0, 0, 0.08)';
                 dropdown.style.boxShadow = '0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06)';
             }
@@ -1465,7 +1465,7 @@
         dropdown.style.cssText = `
             display: none;
             position: fixed;
-            background: rgba(255, 255, 255, 0.96);
+            background: rgba(255, 255, 255, 1);
             backdrop-filter: var(--ag-blur-2xl);
             -webkit-backdrop-filter: var(--ag-blur-2xl);
             border: 1px solid rgba(0, 0, 0, 0.08);

@@ -989,16 +989,8 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     }
 
     const bundleTs = readFileSync(resolve(ROOT_DIR, 'src/adapters/runtime-bundle.ts'), 'utf8');
-    const modalDarkMatch = /const modalGlassBg = isDark\s*\?\s*`rgba\(\$\{popoverRgb\.join\(', '\)\},\s*([0-9.]+)\)`/.exec(
-      bundleTs,
-    );
-    const popoverDarkMatch =
-      /const popoverGlassBg = isDark\s*\?\s*`rgba\(\$\{popoverRgb\.join\(', '\)\},\s*([0-9.]+)\)`/.exec(bundleTs);
-
-    expect(modalDarkMatch, 'runtime-bundle.ts must define dark modalGlassBg alpha').not.toBeNull();
-    expect(popoverDarkMatch, 'runtime-bundle.ts must define dark popoverGlassBg alpha').not.toBeNull();
-    expect(Number(modalDarkMatch![1])).toBeGreaterThanOrEqual(0.95);
-    expect(Number(popoverDarkMatch![1])).toBeGreaterThanOrEqual(0.88);
+    expect(bundleTs).toContain('const popoverGlassBg = `rgba(${popoverRgb.join(\', \')}, 1)`;');
+    expect(bundleTs).toContain('const modalGlassBg = `rgba(${popoverRgb.join(\', \')}, 1)`;');
 
     const currentJs = readFileSync(resolve(ROOT_DIR, 'dist/runtime/current.js'), 'utf8');
     const tokenKeysMatch = /const TOKEN_KEYS = (\[[^\n]+\]);/.exec(currentJs);
@@ -1007,7 +999,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     expect(themesMatch, 'current.js must embed THEMES').not.toBeNull();
 
     const tokenKeys = JSON.parse(tokenKeysMatch![1]!) as string[];
-    const themes = JSON.parse(themesMatch![1]!) as Array<{ id: string; td?: string[] }>;
+    const themes = JSON.parse(themesMatch![1]!) as Array<{ id: string; t?: string[]; td?: string[] }>;
     const modalIdx = tokenKeys.indexOf('--ag-surface-modal');
     const popoverIdx = tokenKeys.indexOf('--ag-surface-popover');
     expect(modalIdx).toBeGreaterThanOrEqual(0);
@@ -1017,16 +1009,26 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       const m = /^rgba\(\d+,\s*\d+,\s*\d+,\s*([0-9.]+)\)$/.exec(value ?? '');
       return m ? Number(m[1]) : NaN;
     };
-    const darkFamilies = themes.filter((t) => Array.isArray(t.td));
-    expect(darkFamilies.length).toBeGreaterThanOrEqual(7);
-    for (const family of darkFamilies) {
-      expect(parseRgbaAlpha(family.td![modalIdx]), `${family.id} dark --ag-surface-modal alpha`).toBeGreaterThanOrEqual(
-        0.95,
+    const nonStockFamilies = themes.filter((t) => Array.isArray(t.t) && Array.isArray(t.td));
+    expect(nonStockFamilies.length).toBe(7);
+    for (const family of nonStockFamilies) {
+      expect(parseRgbaAlpha(family.t![modalIdx]), `${family.id} light --ag-surface-modal alpha`).toBe(1);
+      expect(parseRgbaAlpha(family.t![popoverIdx]), `${family.id} light --ag-surface-popover alpha`).toBe(1);
+      expect(parseRgbaAlpha(family.td![modalIdx]), `${family.id} dark --ag-surface-modal alpha`).toBe(1);
+      expect(parseRgbaAlpha(family.td![popoverIdx]), `${family.id} dark --ag-surface-popover alpha`).toBe(1);
+    }
+
+    const engineTemplate = readFileSync(resolve(ROOT_DIR, 'src/runtime/engine-template.js'), 'utf8');
+    expect(engineTemplate).toContain("const fallbackBg = isDarkTheme ? 'rgba(18, 24, 34, 1)' : 'rgba(248, 251, 255, 1)';");
+    expect(engineTemplate).toContain("dropdown.style.background = 'rgba(24, 24, 27, 1)';");
+    expect(engineTemplate).toContain("dropdown.style.background = 'rgba(255, 255, 255, 1)';");
+    expect(engineTemplate).toContain('background: rgba(255, 255, 255, 1);');
+
+    for (const rel of ['src/runtime/styles/host-surfaces.css', 'src/runtime/styles/host-dark-overrides.css']) {
+      const css = readFileSync(resolve(ROOT_DIR, rel), 'utf8');
+      expect(css, `${rel} must define modal button :hover/:focus-visible feedback`).toMatch(
+        /\[role="alertdialog"\][\s\S]*?button[\s\S]*?:is\(:hover,\s*:focus-visible\)\s*\{[^}]*background-color:/,
       );
-      expect(
-        parseRgbaAlpha(family.td![popoverIdx]),
-        `${family.id} dark --ag-surface-popover alpha`,
-      ).toBeGreaterThanOrEqual(0.88);
     }
   });
 });
