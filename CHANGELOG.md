@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.3.3
+
+### Patch Changes
+
+- 734c512: Unify all floating menus, submenus, popovers, dropdowns, and confirmation modals to 100% opaque surfaces and restore visible hover/focus backgrounds on secondary modal buttons such as Cancel.
+
 ## 0.3.2
 
 ### Patch Changes
