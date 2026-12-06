@@ -1,6 +1,6 @@
 {
   "name": "@django9944/antigravity-theme",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "OKLCH matte & aurora glass theme system (7 families × Dark/Light) + zero-resign macOS/Windows desktop ASAR patcher for Antigravity.",
   "license": "MIT",
   "type": "module",
