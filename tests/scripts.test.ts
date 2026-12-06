@@ -1560,3 +1560,83 @@ describe('Build Manifest Integrity & Atomic dist/ Swap (Task 34)', () => {
     expect(existsSync(join(sb.rootDir, 'manifest.json.tmp'))).toBe(false);
   });
 });
+
+describe('Governance & Signature Claims Checker (OPT-01 / OPT-10)', () => {
+  async function loadDocClaimsChecker(): Promise<{
+    checkDocClaims: (rootDir?: string) => { ok: boolean; errors: string[] };
+  }> {
+    return (await import(pathToFileURL(resolve(ROOT_DIR, 'scripts/check-doc-claims.mjs')).href)) as {
+      checkDocClaims: (rootDir?: string) => { ok: boolean; errors: string[] };
+    };
+  }
+
+  function createDocSandbox(): string {
+    const dir = makeTempDir('agy-doc-claims-');
+    mkdirSync(join(dir, 'docs'), { recursive: true });
+    mkdirSync(join(dir, '.github/ISSUE_TEMPLATE'), { recursive: true });
+    for (const rel of [
+      'docs/disallowed-terms.json',
+      'README.md',
+      'README.zh-CN.md',
+      'SECURITY.md',
+      'VISION.md',
+      'MAINTAINERS.md',
+      'package.json',
+      '.github/ISSUE_TEMPLATE/visual-bug.yml',
+    ]) {
+      cpSync(resolve(ROOT_DIR, rel), resolve(dir, rel));
+    }
+    return dir;
+  }
+
+  it('passes against the repository root governance docs', async () => {
+    const { checkDocClaims } = await loadDocClaimsChecker();
+    const res = checkDocClaims(ROOT_DIR);
+    expect(res.errors).toEqual([]);
+    expect(res.ok).toBe(true);
+  });
+
+  it('rejects disallowed terms without requiredContext, unqualified TCC claims, stale SECURITY refs, and naked package description', async () => {
+    const { checkDocClaims } = await loadDocClaimsChecker();
+
+    const dir = createDocSandbox();
+    const readme = readFileSync(resolve(dir, 'README.md'), 'utf8');
+    writeFileSync(
+      resolve(dir, 'README.md'),
+      `${readme}\n\nThis paragraph falsely claims zero-resign keeps everything valid.\n`,
+      'utf8',
+    );
+    const termRes = checkDocClaims(dir);
+    expect(termRes.ok).toBe(false);
+    expect(termRes.errors.some((e) => e.includes('zero-resign') && e.includes('requiredContext'))).toBe(true);
+
+    const tccDir = createDocSandbox();
+    const vision = readFileSync(resolve(tccDir, 'VISION.md'), 'utf8');
+    writeFileSync(
+      resolve(tccDir, 'VISION.md'),
+      `${vision}\n\nPatching leaves macOS TCC permissions stay intact automatically.\n`,
+      'utf8',
+    );
+    const tccRes = checkDocClaims(tccDir);
+    expect(tccRes.ok).toBe(false);
+    expect(tccRes.errors.some((e) => e.includes('designated requirement'))).toBe(true);
+
+    const secDir = createDocSandbox();
+    const sec = readFileSync(resolve(secDir, 'SECURITY.md'), 'utf8')
+      .replace('## Trust boundary', '## Removed heading')
+      .replace('Hook v3', 'Hook v2');
+    writeFileSync(resolve(secDir, 'SECURITY.md'), sec, 'utf8');
+    const secRes = checkDocClaims(secDir);
+    expect(secRes.ok).toBe(false);
+    expect(secRes.errors.some((e) => e.includes('## Trust boundary'))).toBe(true);
+    expect(secRes.errors.some((e) => e.includes('Hook v2'))).toBe(true);
+
+    const pkgDir = createDocSandbox();
+    const pkg = JSON.parse(readFileSync(resolve(pkgDir, 'package.json'), 'utf8')) as { description: string };
+    pkg.description = 'Theme system + zero-resign patcher';
+    writeFileSync(resolve(pkgDir, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
+    const pkgRes = checkDocClaims(pkgDir);
+    expect(pkgRes.ok).toBe(false);
+    expect(pkgRes.errors.some((e) => e.includes('package.json description'))).toBe(true);
+  });
+});

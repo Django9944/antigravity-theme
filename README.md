@@ -12,7 +12,7 @@
 >
 > **[Vision](./VISION.md) · [Agents Guide](./AGENTS.md) · [Contributing](./CONTRIBUTING.md) · [Security](./SECURITY.md) · [Code of Conduct](./CODE_OF_CONDUCT.md) · [Discussions](https://github.com/Django9944/antigravity-theme/discussions)**
 
-**Antigravity Theme** (`@django9944/antigravity-theme`) is an **OKLCH Matte & Aurora Glass theme system** (**7 celestial families × Dark / Light = 14 variants + non-intrusive `Stock` reset**) paired with a **zero-resign macOS & Windows desktop installer** built exclusively for the **Antigravity 2.0 Agent Desktop App**. Install in one click without breaking macOS TCC permissions (`_CodeSignature` & `Info.plist` untouched), switch themes live from the floating top-right capsule, or export deterministic W3C DTCG / CSS / Shiki / Mermaid design tokens.
+**Antigravity Theme** (`@django9944/antigravity-theme`) is an **OKLCH Matte & Aurora Glass theme system** (**7 celestial families × Dark / Light = 14 variants + non-intrusive `Stock` reset**) paired with a **non-resigning macOS & Windows desktop installer** built exclusively for the **Antigravity 2.0 Agent Desktop App**. Install in one click: `_CodeSignature`, `Info.plist`, and the main executable stay untouched so normal app launch and macOS TCC permissions persist via the app's `designated requirement` (while full bundle `CodeResources` seal verification reflects the local `app.asar` patch until `--uninstall`; see [Code signature impact](./SECURITY.md#code-signature-impact)), switch themes live from the floating top-right capsule, or export deterministic W3C DTCG / CSS / Shiki / Mermaid design tokens.
 
 > [!NOTE]
 > **Scope Boundary**: Purpose-built exclusively for the **Antigravity 2.0 Agent Desktop App** (Left-hand Sidebar · Chat Canvas · Auxiliary Pane). It is not a code editor theme (excludes Antigravity IDE, VS Code, and other code editors).
@@ -47,6 +47,13 @@ For terminal power users, CI verification, or enabling silent auto-reapply after
 
 **macOS (`install.sh` — `Hook v3`)**
 
+### Known-Good Version Matrix
+
+| Host Version | Theme Version | Minimum Direct-Upgrade Version | Verified Date | Source |
+| :--- | :--- | :--- | :--- | :--- |
+| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | Real-host macOS + `antigravity-watch.yml` |
+| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
+
 ```bash
 ./install.sh --install             # Backup stock app.asar, inject Hook v3, deploy dist/runtime/current.{css,js}
 ./install.sh --doctor              # Read-only ASAR compatibility, anchor & SHA-256 block integrity check
@@ -73,7 +80,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 ### First-Run Notes
 
 - **macOS Gatekeeper Quarantine**: Extracted release ZIPs carry `com.apple.quarantine`. Either Right-Click -> **Open** `install.command` on first launch, or clear quarantine on the extracted folder before running:
-  ```bash
+  ### Known-Good Version Matrix
+
+| Host Version | Theme Version | Minimum Direct-Upgrade Version | Verified Date | Source |
+| :--- | :--- | :--- | :--- | :--- |
+| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | Real-host macOS + `antigravity-watch.yml` |
+| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
+
+```bash
   xattr -dr com.apple.quarantine ./antigravity-theme-*-macos
   ```
 - **macOS "App Management" Permission & Background Auto-Heal**: Modifying `/Applications/Antigravity.app` requires granting Terminal (or the launcher app) access under **System Settings -> Privacy & Security -> App Management**. macOS restricts background `LaunchAgent` processes from writing inside `/Applications/*.app`: if an Antigravity host upgrade resets `app.asar`, `--auto-heal` may log `PERMISSION_DENIED` rather than silently failing — double-click `install.command` or run `./install.sh --install` interactively to re-apply.
@@ -93,6 +107,13 @@ Antigravity Theme (`Hook v3`) writes only to the locations below and never modif
 | **Auto-Heal Logs & Alert State** | `~/Library/Application Support/Antigravity/custom-theme-autoheal.{log,state}` | `%APPDATA%\Antigravity\custom-theme-autoheal.log` |
 
 Running `--uninstall` (macOS) or `-Uninstall` (Windows) strips the hook cleanly from the current `app.asar` (falling back to `app.asar.stock` only when `app.asar.stock.json` confirms the matching host version and SHA-256), deletes the `custom-theme/` payloads, removes the `engine/` copy, and unregisters/deletes both current and legacy LaunchAgents / Scheduled Tasks. To also wipe leftover backups and logs manually after uninstalling:
+
+### Known-Good Version Matrix
+
+| Host Version | Theme Version | Minimum Direct-Upgrade Version | Verified Date | Source |
+| :--- | :--- | :--- | :--- | :--- |
+| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | Real-host macOS + `antigravity-watch.yml` |
+| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
 
 ```bash
 # macOS optional cleanup of backup & auto-heal logs
@@ -130,10 +151,20 @@ Try every variant, toggle Aurora mesh backdrops, test `#FFFFFF` / `#000000` wors
 ## Why Antigravity Theme? (Architecture & Safety Highlights)
 
 - **Perceptual `OKLCH` + Quantitative `APCA`/`WCAG 2.1` Gates**: Every variant across all 14 palettes passes automated `APCA` (`L1 ≥ 75`, `L2 ≥ 60`, `L3 ≥ 45`) and `WCAG 2.1` checks against pure `#FFFFFF` / `#000000` worst-case backdrops, plus opaque `@media (prefers-reduced-transparency: reduce)` fallbacks.
-- **Zero-Resign ASAR Injection (`core/asar-patcher.js`, `Hook v3`)**: Rebuilds the ASAR header JSON and per-file / 4 MB multi-block SHA-256 integrity hashes cleanly while leaving `Info.plist` and `_CodeSignature` untouched so macOS Accessibility and Screen Recording permissions stay intact.
+- **Non-Resigning ASAR Header Injection (`core/asar-patcher.js`, `Hook v3`)**: Rebuilds the ASAR header JSON and per-file / 4 MB multi-block SHA-256 integrity hashes cleanly while leaving `Info.plist`, the main binary, and `_CodeSignature` untouched so normal launch and macOS Accessibility/Screen Recording TCC permissions stay intact via the app's `designated requirement`. Full bundle `CodeResources` seal verification fails while `app.asar` is patched (`--uninstall` restores clean verification).
 - **Self-Healing & Smart Updater (`core/updater.js`)**: Verifies `SHA256SUMS.txt` before applying updates, performs zero-restart hot CSS/JS swaps when `hookVersion` is unchanged, heals stale stock backups, and restores `app.asar.stock` byte-for-byte on `--uninstall`.
 - **Dual Upstream CI Watch**: `.github/workflows/upstream-sync.yml` tracks official Antigravity CSS variables weekly, while `.github/workflows/antigravity-watch.yml` tests real Electron `app.asar` compatibility daily.
 - **Single-Pipeline Design Token Exports (`@django9944/antigravity-theme`)**: Compiles deterministic `theme.json` (W3C DTCG), `variables.css` (`--color-*` & `--agy-*`), `code-theme.json` (Shiki), `mermaid.json`, and `dist/runtime/current.{css,js}` from one TypeScript `SemanticIR` source.
+
+### Code Signature & Affected Deployment Scenarios
+
+Because patching `app.asar` modifies a sealed resource listed in `Contents/_CodeSignature/CodeResources` (see [`SECURITY.md#code-signature-impact`](./SECURITY.md#code-signature-impact)), do not deploy the desktop ASAR patcher in environments that strictly enforce full bundle seal verification:
+
+| Deployment Scenario | Impact & Guidance |
+| :--- | :--- |
+| **MDM-managed enterprise devices** | Device compliance policies enforcing `codesign --verify --deep --strict` will flag the modified `app.asar`. |
+| **Security & EDR software relying on signature verification** | Endpoint agents auditing full app-bundle `CodeResources` seals may quarantine or block the modified bundle. |
+| **Secondary redistribution requiring notarization** | Apple notarization verifies the complete sealed bundle; modified `.app` bundles cannot be notarized or redistributed as-is. |
 
 ## Release Assets & NPM Package Exports
 
@@ -174,6 +205,13 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 - **Current Version**: `v0.3.5`
 - **Distribution**: [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) (`ZIP` bundles + `SHA256SUMS.txt`) & [npm (`@django9944/antigravity-theme`)](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **License**: [MIT License](./LICENSE)
+
+### Known-Good Version Matrix
+
+| Host Version | Theme Version | Minimum Direct-Upgrade Version | Verified Date | Source |
+| :--- | :--- | :--- | :--- | :--- |
+| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | Real-host macOS + `antigravity-watch.yml` |
+| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
 
 ```bash
 pnpm install
@@ -290,6 +328,7 @@ pnpm preview          # Launch interactive 3-pane preview at http://127.0.0.1:41
 | AI Agent Collaboration & Architecture Rules | [`AGENTS.md`](./AGENTS.md) |
 | Contributing Guidelines & Human Ownership Policy | [`CONTRIBUTING.md`](./CONTRIBUTING.md) |
 | Security Model, ASAR Trust Boundaries & Vulnerability Reporting | [`SECURITY.md`](./SECURITY.md) |
+| Active Maintainers & Handover Checklist | [`MAINTAINERS.md`](./MAINTAINERS.md) |
 | Community Code of Conduct | [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md) |
 | Third-Party Open-Source Notices | [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) |
 

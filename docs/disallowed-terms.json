@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "targetFiles": [
+    "README.md",
+    "README.zh-CN.md",
+    "SECURITY.md",
+    "VISION.md"
+  ],
+  "requiredContext": [
+    "封印校验",
+    "seal verification",
+    "CodeResources",
+    "_CodeSignature",
+    "seal"
+  ],
+  "terms": [
+    {
+      "term": "零重签",
+      "requiredContext": [
+        "封印校验",
+        "seal verification",
+        "CodeResources",
+        "_CodeSignature",
+        "seal"
+      ]
+    },
+    {
+      "term": "无损",
+      "requiredContext": [
+        "封印校验",
+        "seal verification",
+        "CodeResources",
+        "_CodeSignature",
+        "seal"
+      ]
+    },
+    {
+      "term": "zero-resign",
+      "requiredContext": [
+        "封印校验",
+        "seal verification",
+        "CodeResources",
+        "_CodeSignature",
+        "seal"
+      ]
+    },
+    {
+      "term": "no resign",
+      "requiredContext": [
+        "封印校验",
+        "seal verification",
+        "CodeResources",
+        "_CodeSignature",
+        "seal"
+      ]
+    },
+    {
+      "term": "signature intact",
+      "requiredContext": [
+        "封印校验",
+        "seal verification",
+        "CodeResources",
+        "_CodeSignature",
+        "seal"
+      ]
+    },
+    {
+      "term": "签名仍然有效",
+      "requiredContext": [
+        "封印校验",
+        "seal verification",
+        "CodeResources",
+        "_CodeSignature",
+        "seal"
+      ]
+    }
+  ]
+}

@@ -61,30 +61,71 @@ body:
         - Auxiliary Pane — Files Changed Diff
         - Auxiliary Pane — Terminals (ANSI 16-Color)
         - Auxiliary Pane — Browser Pane
-        - Floating Popovers / Menus / Overview Panel Transitions
+        - Floating Popovers / Menus / Settings Dropdowns / Overview Panel Transitions
         - Embedded HTML / MCP Apps (--color-* Host CSS Variables)
         - Frosted Glass / Reduced Transparency Fallback
     validations:
       required: true
 
   - type: input
-    id: environment
+    id: host_version
     attributes:
-      label: Environment & Versions
-      description: Antigravity Theme version (e.g. v0.2.0), Antigravity 2.0 host app version, OS (macOS/Windows), and display scaling.
-      placeholder: "e.g., Antigravity Theme v0.2.0, Antigravity App 2.0.x, macOS Sequoia 15.4 arm64, Retina 2x"
+      label: Antigravity Host Version
+      description: Version of the Antigravity 2.0 desktop app (also shown in `--doctor` or About dialog).
+      placeholder: "e.g., 2.38.0"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating System & Architecture
+      description: OS version, CPU architecture, and display scaling.
+      placeholder: "e.g., macOS Sequoia 15.4 arm64 (Retina 2x) or Windows 11 24H2 x64"
+    validations:
+      required: true
+
+  - type: input
+    id: theme_version
+    attributes:
+      label: Antigravity Theme Version
+      description: Installed Antigravity Theme version (shown in `--doctor` `Theme Version` line).
+      placeholder: "e.g., v0.3.5"
+    validations:
+      required: true
+
+  - type: input
+    id: runtime_health
+    attributes:
+      label: Runtime Health (`Mode` and `Static Missing`)
+      description: Copy `Mode` and `Static Missing` from your `--doctor` output (write `NOT_ENOUGH_INFO` if unavailable).
+      placeholder: "e.g., Mode: full | Static Missing: - (or Mode: degraded | Static Missing: pane-titlebar-toolbar)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor_output
+    attributes:
+      label: "`--doctor` Diagnostic Output (Required)"
+      description: Run `./install.sh --doctor` (macOS) or `install.ps1 -Doctor` (Windows) and paste the complete sanitized output (including `Patch Status`, `Mode`, and `Static Missing`).
+      placeholder: |
+        --- Antigravity Theme Doctor ---
+        Theme Version  : v0.3.5 (Django9944/antigravity-theme)
+        Platform       : darwin/arm64 (Node v22.x)
+        Patch Status   : PATCHED_V3
+        ...
     validations:
       required: true
 
   - type: textarea
     id: reproduction
     attributes:
-      label: Observed Behavior, Reproduction Steps & Doctor Output
-      description: State what happened, shortest steps to reproduce, and paste `./install.sh --doctor` (macOS) or `install.ps1 -Doctor` (Windows) output if related to desktop installation. Write `NOT_ENOUGH_INFO` if unable to reproduce reliably.
+      label: Observed Behavior & Reproduction Steps
+      description: State what happened and the shortest steps to reproduce. Write `NOT_ENOUGH_INFO` if unable to reproduce reliably.
       placeholder: |
-        1. Installed v0.2.0 via `./install.sh --install`
-        2. Switched theme to `Nebula Dark`
-        3. Observed ...
+        1. Installed v0.3.5 via `./install.sh --install`
+        2. Switched theme to `Orbital Dark`
+        3. Opened Settings -> selected model dropdown -> observed ...
     validations:
       required: true
 
