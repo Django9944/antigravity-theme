@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.3.7
+
+### Patch Changes
+
+- Automated patch release: test(asar): add negative corruption tests and dual-line test summary (#78) (`058e43b`)
+
 ## 0.3.6
 
 ### Patch Changes
