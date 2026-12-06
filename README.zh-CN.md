@@ -45,14 +45,7 @@
 
 适合终端进阶用户、只读兼容性排查，或在宿主客户端升级后自动恢复主题钩子：
 
-**macOS（`install.sh` — `Hook v3`）**
-
-### 已知可用版本矩阵
-
-| 宿主版本 | 主题版本 | 最低可直升版本 | 验证日期 | 来源 |
-| :--- | :--- | :--- | :--- | :--- |
-| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | macOS 真机实测 + `antigravity-watch.yml` |
-| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
+**macOS（`install.sh` — `Hook v4`）**
 
 ```bash
 ./install.sh --install                    # 备份原厂 app.asar、注入 Hook v4 并分发 current.{css,js}（默认 notify 模式）
@@ -64,7 +57,7 @@
 ./install.sh --uninstall                  # 字节级还原原厂 app.asar 并移除 LaunchAgent、Helper App、引擎与主题目录
 ```
 
-**Windows（`install.ps1` — `Hook v3`）**
+**Windows（`install.ps1` — `Hook v4`）**
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1                     # 一键安装与分发载荷
@@ -81,22 +74,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 ### 首次运行说明
 
 - **macOS Gatekeeper 隔离属性**：从网络下载并解压的压缩包带有 `com.apple.quarantine` 标记。首次双击 `install.command` 可通过「右键 -> 打开」确认运行，或在终端对解压目录执行：
-  ### 已知可用版本矩阵
-
-| 宿主版本 | 主题版本 | 最低可直升版本 | 验证日期 | 来源 |
-| :--- | :--- | :--- | :--- | :--- |
-| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | macOS 真机实测 + `antigravity-watch.yml` |
-| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
 
 ```bash
   xattr -dr com.apple.quarantine ./antigravity-theme-*-macos
-  ```
+```
 - **macOS「App 管理」权限与后台自愈说明**：修改 `/Applications/Antigravity.app` 需要在 **系统设置 -> 隐私与安全性 -> App 管理** 中允许终端（或启动器）。此外，macOS 会限制后台 `LaunchAgent` 直接写入 `/Applications/*.app`：当 Antigravity 升级覆盖 `app.asar` 后，后台自愈若受限会在日志记录 `PERMISSION_DENIED`；此时重新双击 `install.command` 或运行 `./install.sh --install` 即可恢复。
 - **Windows 下载解除锁定（Mark-of-the-Web）**：解压 `antigravity-theme-v<ver>-windows.zip` **之前**，请右键压缩包 -> **属性** -> 勾选底部的 **解除锁定（Unblock）** -> 确定（或在 PowerShell 中运行 `Unblock-File .\antigravity-theme-v*-windows.zip`），避免触发反复权限确认或 SmartScreen 拦截。
 
 ### 写入位置与完全卸载
 
-Antigravity Theme（`Hook v3`）仅写入以下位置，且绝不改动 `Info.plist` 与 `_CodeSignature`：
+Antigravity Theme（`Hook v4`）仅写入以下位置，且绝不改动 `Info.plist` 与 `_CodeSignature`：
 
 | 写入内容 / 用途 | macOS 路径 | Windows 路径 |
 | :--- | :--- | :--- |
@@ -109,13 +96,6 @@ Antigravity Theme（`Hook v3`）仅写入以下位置，且绝不改动 `Info.pl
 | **自愈运行日志与通知状态** | `~/Library/Application Support/Antigravity/custom-theme-autoheal.{log,state}` | `%APPDATA%\Antigravity\custom-theme-autoheal.log` |
 
 运行 `--uninstall`（macOS）或 `-Uninstall`（Windows）会从当前 `app.asar` 剥离注入钩子（仅当 `app.asar.stock.json` 校验版本与 SHA-256 一致且剥离失败时才使用原厂备份回退，绝不用旧版备份覆盖新版客户端），同时自动清理 `custom-theme/`、自愈 `engine/` 目录以及新旧版 LaunchAgent / 计划任务。如需连同原厂备份与历史日志一并手动清除，可在卸载后执行：
-
-### 已知可用版本矩阵
-
-| 宿主版本 | 主题版本 | 最低可直升版本 | 验证日期 | 来源 |
-| :--- | :--- | :--- | :--- | :--- |
-| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | macOS 真机实测 + `antigravity-watch.yml` |
-| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
 
 ```bash
 # macOS 可选：清理原厂备份目录与自愈日志
@@ -248,6 +228,7 @@ gh attestation verify antigravity-theme-v<ver>-macos.zip --repo Django9944/antig
 
 | 宿主版本 | 主题版本 | 最低可直升版本 | 验证日期 | 来源 |
 | :--- | :--- | :--- | :--- | :--- |
+| `2.38.0` | `v0.4.0` | `v0.3.5` | `2026-12-07` | macOS 真机实测 + `antigravity-watch.yml` |
 | `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | macOS 真机实测 + `antigravity-watch.yml` |
 | `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
 

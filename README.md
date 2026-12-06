@@ -45,14 +45,7 @@
 
 For terminal power users, CI verification, or enabling silent auto-reapply after Antigravity host updates:
 
-**macOS (`install.sh` — `Hook v3`)**
-
-### Known-Good Version Matrix
-
-| Host Version | Theme Version | Minimum Direct-Upgrade Version | Verified Date | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | Real-host macOS + `antigravity-watch.yml` |
-| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
+**macOS (`install.sh` — `Hook v4`)**
 
 ```bash
 ./install.sh --install                    # Backup stock app.asar, inject Hook v4, deploy current.{css,js} (defaults to notify mode)
@@ -64,7 +57,7 @@ For terminal power users, CI verification, or enabling silent auto-reapply after
 ./install.sh --uninstall                  # Byte-exact stock restore & remove LaunchAgent, Helper App, engine dir, and theme dir
 ```
 
-**Windows (`install.ps1` — `Hook v3`)**
+**Windows (`install.ps1` — `Hook v4`)**
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1                     # Install & deploy payloads
@@ -81,22 +74,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 ### First-Run Notes
 
 - **macOS Gatekeeper Quarantine**: Extracted release ZIPs carry `com.apple.quarantine`. Either Right-Click -> **Open** `install.command` on first launch, or clear quarantine on the extracted folder before running:
-  ### Known-Good Version Matrix
-
-| Host Version | Theme Version | Minimum Direct-Upgrade Version | Verified Date | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | Real-host macOS + `antigravity-watch.yml` |
-| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
 
 ```bash
   xattr -dr com.apple.quarantine ./antigravity-theme-*-macos
-  ```
+```
 - **macOS "App Management" Permission & Background Auto-Heal**: Modifying `/Applications/Antigravity.app` requires granting Terminal (or the launcher app) access under **System Settings -> Privacy & Security -> App Management**. macOS restricts background `LaunchAgent` processes from writing inside `/Applications/*.app`: if an Antigravity host upgrade resets `app.asar`, `--auto-heal` may log `PERMISSION_DENIED` rather than silently failing — double-click `install.command` or run `./install.sh --install` interactively to re-apply.
 - **Windows Mark-of-the-Web (SmartScreen / Execution Policy)**: Before extracting `antigravity-theme-v<ver>-windows.zip`, right-click the ZIP -> **Properties** -> check **Unblock** -> **OK** (or run `Unblock-File .\antigravity-theme-v*-windows.zip` in PowerShell).
 
 ### Write Locations & Complete Removal
 
-Antigravity Theme (`Hook v3`) writes only to the locations below and never modifies `Info.plist` or `_CodeSignature`:
+Antigravity Theme (`Hook v4`) writes only to the locations below and never modifies `Info.plist` or `_CodeSignature`:
 
 | Artifact / Purpose | macOS Path | Windows Path |
 | :--- | :--- | :--- |
@@ -109,13 +96,6 @@ Antigravity Theme (`Hook v3`) writes only to the locations below and never modif
 | **Auto-Heal Logs & Alert State** | `~/Library/Application Support/Antigravity/custom-theme-autoheal.{log,state}` | `%APPDATA%\Antigravity\custom-theme-autoheal.log` |
 
 Running `--uninstall` (macOS) or `-Uninstall` (Windows) strips the hook cleanly from the current `app.asar` (falling back to `app.asar.stock` only when `app.asar.stock.json` confirms the matching host version and SHA-256), deletes the `custom-theme/` payloads, removes the `engine/` copy, and unregisters/deletes both current and legacy LaunchAgents / Scheduled Tasks. To also wipe leftover backups and logs manually after uninstalling:
-
-### Known-Good Version Matrix
-
-| Host Version | Theme Version | Minimum Direct-Upgrade Version | Verified Date | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | Real-host macOS + `antigravity-watch.yml` |
-| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
 
 ```bash
 # macOS optional cleanup of backup & auto-heal logs
@@ -248,6 +228,7 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 
 | Host Version | Theme Version | Minimum Direct-Upgrade Version | Verified Date | Source |
 | :--- | :--- | :--- | :--- | :--- |
+| `2.38.0` | `v0.4.0` | `v0.3.5` | `2026-12-07` | Real-host macOS + `antigravity-watch.yml` |
 | `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | Real-host macOS + `antigravity-watch.yml` |
 | `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
 
