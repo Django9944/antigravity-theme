@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.3.9
+
+### Patch Changes
+
+- Automated patch release: feat(runtime): split selector registry, add health probe and L1/L2 degradation (#85) (`445af33`)
+
 ## 0.3.8
 
 ### Patch Changes
