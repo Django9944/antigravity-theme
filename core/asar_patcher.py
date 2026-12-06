@@ -48,8 +48,9 @@ def load_hook_body(hook_body_path=DEFAULT_HOOK_BODY_PATH):
         return hf.read().replace("\r\n", "\n").rstrip()
 
 
-def build_hook_block(manifest, hook_body):
-    normalized = str(hook_body).replace("\r\n", "\n").rstrip()
+def build_hook_block(manifest, hook_body, anchor_source="exact"):
+    safe_source = "fallback-regex" if anchor_source == "fallback-regex" else "exact"
+    normalized = str(hook_body).replace("\r\n", "\n").rstrip().replace("__AGT_ANCHOR_SOURCE__", safe_source)
     return f"\n{manifest['hookStartMarker']}\n{normalized}\n{manifest['hookEndMarker']}"
 
 
@@ -103,17 +104,22 @@ def get_engine_config(manifest_path=DEFAULT_MANIFEST_PATH, hook_body_path=DEFAUL
     return cfg
 
 
-def find_anchor(text, cfg):
+def find_anchor_with_source(text, cfg):
     if not text:
-        return None
+        return None, None
     for a in cfg["anchors"]:
         if a in text:
-            return a
+            return a, "exact"
     if cfg["fallback_re"] is not None:
         m = cfg["fallback_re"].search(text)
         if m:
-            return m.group(0)
-    return None
+            return m.group(0), "fallback-regex"
+    return None, None
+
+
+def find_anchor(text, cfg):
+    anchor, _source = find_anchor_with_source(text, cfg)
+    return anchor
 
 
 def collect_utils(root):
@@ -777,10 +783,11 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
                     "检测到宿主启用了 Electron EnableEmbeddedAsarIntegrityValidation Fuse，修改 app.asar 将导致应用无法启动，已安全拒绝注入。"
                 )
             clean_u = strip_hooks(content, cfg)
-            anchor_to_use = find_anchor(clean_u, cfg)
+            anchor_to_use, anchor_source = find_anchor_with_source(clean_u, cfg)
             if not anchor_to_use:
                 raise RuntimeError("未找到注入锚点（loadHubWindowUrl / win.loadURL）")
-            new_u = clean_u.replace(anchor_to_use, anchor_to_use + cfg["hook_block"], 1)
+            hook_block = build_hook_block(manifest, cfg["hook_body"], anchor_source)
+            new_u = clean_u.replace(anchor_to_use, anchor_to_use + hook_block, 1)
             out = rebuild_asar(buf, data_start, tree, u_node, off, sz, new_u)
             with open(output_asar, "wb") as f:
                 f.write(out)
