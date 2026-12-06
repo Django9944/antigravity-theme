@@ -8,6 +8,7 @@ import {
     listenerSignal,
     matchedIds,
     MODAL_SELECTOR,
+    normalizeAppearancePrefs,
     REGISTRY_VERSION,
     rt,
     runDisposeHooks,
@@ -19,8 +20,10 @@ import {
     getTheme,
     installXtermBackgroundBridge,
     isEffectiveDark,
+    loadAppearancePrefs,
     normalizeThemeId,
     reconcileAllPrefs,
+    saveAppearancePrefs,
     THEMES
 } from './03-theme-prefs-and-color.js';
 import {
@@ -39,7 +42,7 @@ import {
     syncModalChrome,
     syncThemeState
 } from './05-modal-chrome.js';
-import { ensureSelectorMounted } from './06-switcher-ui.js';
+import { ensureSelectorMounted, updateSelectorUI } from './06-switcher-ui.js';
 import { scheduleFrame } from './07-switcher-mount.js';
 
 function isInsideXterm(node) {
@@ -106,6 +109,27 @@ function setTheme(id) {
     const norm = normalizeThemeId(id.trim());
     if (!THEMES.some((t) => t.id === norm)) return false;
     applyTheme(norm, true);
+    return true;
+}
+
+function getAppearance() {
+    return {
+        followSystemColorScheme: Boolean(rt.followSystemColorScheme),
+        glassIntensity: rt.glassIntensity || 'default'
+    };
+}
+
+function setAppearance(patch) {
+    if (rt.disposed || !patch || typeof patch !== 'object') return false;
+    const next = normalizeAppearancePrefs(patch, getAppearance());
+    if (!next) return false;
+    saveAppearancePrefs(next, true);
+    const activeId = activeThemeId();
+    if (activeId !== 'stock') {
+        ensureThemeAttributes(activeId);
+        syncThemeState();
+    }
+    updateSelectorUI(activeId);
     return true;
 }
 
@@ -202,6 +226,7 @@ export function startEngineLifecycle() {
     try {
         probeHealth();
     } catch (e) {}
+    loadAppearancePrefs();
     applyTheme(getActiveThemeId(), false);
     reconcileAllPrefs();
 
@@ -344,7 +369,7 @@ export function startEngineLifecycle() {
         } catch (e) {}
         try {
             if (schemeQueryRef && onSchemeChangeRef) {
-                if (!listenerSignal && schemeQueryRef.removeEventListener) {
+                if (schemeQueryRef.removeEventListener) {
                     schemeQueryRef.removeEventListener('change', onSchemeChangeRef);
                 } else if (schemeQueryRef.removeListener) {
                     schemeQueryRef.removeListener(onSchemeChangeRef);
@@ -367,6 +392,8 @@ export function startEngineLifecycle() {
         version: rt.themePackVersion,
         dispose,
         setTheme,
+        getAppearance,
+        setAppearance,
         health: cloneHealth(rt.healthSnap),
         selectors: HOST_SELECTORS,
         classifyMode: computeHealthMode

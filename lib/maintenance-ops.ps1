@@ -55,6 +55,9 @@ function Invoke-DoctorAction {
     $insp = Invoke-AsarEngine -Runtime $Script:Runtime -Action 'inspect' -TargetAsar $Script:AsarPath
     $asarState = if ($insp.ExitCode -eq 0) { $insp.Stdout } else { '' }
     try { Write-AutoHealDoctorReport -AsarState $asarState } catch { Warn (Get-Msg 'warn_doctor_autoheal_failed' $_.Exception.Message) }
+    $ap = Read-PrefsAppearance $Script:ThemeDirs[0]
+    $apFollow = if ($ap.FollowSystem) { 'true' } else { 'false' }
+    Info (Get-Msg 'info_doctor_appearance' $apFollow $ap.GlassIntensity)
     exit $res.ExitCode
 }
 

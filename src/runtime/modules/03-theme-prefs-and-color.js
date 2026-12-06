@@ -1,4 +1,4 @@
-import { isL2Enabled, PANE_TOOLBAR_SELECTOR, rt } from './01-bootstrap-selectors.js';
+import { GLASS_INTENSITIES, isL2Enabled, normalizeAppearancePrefs, PANE_TOOLBAR_SELECTOR, rt } from './01-bootstrap-selectors.js';
 import { applyTheme } from './04-theme-styles-and-titlebar.js';
 
 export const BASE_CSS = __BASE_CSS__;
@@ -18,9 +18,17 @@ export function renderThemeIcon(iconSvg, scope) {
     return iconSvg.replace(/id="(ag-svg-[^"]+)"/g, `id="$1-${scope}"`).replace(/url\(#(ag-svg-[^)]+)\)/g, `url(#$1-${scope})`);
 }
 
-// 宿主外壳类名契约（铁律）：深浅模式全权交由 Antigravity 原生控制（Settings -> Appearance 调节）。
+// 默认跟随宿主 DOM 外观模式；开启 followSystemColorScheme 后改由系统 prefers-color-scheme 驱动。
+export function isSystemDarkMode() {
+    try {
+        return Boolean(typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    } catch (e) {
+        return false;
+    }
+}
+
 export function isEffectiveDark() {
-    return isDarkMode();
+    return rt.followSystemColorScheme ? isSystemDarkMode() : isDarkMode();
 }
 
 export function themeVarsCssFor(theme, dark) {
@@ -79,6 +87,30 @@ function queueNativeUpdate(patch) {
 }
 
 const THEME_PREF_KEY = 'custom-theme-id';
+const APPEARANCE_PREF_KEY = 'custom-theme-appearance';
+const APPEARANCE_LS_KEY = 'antigravity_theme_appearance';
+
+export function loadAppearancePrefs() {
+    try {
+        const raw = localStorage.getItem(APPEARANCE_LS_KEY);
+        const parsed = raw ? normalizeAppearancePrefs(JSON.parse(raw)) : null;
+        if (!parsed) return;
+        rt.followSystemColorScheme = parsed.followSystemColorScheme;
+        rt.glassIntensity = parsed.glassIntensity;
+    } catch (e) {}
+}
+
+export function saveAppearancePrefs(prefs, persistNative) {
+    rt.followSystemColorScheme = Boolean(prefs.followSystemColorScheme);
+    rt.glassIntensity = GLASS_INTENSITIES.includes(prefs.glassIntensity) ? prefs.glassIntensity : 'default';
+    const next = { followSystemColorScheme: rt.followSystemColorScheme, glassIntensity: rt.glassIntensity };
+    try {
+        localStorage.setItem(APPEARANCE_LS_KEY, JSON.stringify(next));
+    } catch (e) {}
+    if (persistNative === false) return;
+    userInteractionEpoch++;
+    queueNativeUpdate({ [APPEARANCE_PREF_KEY]: next });
+}
 
 export function saveThemePref(themeId, persistNative) {
     try {
@@ -115,13 +147,23 @@ export function reconcileAllPrefs() {
             .then((items) => {
                 if (userInteractionEpoch !== startEpoch || !items) return;
                 const savedTheme = normalizeThemeId(items[THEME_PREF_KEY]);
+                const savedAppearance = normalizeAppearancePrefs(items[APPEARANCE_PREF_KEY]);
                 let targetTheme = activeThemeId();
                 let themeChanged = false;
+                let appearanceChanged = false;
                 if (savedTheme && savedTheme !== rt.lastActiveId && THEMES.some((t) => t.id === savedTheme)) {
                     targetTheme = savedTheme;
                     themeChanged = true;
                 }
-                if (themeChanged) {
+                if (
+                    savedAppearance &&
+                    (savedAppearance.followSystemColorScheme !== rt.followSystemColorScheme ||
+                        savedAppearance.glassIntensity !== rt.glassIntensity)
+                ) {
+                    saveAppearancePrefs(savedAppearance, false);
+                    appearanceChanged = true;
+                }
+                if (themeChanged || appearanceChanged) {
                     applyTheme(targetTheme, false);
                 }
             })

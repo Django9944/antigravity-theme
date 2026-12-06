@@ -94,6 +94,10 @@ cmd_doctor() {
     run_asar_engine doctor "${ASAR_PATH:-}" --user-data-dir "${USER_DATA_DIR:-}" || doctor_rc=$?
     asar_state="$(run_asar_engine inspect "${ASAR_PATH:-}" 2>/dev/null || true)"
     print_autoheal_report "$asar_state" || true
+    local ap_follow ap_glass
+    ap_follow="$(read_prefs_appearance_field "followSystemColorScheme" 2>/dev/null || echo "false")"
+    ap_glass="$(read_prefs_appearance_field "glassIntensity" 2>/dev/null || echo "default")"
+    info "$(msg info_doctor_appearance "$ap_follow" "$ap_glass")"
     exit "$doctor_rc"
 }
 

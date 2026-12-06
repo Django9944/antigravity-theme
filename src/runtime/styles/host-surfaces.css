@@ -2415,9 +2415,35 @@ textarea:focus-visible,
   outline-offset: 2px !important;
 }
 
+/* ---------- 15b. Lightweight Glass Intensity Preferences (OPT-15) ---------- */
+html[data-ag-custom-theme="true"][data-ag-glass="subtle"] {
+  --ag-popover-backdrop: blur(12px) saturate(120%);
+  --ag-blur-sm: blur(2px);
+  --ag-blur-md: blur(6px);
+  --ag-blur-lg: blur(8px);
+  --ag-blur-lg-sat: blur(8px) saturate(115%);
+  --ag-blur-xl: blur(12px);
+  --ag-blur-2xl: blur(14px);
+  --ag-blur-2xl-sat: blur(14px) saturate(120%);
+}
+
+html[data-ag-custom-theme="true"][data-ag-glass="solid"] {
+  --ag-surface-popover: var(--ag-surface-popover-opaque);
+  --ag-surface-modal: var(--ag-surface-popover-opaque);
+  --ag-popover-backdrop: none;
+  --ag-blur-sm: none;
+  --ag-blur-md: none;
+  --ag-blur-lg: none;
+  --ag-blur-lg-sat: none;
+  --ag-blur-xl: none;
+  --ag-blur-2xl: none;
+  --ag-blur-2xl-sat: none;
+}
+
 /* ---------- 16. Reduced Transparency Accessibility Fallback ---------- */
 @media (prefers-reduced-transparency: reduce) {
-  :root {
+  :root,
+  html[data-ag-custom-theme="true"][data-ag-glass] {
     --ag-surface-popover: var(--ag-surface-popover-opaque);
     --ag-surface-modal: var(--ag-surface-popover-opaque);
     --ag-popover-backdrop: none;

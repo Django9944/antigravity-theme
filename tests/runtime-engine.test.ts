@@ -1099,4 +1099,156 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     banner.click();
     expect(openCalls[openCalls.length - 1]).toEqual([validReleaseUrl, '_blank', 'noopener,noreferrer']);
   });
+
+  it('follows OS prefers-color-scheme live when followSystemColorScheme is enabled, stays silent on Stock, and detaches on dispose (OPT-15)', async () => {
+    let osDark = true;
+    const changeListeners = new Set<() => void>();
+    const nativeUpdates: Record<string, unknown>[] = [];
+    const win = createWindow((w) => {
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      Object.defineProperty(w, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: (query: string) => {
+          const isScheme = query.includes('prefers-color-scheme: dark');
+          return {
+            media: query,
+            get matches() {
+              return isScheme ? osDark : false;
+            },
+            addEventListener: (_type: string, fn: () => void) => {
+              if (isScheme) changeListeners.add(fn);
+            },
+            removeEventListener: (_type: string, fn: () => void) => {
+              if (isScheme) changeListeners.delete(fn);
+            },
+          };
+        },
+      });
+      Object.defineProperty(w, 'nativeStorage', {
+        configurable: true,
+        writable: true,
+        value: {
+          getItems: async () => ({}),
+          updateItems: async (patch: Record<string, unknown>) => {
+            nativeUpdates.push(patch);
+          },
+        },
+      });
+    });
+
+    win.eval(RUNTIME_JS);
+    await flushMicrotasks();
+
+    const engine = (
+      win as unknown as {
+        __antigravityThemeEngine: {
+          dispose(): void;
+          setTheme(id: string): boolean;
+          getAppearance(): { followSystemColorScheme: boolean; glassIntensity: string };
+          setAppearance(patch: Record<string, unknown>): boolean;
+        };
+      }
+    ).__antigravityThemeEngine;
+
+    const root = win.document.documentElement;
+    expect(engine.getAppearance()).toEqual({ followSystemColorScheme: false, glassIntensity: 'default' });
+    expect(root.getAttribute('data-ag-color-scheme')).toBe('light');
+    expect(root.getAttribute('data-antigravity-theme')).toBe('antigravity-light');
+
+    // Toggle followSystemColorScheme via switcher button; host classList must stay untouched
+    const followBtn = win.document.getElementById('antigravity-theme-follow-system') as unknown as {
+      click(): void;
+      getAttribute(name: string): string | null;
+    };
+    followBtn.click();
+    await flushMicrotasks();
+
+    expect(engine.getAppearance()).toEqual({ followSystemColorScheme: true, glassIntensity: 'default' });
+    expect(followBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(root.getAttribute('data-ag-color-scheme')).toBe('dark');
+    expect(root.getAttribute('data-antigravity-theme')).toBe('antigravity-dark');
+    expect(root.classList.contains('dark')).toBe(false);
+    expect(win.document.body.classList.contains('dark')).toBe(false);
+    expect(JSON.parse(win.localStorage.getItem('antigravity_theme_appearance') || '{}')).toEqual({
+      followSystemColorScheme: true,
+      glassIntensity: 'default',
+    });
+    expect(nativeUpdates[nativeUpdates.length - 1]).toEqual({
+      'custom-theme-appearance': { followSystemColorScheme: true, glassIntensity: 'default' },
+    });
+
+    // Live OS switch dark -> light updates custom theme seamlessly
+    osDark = false;
+    for (const listener of [...changeListeners]) listener();
+    expect(root.getAttribute('data-ag-color-scheme')).toBe('light');
+    expect(root.getAttribute('data-antigravity-theme')).toBe('antigravity-light');
+
+    // Glass button cycles default -> subtle -> solid -> default, and invalid patches fail closed
+    const glassBtn = win.document.getElementById('antigravity-theme-glass-mode') as unknown as {
+      click(): void;
+      textContent: string | null;
+    };
+    glassBtn.click();
+    expect(root.getAttribute('data-ag-glass')).toBe('subtle');
+    expect(glassBtn.textContent).toContain('柔和');
+    glassBtn.click();
+    expect(root.getAttribute('data-ag-glass')).toBe('solid');
+    expect(glassBtn.textContent).toContain('纯色');
+    expect(engine.setAppearance({ glassIntensity: 'invalid-mode' })).toBe(false);
+    expect(root.getAttribute('data-ag-glass')).toBe('solid');
+
+    // Stock stays strictly silent even when followSystemColorScheme is enabled & OS switches back to dark
+    expect(engine.setTheme('stock')).toBe(true);
+    expect(root.hasAttribute('data-ag-custom-theme')).toBe(false);
+    expect(root.hasAttribute('data-ag-glass')).toBe(false);
+    osDark = true;
+    for (const listener of [...changeListeners]) listener();
+    expect(root.hasAttribute('data-ag-custom-theme')).toBe(false);
+    expect(root.hasAttribute('data-ag-glass')).toBe(false);
+    expect((win.document.getElementById('antigravity-theme-vars') as unknown as { disabled: boolean }).disabled).toBe(
+      true,
+    );
+
+    // dispose detaches matchMedia listener cleanly
+    expect(changeListeners.size).toBeGreaterThan(0);
+    engine.dispose();
+    expect(changeListeners.size).toBe(0);
+  });
+
+  it('reconciles custom-theme-appearance from nativeStorage and persists into CSS runtime (OPT-15)', async () => {
+    const win = createWindow((w) => {
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      Object.defineProperty(w, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: (query: string) => ({
+          media: query,
+          matches: query.includes('prefers-color-scheme: dark'),
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }),
+      });
+      Object.defineProperty(w, 'nativeStorage', {
+        configurable: true,
+        writable: true,
+        value: {
+          getItems: async () => ({
+            'custom-theme-id': 'zenith',
+            'custom-theme-appearance': { followSystemColorScheme: true, glassIntensity: 'subtle' },
+          }),
+          updateItems: async () => {},
+        },
+      });
+    });
+
+    win.eval(RUNTIME_JS);
+    await flushMicrotasks(8);
+
+    const root = win.document.documentElement;
+    expect(root.getAttribute('data-ag-theme-id')).toBe('zenith');
+    expect(root.getAttribute('data-ag-color-scheme')).toBe('dark');
+    expect(root.getAttribute('data-antigravity-theme')).toBe('antigravity-zenith-dark');
+    expect(root.getAttribute('data-ag-glass')).toBe('subtle');
+  });
 });

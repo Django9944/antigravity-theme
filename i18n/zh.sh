@@ -47,6 +47,7 @@ msg_template_zh() {
         warn_agent_migrate_failed) printf '%s' '改写自动恢复 LaunchAgent 失败，请运行 ./install.sh --enable-auto-heal 重试。' ;;
         info_checking_update) printf '%s' '正在检测 GitHub 最新发行版 ({0})...' ;;
         info_doctor_header) printf '%s' 'Antigravity 版本: {0} | 运行时: {1}' ;;
+        info_doctor_appearance) printf '%s' '外观偏好: 跟随系统={0} | 毛玻璃={1}' ;;
         label_recent) printf '%s' '近期' ;;
         err_missing_curl) printf '%s' '未找到 curl 命令，请直接访问: {0}' ;;
         warn_check_update_failed) printf '%s' '检查更新失败（无法获取远端版本信息，或仓库尚未发布正式 Release）。' ;;
