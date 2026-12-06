@@ -31,7 +31,7 @@ Automated `pnpm preview` and unit tests do not cover every host Portal or modal 
 
 1. **Model selector dropdown** (`[role="listbox"]` / `[data-select-popup]`): themed frosted surface, readable items, and dark neutral shadow (no bright halo).
 2. **Top-right `...` & title menu bar dropdown** (`[data-testid="title-menu-bar"] [role="menu"]`): themed glass background and hover contrast.
-3. **Settings modal** (`.settings-modal-container` / `[aria-label="Settings"]`): opaque surface, active navigation highlight, and readable switches/inputs.
+3. **Settings modal & embedded dropdowns** (`.settings-modal-container` / `[aria-label="Settings"]`): opaque surface, active navigation highlight, readable switches/inputs, and opening dropdown controls (e.g., model selector) inside Settings keeps surrounding settings content clearly visible without an opaque full-window backdrop mask.
 4. **Overview panel expand/collapse** (`⌥⌘O` / `[data-testid^="overview-panel-host-"]`): smooth `[data-ending-style]` fade-out without a 400 ms stall.
 5. **Confirmation modals (e.g., Delete Conversation)** (`[role="alertdialog"]` / `[aria-modal="true"]`): high-opacity `--ag-surface-modal` surface without distracting background text bleed-through.
 6. **`Stock` reset toggle**: clean restoration to native appearance with zero leftover theme attributes or injected surface styles.
