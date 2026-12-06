@@ -30,7 +30,7 @@
 
 ### 3-Step Desktop Onboarding
 
-1. **Download**: Grab **`antigravity-theme-v0.4.0-macos.zip`** or **`antigravity-theme-v0.4.0-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
+1. **Download**: Grab **`antigravity-theme-v0.4.1-macos.zip`** or **`antigravity-theme-v0.4.1-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
 2. **One-Click Install (Double-Click Launchers)**:
 
 | Action | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -220,7 +220,7 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 
 ## Project Status & Local Development
 
-- **Current Version**: `v0.4.0`
+- **Current Version**: `v0.4.1`
 - **Distribution**: [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) (`ZIP` bundles + `SHA256SUMS.txt`) & [npm (`@django9944/antigravity-theme`)](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **License**: [MIT License](./LICENSE)
 
@@ -251,7 +251,11 @@ pnpm preview          # Launch interactive 3-pane preview at http://127.0.0.1:41
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.4.0](https://github.com/Django9944/antigravity-theme/releases/tag/v0.4.0) (Latest Release)
+### [v0.4.1](https://github.com/Django9944/antigravity-theme/releases/tag/v0.4.1) (Latest Release)
+
+- Automated patch release: refactor(runtime): modularize engine-template into build-time modules (OPT-13) (#96) (`a61c684`)
+
+### [v0.4.0](https://github.com/Django9944/antigravity-theme/releases/tag/v0.4.0)
 
 - 36b6616: Phase 3 milestone release (`v0.4.0`): Hook v4 with payload SHA-256 integrity & write locks, L1/L2 selector health monitoring & graceful fallback, ASAR protocol versioning (`proto=4`) with JS/Python parity, modular macOS/Windows installers derived from `engine-files.json`, default `notify` auto-heal mode, and locally signed macOS `AntigravityThemeAutoHeal.app`.
 
