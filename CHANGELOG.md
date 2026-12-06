@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.4.1
+
+### Patch Changes
+
+- Automated patch release: refactor(runtime): modularize engine-template into build-time modules (OPT-13) (#96) (`a61c684`)
+
 ## 0.4.0
 
 ### Minor Changes
