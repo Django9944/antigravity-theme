@@ -3,7 +3,7 @@
 // 自动注入顶栏主题胶囊切换器 + 下拉菜单选择（深浅自适应交由 Antigravity 宿主原生控制）
 (() => {
 'use strict';
-const THEME_PACK_VERSION = "v0.3.7";
+const THEME_PACK_VERSION = "v0.3.8";
 const existingEngine = window.__antigravityThemeEngine;
 if (existingEngine && existingEngine.version === THEME_PACK_VERSION) return;
 if (existingEngine && typeof existingEngine.dispose === 'function') {
