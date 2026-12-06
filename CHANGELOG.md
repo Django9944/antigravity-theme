@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.4.0
+
+### Minor Changes
+
+- 36b6616: Phase 3 milestone release (`v0.4.0`): Hook v4 with payload SHA-256 integrity & write locks, L1/L2 selector health monitoring & graceful fallback, ASAR protocol versioning (`proto=4`) with JS/Python parity, modular macOS/Windows installers derived from `engine-files.json`, default `notify` auto-heal mode, and locally signed macOS `AntigravityThemeAutoHeal.app`.
+
 ## 0.3.12
 
 ### Patch Changes
