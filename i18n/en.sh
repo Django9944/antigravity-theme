@@ -14,9 +14,10 @@ msg_template_en() {
         usage_opt_check_update) printf '%s' '  --check-update         Check latest GitHub release ({0}) and offer update' ;;
         usage_opt_update) printf '%s' '  --update               Download, verify, and hot-patch or reinstall latest release' ;;
         usage_opt_doctor) printf '%s' '  --doctor               Read-only ASAR compatibility, anchor, and integrity check' ;;
-        usage_opt_enable_ah) printf '%s' '  --enable-auto-heal     Enable macOS LaunchAgent to re-apply hook after host updates' ;;
-        usage_opt_disable_ah) printf '%s' '  --disable-auto-heal    Disable and remove the auto-heal LaunchAgent' ;;
-        usage_opt_auto_heal) printf '%s' '  --auto-heal            Silently inspect and heal after host update (LaunchAgent use)' ;;
+        usage_opt_enable_ah) printf '%s' '  --enable-auto-heal     Switch to auto mode, build macOS Helper App, and register LaunchAgent' ;;
+        usage_opt_disable_ah) printf '%s' '  --disable-auto-heal    Switch to notify mode and remove LaunchAgents (keeps Helper App & logs)' ;;
+        usage_opt_rebuild_helper) printf '%s' '  --rebuild-auto-heal-helper  Force rebuild and ad-hoc re-sign AntigravityThemeAutoHeal.app' ;;
+        usage_opt_auto_heal) printf '%s' '  --auto-heal            Inspect host update; re-inject in auto mode or log pending in notify mode' ;;
         usage_opt_app_path) printf '%s' '  --app-path <path>      Specify Antigravity.app path (auto-detected by default)' ;;
         usage_opt_payload_policy) printf '%s' '  --payload-policy=<val> Set payload integrity policy: record (default) or block (--strict-payload)' ;;
         usage_opt_non_interactive) printf '%s' '  --non-interactive, -y  Skip interactive prompts; do not quit or relaunch running app' ;;
@@ -86,7 +87,13 @@ msg_template_en() {
         ok_autoheal_enabled) printf '%s' 'Enabled host-update auto-heal LaunchAgent ({0})' ;;
         label_watch_target) printf '%s' 'Watch target : {0}' ;;
         label_engine_script) printf '%s' 'Engine script: {0}' ;;
+        label_helper_app) printf '%s' 'Helper App   : {0}' ;;
+        label_tcc_app_management_hint) printf '%s' 'Grant access under System Settings -> Privacy & Security -> App Management for AntigravityThemeAutoHeal.app (first time only).' ;;
         label_disable_cmd) printf '%s' 'Disable cmd  : ./install.sh --disable-auto-heal' ;;
+        err_helper_app_build) printf '%s' 'Failed to build or codesign AntigravityThemeAutoHeal.app.' ;;
+        ok_helper_rebuilt) printf '%s' 'Rebuilt and ad-hoc signed Helper App -> {0}' ;;
+        warn_unsafe_engine_dir) printf '%s' 'Refused auto-heal: engine directory {0} permissions/owner unsafe (mode={1}, expected 0700).' ;;
+        warn_ah_pending_notify) printf '%s' 'Detected {0} app.asar while auto-heal is in notify mode (no changes applied). Run ./install.sh --install to re-apply or --enable-auto-heal for automatic mode.' ;;
         notify_autoheal_anchor_missing) printf '%s' 'Antigravity {0} anchor changed; auto-heal skipped. Run check-update.command or ./install.sh --update.' ;;
         notify_autoheal_perm_denied) printf '%s' 'Auto-heal cannot write Antigravity.app (App Management or read-only volume); double-click install.command to reinstall.' ;;
         notify_autoheal_generic) printf '%s' 'Auto-heal failed; run ./install.sh --doctor for diagnostics.' ;;

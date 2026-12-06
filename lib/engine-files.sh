@@ -26,6 +26,7 @@ lib/backup.sh
 lib/engine.sh
 lib/launch-agent.sh
 lib/autoheal.sh
+lib/autoheal-helper.sh
 lib/maintenance-ops.sh
 lib/install-ops.sh
 i18n/en.sh
@@ -53,6 +54,7 @@ lib/backup.sh
 lib/engine.sh
 lib/launch-agent.sh
 lib/autoheal.sh
+lib/autoheal-helper.sh
 lib/maintenance-ops.sh
 lib/install-ops.sh
 i18n/en.sh

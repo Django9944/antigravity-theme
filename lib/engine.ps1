@@ -112,6 +112,7 @@ function Sync-EngineDir {
     } finally {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     }
+    Set-ThemeDirOwnerOnlyAcl $engineFull
     Ok (Get-Msg 'ok_engine_synced' $engineFull)
 }
 
@@ -137,6 +138,7 @@ function Remove-EngineDir {
 }
 
 function Update-EngineAndTasks {
+    param([string]$AutoHealMode = (Get-EffectiveAutoHealMode))
     if (-not $Script:EngineOpsAllowed) { return }
     try {
         Sync-EngineDir
@@ -144,5 +146,5 @@ function Update-EngineAndTasks {
         Warn (Get-Msg 'warn_engine_sync_keep_existing' $_.Exception.Message)
         return
     }
-    if (-not $Script:IsSandbox) { Update-AutoHealTasks }
+    if (($AutoHealMode -eq 'auto') -and (-not $Script:IsSandbox)) { Update-AutoHealTasks }
 }

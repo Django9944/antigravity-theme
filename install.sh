@@ -38,6 +38,7 @@ source "${SCRIPT_DIR}/lib/runtime.sh"
 source "${SCRIPT_DIR}/lib/backup.sh"
 source "${SCRIPT_DIR}/lib/engine.sh"
 source "${SCRIPT_DIR}/lib/launch-agent.sh"
+source "${SCRIPT_DIR}/lib/autoheal-helper.sh"
 source "${SCRIPT_DIR}/lib/autoheal.sh"
 source "${SCRIPT_DIR}/lib/maintenance-ops.sh"
 source "${SCRIPT_DIR}/lib/install-ops.sh"
@@ -46,6 +47,7 @@ MANIFEST_PATH="${SCRIPT_DIR}/manifest.json"
 PATCHER_SCRIPT="${SCRIPT_DIR}/core/asar-patcher.js"
 PY_PATCHER_SCRIPT="${SCRIPT_DIR}/core/asar_patcher.py"
 UPDATER_SCRIPT="${SCRIPT_DIR}/core/updater.js"
+LAUNCH_AGENT_HELPER_LABEL="com.django9944.antigravity-theme.autoheal-helper"
 LAUNCH_AGENT_LABEL="com.django9944.antigravity-theme.autoheal"
 LEGACY_LAUNCH_AGENT_LABEL="com.django9944.antigravity-custom-themes.autoheal"
 
@@ -96,6 +98,10 @@ while [ $# -gt 0 ]; do
             ;;
         --disable-auto-heal|-DisableAutoHeal)
             MODE="disable-auto-heal"
+            shift
+            ;;
+        --rebuild-auto-heal-helper)
+            MODE="rebuild-auto-heal-helper"
             shift
             ;;
         --auto-heal|-AutoHeal)
@@ -164,14 +170,15 @@ done
 ENGINE_SCRIPT="${ENGINE_DIR}/install.sh"
 ENGINE_MARKER=".antigravity-theme-engine"
 LAUNCH_AGENTS_DIR="${AG_LAUNCH_AGENTS_DIR:-${USER_HOME}/Library/LaunchAgents}"
+LAUNCH_AGENT_HELPER_PLIST="${LAUNCH_AGENTS_DIR}/${LAUNCH_AGENT_HELPER_LABEL}.plist"
 LAUNCH_AGENT_PLIST="${LAUNCH_AGENTS_DIR}/${LAUNCH_AGENT_LABEL}.plist"
 LEGACY_LAUNCH_AGENT_PLIST="${LAUNCH_AGENTS_DIR}/${LEGACY_LAUNCH_AGENT_LABEL}.plist"
+USER_THEME_DIR="${USER_DATA_DIR}/custom-theme"
 AUTOHEAL_LOG="${USER_DATA_DIR}/custom-theme-autoheal.log"
 AUTOHEAL_STATE="${USER_DATA_DIR}/custom-theme-autoheal.state"
 APP_PATH=""
 ASAR_PATH=""
 APP_THEME_DIR=""
-USER_THEME_DIR=""
 
 trap on_installer_exit EXIT
 
@@ -179,11 +186,14 @@ if [ "$MODE" = "check-update" ]; then
     cmd_check_update
 fi
 
+if [ "$MODE" = "auto-heal" ] && [ -z "$CUSTOM_APP_PATH" ]; then
+    CUSTOM_APP_PATH="$(read_prefs_autoheal_field "appPath")"
+fi
+
 APP_PATH="$(find_antigravity_app)" || die "$(msg err_app_not_found)"
 RES_DIR="${APP_PATH}/Contents/Resources"
 ASAR_PATH="${RES_DIR}/app.asar"
 APP_THEME_DIR="${RES_DIR}/custom-theme"
-USER_THEME_DIR="${USER_DATA_DIR}/custom-theme"
 
 ok "$(msg ok_client_located "$APP_PATH")"
 
@@ -199,7 +209,7 @@ if [ "$MODE" = "install" ]; then
 fi
 
 case "$MODE" in
-    disable-auto-heal|enable-auto-heal) ;;
+    disable-auto-heal|enable-auto-heal|rebuild-auto-heal-helper) ;;
     *) select_asar_runtime ;;
 esac
 
@@ -207,6 +217,7 @@ case "$MODE" in
     disable-auto-heal) cmd_disable_auto_heal ;;
     doctor) cmd_doctor ;;
     enable-auto-heal) cmd_enable_auto_heal ;;
+    rebuild-auto-heal-helper) cmd_rebuild_auto_heal_helper ;;
     auto-heal) cmd_auto_heal ;;
     update) cmd_update ;;
     uninstall) cmd_uninstall ;;

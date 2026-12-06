@@ -25,6 +25,7 @@
     { "path": "lib/engine.sh", "role": "engine", "platform": "macos" },
     { "path": "lib/launch-agent.sh", "role": "engine", "platform": "macos" },
     { "path": "lib/autoheal.sh", "role": "engine", "platform": "macos" },
+    { "path": "lib/autoheal-helper.sh", "role": "engine", "platform": "macos" },
     { "path": "lib/maintenance-ops.sh", "role": "engine", "platform": "macos" },
     { "path": "lib/install-ops.sh", "role": "engine", "platform": "macos" },
     { "path": "i18n/en.sh", "role": "engine", "platform": "macos" },

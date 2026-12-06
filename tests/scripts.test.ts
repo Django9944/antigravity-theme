@@ -1791,7 +1791,7 @@ describe('Dual-Line Test Summary Formatter (OPT-07 / TS-23)', () => {
   });
 });
 
-describe('Documentation Support Scope & Exit Codes (OPT-04 / TS-28)', () => {
+describe('Documentation Support Scope & Exit Codes (OPT-04 / OPT-08 / TS-28)', () => {
   it('documents Python fallback scope and exit codes 0-6 in both README.md and README.zh-CN.md', () => {
     for (const rel of ['README.md', 'README.zh-CN.md']) {
       const content = readFileSync(resolve(ROOT_DIR, rel), 'utf8');
@@ -1800,6 +1800,22 @@ describe('Documentation Support Scope & Exit Codes (OPT-04 / TS-28)', () => {
       for (const code of ['`0`', '`1`', '`2`', '`3`', '`4`', '`5`', '`6`']) {
         expect(content).toContain(code);
       }
+    }
+  });
+
+  it('documents all four auto-heal modes, trigger timings, risks, switching commands, and macOS Helper App authorization (OPT-08 / TS-28)', () => {
+    for (const rel of ['README.md', 'README.zh-CN.md']) {
+      const content = readFileSync(resolve(ROOT_DIR, rel), 'utf8');
+      for (const modeLabel of ['notify', 'notify (on-demand)', 'auto', 'notify (legacy-off)']) {
+        expect(content).toContain(modeLabel);
+      }
+      expect(content).toContain('event=autoheal.pending');
+      expect(content).toContain('--enable-auto-heal');
+      expect(content).toContain('--disable-auto-heal');
+      expect(content).toContain('--rebuild-auto-heal-helper');
+      expect(content).toContain('AntigravityThemeAutoHeal.app');
+      expect(content).toContain('App Management');
+      expect(content).toContain('com.django9944.antigravity-theme.autoheal-helper');
     }
   });
 });

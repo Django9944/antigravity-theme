@@ -190,9 +190,10 @@ remove_engine_dir() {
 }
 
 refresh_engine_and_agents() {
+    local ah_mode="${1:-$(effective_autoheal_mode)}"
     engine_ops_allowed || return 0
     sync_engine_dir || return 0
-    if agent_ops_allowed; then
+    if [ "$ah_mode" = "auto" ] && agent_ops_allowed; then
         migrate_launch_agents
     fi
 }

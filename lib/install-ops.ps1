@@ -207,6 +207,10 @@ function Invoke-InstallAction {
             foreach ($d in $Script:ThemeDirs) { Write-PrefsPayloadPolicy $d $Script:PayloadPolicyArg }
         }
         $effectivePayloadPolicy = if ($Script:PayloadPolicyArg) { $Script:PayloadPolicyArg } else { Read-PrefsPayloadPolicy $Script:ThemeDirs[0] }
+        $effectiveAutoHealMode = Get-EffectiveAutoHealMode
+        if (-not $Script:AutoHealMode) {
+            foreach ($d in $Script:ThemeDirs) { Write-PrefsAutoHeal -ThemeDir $d -Mode $effectiveAutoHealMode -AppPathAction 'keep' }
+        }
         Initialize-WinStockBackup
         Publish-DeployedPayloads -EffectivePayloadPolicy $effectivePayloadPolicy
         if (Test-Path -LiteralPath $Script:LegacyAppThemeDir) {
@@ -256,7 +260,7 @@ function Invoke-InstallAction {
             Die (Get-Msg 'err_final_no_backup' $finalVerify.Stderr)
         }
         Ok (Get-Msg 'ok_final_verify')
-        if (-not $Script:AutoHealMode) { Update-EngineAndTasks }
+        if (-not $Script:AutoHealMode) { Update-EngineAndTasks -AutoHealMode $effectiveAutoHealMode }
         Write-AutoHealLog -Result 'HEALED'
         Write-Host ""
         Write-Host (Get-Msg 'banner_done_title') -ForegroundColor Cyan
