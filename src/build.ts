@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { emitCodeFenceTheme } from './adapters/code-fence.js';
@@ -298,6 +307,7 @@ export function buildAllThemes(options: BuildThemesOptions = {}): void {
     if (engineFilesManifest) {
       mkdirSync(libDir, { recursive: true });
       writeFileSync(engineShTmpPath, renderEngineFilesSh(engineFilesManifest), 'utf8');
+      chmodSync(engineShTmpPath, 0o755);
       renameFn(engineShTmpPath, engineShPath);
       writeFileSync(enginePs1TmpPath, renderEngineFilesPs1(engineFilesManifest), 'utf8');
       renameFn(enginePs1TmpPath, enginePs1Path);
