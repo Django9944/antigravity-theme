@@ -48,6 +48,7 @@ export function ensureThemeAttributes(themeId) {
             removeAttrIfPresent(root, 'data-ag-theme-id');
             removeAttrIfPresent(root, 'data-ag-color-scheme');
             removeAttrIfPresent(root, 'data-antigravity-theme');
+            removeAttrIfPresent(root, 'data-ag-glass');
         } else {
             const theme = getTheme(themeId);
             const darkNow = isEffectiveDark();
@@ -57,6 +58,11 @@ export function ensureThemeAttributes(themeId) {
             setAttrIfChanged(root, 'data-ag-theme-id', themeId);
             setAttrIfChanged(root, 'data-ag-color-scheme', darkNow ? 'dark' : 'light');
             setAttrIfChanged(root, 'data-antigravity-theme', variantId);
+            if (rt.glassIntensity === 'subtle' || rt.glassIntensity === 'solid') {
+                setAttrIfChanged(root, 'data-ag-glass', rt.glassIntensity);
+            } else {
+                removeAttrIfPresent(root, 'data-ag-glass');
+            }
         }
     } catch (e) {}
 }
@@ -297,6 +303,7 @@ export function installTitleBarOverlayGuard() {
 }
 
 onDispose(() => {
+    removeAttrIfPresent(document.documentElement, 'data-ag-glass');
     removeDomByIds([STYLE_VARS_ID, STYLE_BASE_ID, STYLE_DARK_ID, LEGACY_STYLE_ID]);
     try {
         const native = window.electronNative;

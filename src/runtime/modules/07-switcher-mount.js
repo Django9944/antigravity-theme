@@ -1,4 +1,4 @@
-import { listen, onDispose, PANE_TOOLBAR_SELECTOR, removeDomByIds, rt } from './01-bootstrap-selectors.js';
+import { GLASS_INTENSITIES, listen, onDispose, PANE_TOOLBAR_SELECTOR, removeDomByIds, rt } from './01-bootstrap-selectors.js';
 import { checkThemeUpdateOnce, renderUpdateBadgeUI, resolveTrustedReleaseUrl } from './02-update-badge.js';
 import {
     activeThemeId,
@@ -83,7 +83,7 @@ export function mountThemeSelector(toolbarsInput, asFallback = false) {
     dropdown.setAttribute('role', 'menu');
     dropdown.setAttribute('aria-labelledby', 'antigravity-theme-btn');
 
-    dropdown.style.cssText = `display:none;position:fixed;background: rgba(255, 255, 255, 1);backdrop-filter:var(--ag-blur-2xl);-webkit-backdrop-filter:var(--ag-blur-2xl);border:1px solid rgba(0,0,0,.08);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.06);padding:4px;box-sizing:border-box;max-height:310px;overflow-y:auto;scrollbar-width:thin;pointer-events:auto;z-index:9999999;`;
+    dropdown.style.cssText = `display:none;position:fixed;background: rgba(255, 255, 255, 1);backdrop-filter:var(--ag-blur-2xl);-webkit-backdrop-filter:var(--ag-blur-2xl);border:1px solid rgba(0,0,0,.08);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.06);padding:4px;box-sizing:border-box;max-height:360px;overflow-y:auto;scrollbar-width:thin;pointer-events:auto;z-index:9999999;`;
     dropdown.removeAttribute('data-browser-occluder');
     applyNoDragStyle(dropdown);
     dropdown.innerHTML = '';
@@ -125,9 +125,46 @@ export function mountThemeSelector(toolbarsInput, asFallback = false) {
     });
 
     const modeHintDark = resolveSelectorDark(currentId);
+    const prefsBar = document.createElement('div');
+    prefsBar.id = 'antigravity-theme-prefs-bar';
+    prefsBar.setAttribute('role', 'group');
+    prefsBar.setAttribute('aria-label', '外观偏好');
+    prefsBar.style.cssText = `display:flex;gap:4px;margin-top:4px;padding:5px 2px 2px;border-top:1px solid ${modeHintDark ? 'rgba(255,255,255,.08)' : 'rgba(15,23,42,.08)'};box-sizing:border-box;pointer-events:auto`;
+    applyNoDragStyle(prefsBar);
+
+    const prefBtnCss = `flex:1;min-width:0;padding:4px 6px;border-radius:5px;border:none;font-size:10.5px;line-height:1.2;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:inherit;pointer-events:auto`;
+    const followBtn = document.createElement('button');
+    followBtn.id = 'antigravity-theme-follow-system';
+    followBtn.setAttribute('type', 'button');
+    followBtn.setAttribute('aria-pressed', rt.followSystemColorScheme ? 'true' : 'false');
+    followBtn.style.cssText = prefBtnCss;
+    applyNoDragStyle(followBtn);
+    followBtn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        window.__antigravityThemeEngine?.setAppearance?.({ followSystemColorScheme: !rt.followSystemColorScheme });
+    };
+
+    const glassBtn = document.createElement('button');
+    glassBtn.id = 'antigravity-theme-glass-mode';
+    glassBtn.setAttribute('type', 'button');
+    glassBtn.style.cssText = prefBtnCss;
+    applyNoDragStyle(glassBtn);
+    glassBtn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const curIdx = GLASS_INTENSITIES.indexOf(rt.glassIntensity);
+        const nextGlass = GLASS_INTENSITIES[(curIdx + 1) % GLASS_INTENSITIES.length];
+        window.__antigravityThemeEngine?.setAppearance?.({ glassIntensity: nextGlass });
+    };
+
+    prefsBar.appendChild(followBtn);
+    prefsBar.appendChild(glassBtn);
+    dropdown.appendChild(prefsBar);
+
     const modeHint = document.createElement('div');
     modeHint.id = 'antigravity-theme-mode-hint';
-    modeHint.style.cssText = `margin-top:4px;padding:5px 8px 2px;border-top:1px solid ${modeHintDark ? 'rgba(255,255,255,.08)' : 'rgba(15,23,42,.08)'};font-size:10.5px;line-height:1.3;color:${modeHintDark ? 'rgba(243,244,246,.56)' : 'rgba(27,42,74,.54)'};text-align:center;user-select:none;pointer-events:none`;
+    modeHint.style.cssText = `margin-top:3px;padding:3px 8px 2px;font-size:10.5px;line-height:1.3;color:${modeHintDark ? 'rgba(243,244,246,.56)' : 'rgba(27,42,74,.54)'};text-align:center;user-select:none;pointer-events:none`;
     modeHint.textContent = isEffectiveDark() ? '深色外观 · 跟随宿主' : '浅色外观 · 跟随宿主';
     dropdown.appendChild(modeHint);
 

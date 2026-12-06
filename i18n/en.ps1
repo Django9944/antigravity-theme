@@ -5,6 +5,7 @@
         err_missing_manifest = 'Missing manifest.json -- run this script from the complete theme package directory.'
         info_checking_update = 'Checking latest GitHub release ({0})...'
         info_doctor_header = 'Antigravity Version: {0} | Runtime: {1}'
+        info_doctor_appearance = 'Appearance Prefs: followSystem={0} | glass={1}'
         label_recent = 'recent'
         ok_new_version = 'Update available: {0} (current: {1})'
         label_published_at = '    Published: {0}'

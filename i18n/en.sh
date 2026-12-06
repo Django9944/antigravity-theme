@@ -47,6 +47,7 @@ msg_template_en() {
         warn_agent_migrate_failed) printf '%s' 'Failed to update auto-heal LaunchAgent; run ./install.sh --enable-auto-heal to retry.' ;;
         info_checking_update) printf '%s' 'Checking latest GitHub release ({0})...' ;;
         info_doctor_header) printf '%s' 'Antigravity Version: {0} | Runtime: {1}' ;;
+        info_doctor_appearance) printf '%s' 'Appearance Prefs: followSystem={0} | glass={1}' ;;
         label_recent) printf '%s' 'recent' ;;
         err_missing_curl) printf '%s' 'curl not found; please open directly: {0}' ;;
         warn_check_update_failed) printf '%s' 'Update check failed (unable to reach remote release info or no published release yet).' ;;

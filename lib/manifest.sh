@@ -276,3 +276,21 @@ stage_and_deploy_payloads() {
     rm -rf "$sdir"
     return 0
 }
+
+read_prefs_appearance_field() {
+    local field="$1" prefs_path="${USER_THEME_DIR:-}/prefs.json" def_val="default"
+    [ "$field" = "followSystemColorScheme" ] && def_val="false"
+    [ -f "$prefs_path" ] || { printf '%s\n' "$def_val"; return 0; }
+    if run_prefs_js_or_py \
+        "try{const p=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));const a=p&&p.appearance&&typeof p.appearance==='object'?p.appearance:{};const k=process.argv[2],v=a[k];console.log(k==='followSystemColorScheme'?(v===true?'true':'false'):(v==='subtle'||v==='solid'?v:'default'));}catch{console.log(process.argv[3])}" \
+        "import json,sys
+try:
+ d=json.load(open(sys.argv[1],encoding='utf-8'))
+ a=d.get('appearance') if isinstance(d,dict) and isinstance(d.get('appearance'),dict) else {}
+ k=sys.argv[2]; v=a.get(k)
+ print(('true' if v is True else 'false') if k=='followSystemColorScheme' else (v if v in ('subtle','solid') else 'default'))
+except Exception: print(sys.argv[3])" "$prefs_path" "$field" "$def_val" 2>/dev/null; then
+        return 0
+    fi
+    printf '%s\n' "$def_val"
+}

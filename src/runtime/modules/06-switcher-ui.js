@@ -100,9 +100,44 @@ export function updateSelectorUI(activeId) {
 
     const modeHint = document.getElementById('antigravity-theme-mode-hint');
     if (modeHint) {
-        modeHint.textContent = effectiveDark ? '深色外观 · 跟随宿主' : '浅色外观 · 跟随宿主';
+        const schemeLabel = effectiveDark ? '深色外观' : '浅色外观';
+        modeHint.textContent = rt.followSystemColorScheme ? `${schemeLabel} · 跟随系统` : `${schemeLabel} · 跟随宿主`;
         modeHint.style.borderTopColor = isDarkTheme ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.08)';
         modeHint.style.color = isDarkTheme ? 'rgba(243, 244, 246, 0.56)' : 'rgba(27, 42, 74, 0.54)';
+    }
+
+    const prefsBar = document.getElementById('antigravity-theme-prefs-bar');
+    if (prefsBar) {
+        prefsBar.style.borderTopColor = isDarkTheme ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.08)';
+    }
+    const followBtn = document.getElementById('antigravity-theme-follow-system');
+    if (followBtn) {
+        const followOn = Boolean(rt.followSystemColorScheme);
+        followBtn.setAttribute('aria-pressed', followOn ? 'true' : 'false');
+        followBtn.textContent = followOn ? '外观: 跟随系统' : '外观: 跟随宿主';
+        followBtn.style.color = isDarkTheme ? '#F3F4F6' : '#1B2A4A';
+        followBtn.style.background = followOn
+            ? isDarkTheme
+                ? 'rgba(66, 133, 244, 0.22)'
+                : 'rgba(66, 133, 244, 0.12)'
+            : isDarkTheme
+              ? 'rgba(255, 255, 255, 0.06)'
+              : 'rgba(15, 23, 42, 0.04)';
+    }
+    const glassBtn = document.getElementById('antigravity-theme-glass-mode');
+    if (glassBtn) {
+        const glassLabels = { default: '标准', subtle: '柔和', solid: '纯色' };
+        const glassMode = glassLabels[rt.glassIntensity] ? rt.glassIntensity : 'default';
+        glassBtn.textContent = `毛玻璃: ${glassLabels[glassMode]}`;
+        glassBtn.style.color = isDarkTheme ? '#F3F4F6' : '#1B2A4A';
+        glassBtn.style.background =
+            glassMode !== 'default'
+                ? isDarkTheme
+                    ? 'rgba(66, 133, 244, 0.22)'
+                    : 'rgba(66, 133, 244, 0.12)'
+                : isDarkTheme
+                  ? 'rgba(255, 255, 255, 0.06)'
+                  : 'rgba(15, 23, 42, 0.04)';
     }
 }
 

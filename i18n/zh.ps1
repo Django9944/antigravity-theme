@@ -5,6 +5,7 @@
         err_missing_manifest = '缺少清单文件 manifest.json —— 请在完整的主题包目录内运行本脚本。'
         info_checking_update = '正在检测 GitHub 最新发行版 ({0})...'
         info_doctor_header = 'Antigravity 版本: {0} | 运行时: {1}'
+        info_doctor_appearance = '外观偏好: 跟随系统={0} | 毛玻璃={1}'
         label_recent = '近期'
         ok_new_version = '发现新版本：{0} （当前版本：{1}）'
         label_published_at = '    发布时间：{0}'

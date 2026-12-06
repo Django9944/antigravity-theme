@@ -5243,7 +5243,13 @@ try {
             fs.mkdirSync(themeDir, { recursive: true });
             fs.writeFileSync(
                 path.join(themeDir, 'prefs.json'),
-                JSON.stringify({ schema: 1, customExtra: 'keep-me', autoheal: { mode: 'notify' }, payload: { policy: 'record' } })
+                JSON.stringify({
+                    schema: 1,
+                    customExtra: 'keep-me',
+                    autoheal: { mode: 'notify' },
+                    payload: { policy: 'record' },
+                    appearance: { followSystemColorScheme: true, glassIntensity: 'subtle' }
+                })
             );
 
             let r = spawnSync('bash', [...baseArgs, '--strict-payload'], { encoding: 'utf8', env });
@@ -5257,6 +5263,7 @@ try {
             assert.equal(prefs.payload.policy, 'block');
             assert.equal(prefs.customExtra, 'keep-me');
             assert.deepEqual(prefs.autoheal, { mode: 'notify' });
+            assert.deepEqual(prefs.appearance, { followSystemColorScheme: true, glassIntensity: 'subtle' });
 
             // Toggle back to record and back to block via --payload-policy
             r = spawnSync('bash', [...baseArgs, '--payload-policy=record', '--install'], { encoding: 'utf8', env });
@@ -5314,6 +5321,7 @@ try {
             const lockedDoctor = spawnSync('bash', [...baseArgs, '--doctor'], { encoding: 'utf8', env });
             assert.equal(lockedDoctor.status, 0, '--doctor must bypass write lock');
             assert.ok(lockedDoctor.stdout.includes('--- Injection Surface ---'));
+            assert.match(lockedDoctor.stdout, /(?:followSystem|跟随系统)=true \| (?:glass|毛玻璃)=subtle/);
             fs.rmSync(lockDir, { recursive: true, force: true });
 
             // Uninstall deletes integrity.json & custom-theme-health.json while keeping prefs.json & logs
@@ -5356,7 +5364,12 @@ try {
             fs.mkdirSync(themeDir, { recursive: true });
             fs.writeFileSync(
                 path.join(themeDir, 'prefs.json'),
-                JSON.stringify({ schema: 1, customExtra: 'keep-win', payload: { policy: 'record' } })
+                JSON.stringify({
+                    schema: 1,
+                    customExtra: 'keep-win',
+                    payload: { policy: 'record' },
+                    appearance: { followSystemColorScheme: true, glassIntensity: 'subtle' }
+                })
             );
 
             let r = spawnSync(psExe, [...psBase, '-StrictPayload'], { encoding: 'utf8', env: winEnv });
@@ -5364,8 +5377,10 @@ try {
             const icaclsOut = spawnSync('icacls', [themeDir], { encoding: 'utf8' });
             assert.equal(icaclsOut.status, 0);
             assert.match(icaclsOut.stdout, /\(OI\)\(CI\)\(F\)/);
-            assert.equal(JSON.parse(fs.readFileSync(path.join(themeDir, 'prefs.json'), 'utf8')).payload.policy, 'block');
-            assert.equal(JSON.parse(fs.readFileSync(path.join(themeDir, 'prefs.json'), 'utf8')).customExtra, 'keep-win');
+            const winPrefs = JSON.parse(fs.readFileSync(path.join(themeDir, 'prefs.json'), 'utf8'));
+            assert.equal(winPrefs.payload.policy, 'block');
+            assert.equal(winPrefs.customExtra, 'keep-win');
+            assert.deepEqual(winPrefs.appearance, { followSystemColorScheme: true, glassIntensity: 'subtle' });
 
             const asarBeforeTamper = fs.statSync(fakeAsar).mtimeMs;
             r = spawnSync(psExe, [...psBase, '-PayloadPolicy', 'block'], {
@@ -5379,6 +5394,7 @@ try {
             assert.equal(docRes.status, 0);
             assert.ok(docRes.stdout.includes('--- Injection Surface ---'));
             assert.ok(docRes.stdout.includes('Theme Dir ACL  :'));
+            assert.match(docRes.stdout, /(?:followSystem|跟随系统)=true \| (?:glass|毛玻璃)=subtle/);
 
             r = spawnSync(psExe, [...psBase, '-Uninstall'], { encoding: 'utf8', env: winEnv });
             assert.equal(r.status, 0, r.stderr);

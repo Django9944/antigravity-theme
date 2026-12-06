@@ -1,3 +1,24 @@
+export const GLASS_INTENSITIES = ['default', 'subtle', 'solid'];
+
+export function normalizeAppearancePrefs(raw, fallback) {
+    const base = fallback || { followSystemColorScheme: false, glassIntensity: 'default' };
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    let hasValid = false;
+    let follow = Boolean(base.followSystemColorScheme);
+    let glass = GLASS_INTENSITIES.includes(base.glassIntensity) ? base.glassIntensity : 'default';
+    if ('followSystemColorScheme' in raw) {
+        if (typeof raw.followSystemColorScheme !== 'boolean') return null;
+        follow = raw.followSystemColorScheme;
+        hasValid = true;
+    }
+    if ('glassIntensity' in raw) {
+        if (typeof raw.glassIntensity !== 'string' || !GLASS_INTENSITIES.includes(raw.glassIntensity)) return null;
+        glass = raw.glassIntensity;
+        hasValid = true;
+    }
+    return hasValid ? { followSystemColorScheme: follow, glassIntensity: glass } : null;
+}
+
 export const rt = {
     themePackVersion: '',
     disposed: false,
@@ -11,7 +32,9 @@ export const rt = {
     modalChromeActive: false,
     activeModalOverlay: null,
     auxPaneResizingUntil: 0,
-    lastToolbarNodes: []
+    lastToolbarNodes: [],
+    followSystemColorScheme: false,
+    glassIntensity: 'default'
 };
 
 export const engineController = typeof AbortController === 'function' ? new AbortController() : null;
@@ -71,7 +94,9 @@ export const SELF_SELECTORS = Object.freeze({
     itemText: '.antigravity-theme-item-text',
     swatchBase: '.ag-swatch-base',
     swatchAccent: '.ag-swatch-accent',
-    updateBanner: '#antigravity-theme-update-banner'
+    updateBanner: '#antigravity-theme-update-banner',
+    followSystemBtn: '#antigravity-theme-follow-system',
+    glassBtn: '#antigravity-theme-glass-mode'
 });
 export const ARIA_PRIMITIVES = Object.freeze({
     dialog: '[role="dialog"]',
