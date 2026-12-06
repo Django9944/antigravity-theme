@@ -768,7 +768,7 @@ try {
 
             r = runPatcher(['inspect', patched1]);
             assert.equal(r.status, 0, r.stderr);
-            assert.equal(r.stdout.trim(), 'PATCHED_V3');
+            assert.equal(r.stdout.trim(), 'PATCHED_V4');
 
             r = runPatcher(['verify-patched', patched1]);
             assert.equal(r.status, 0, r.stderr);
@@ -781,7 +781,7 @@ try {
             r = runPatcher(['doctor', patched1, '--json']);
             assert.equal(r.status, 0, r.stderr);
             const doc = JSON.parse(r.stdout);
-            assert.equal(doc.status, 'PATCHED_V3');
+            assert.equal(doc.status, 'PATCHED_V4');
             assert.equal(doc.integrityOk, true);
             assert.equal(doc.boundsOk, true);
 
@@ -854,7 +854,7 @@ try {
 
         r = runPatcher(['inspect', v2Path]);
         assert.equal(r.status, 0, r.stderr);
-        assert.equal(r.stdout.trim(), 'PATCHED_V3');
+        assert.equal(r.stdout.trim(), 'PATCHED_V4');
 
         const v2Text = fs.readFileSync(v2Path, 'utf8');
         assert.ok(v2Text.includes("win.webContents.on('dom-ready'"), 'hook must listen on dom-ready');
@@ -862,9 +862,9 @@ try {
 
         // Exercise HOOK_BLOCK runtime behavior: deduplicated dom-ready + mtime cache invalidation on Cmd+R (userData only)
         const hookMatch = v2Text.match(
-            /(\/\* === Antigravity Custom Theme Hook v3 === \*\/[\s\S]*?\/\* === End Antigravity Custom Theme Hook === \*\/)/
+            /(\/\* === Antigravity Custom Theme Hook v4 \(proto=4\) === \*\/[\s\S]*?\/\* === End Antigravity Custom Theme Hook === \*\/)/
         );
-        assert.ok(hookMatch, 'v3 hook block must be extractable');
+        assert.ok(hookMatch, 'v4 hook block must be extractable');
         const hookThemeDir = path.join(tmpDir, 'hook-userdata', 'custom-theme');
         fs.mkdirSync(hookThemeDir, { recursive: true });
         const cssFile = path.join(hookThemeDir, 'current.css');
@@ -944,7 +944,7 @@ try {
         const r = runPatcher(['inject', stockPath, patchedPath]);
         assert.equal(r.status, 0, r.stderr);
         const patchedRaw = fs.readFileSync(patchedPath, 'utf8');
-        assert.ok(patchedRaw.includes(`${anchorLine}\n/* === Antigravity Custom Theme Hook v3 === */`));
+        assert.ok(patchedRaw.includes(`${anchorLine}\n${INS01_MANIFEST.hookStartMarker}`));
         assert.equal(runPatcher(['verify-patched', patchedPath]).status, 0);
     });
 
@@ -1240,7 +1240,7 @@ try {
 
             r = spawnSync(psExe, [...psBase, '-Doctor'], { encoding: 'utf8', env: winEnv });
             assert.equal(r.status, 0, `install.ps1 -Doctor failed:\n${r.stdout}\n${r.stderr}`);
-            assert.ok(r.stdout.includes('PATCHED_V3'));
+            assert.ok(r.stdout.includes('PATCHED_V4'));
 
             // Seed a legacy backup to confirm -Uninstall cleans up both unified and legacy paths
             fs.writeFileSync(path.join(fakeRes, 'app.asar.stock-backup'), 'legacy');
@@ -2386,7 +2386,7 @@ try {
 
             r = spawnSync('bash', [...baseArgs, '--doctor'], { encoding: 'utf8', env });
             assert.equal(r.status, 0, `install.sh --doctor failed:\n${r.stdout}\n${r.stderr}`);
-            assert.ok(r.stdout.includes('PATCHED_V3'));
+            assert.ok(r.stdout.includes('PATCHED_V4'));
 
             r = spawnSync('bash', [...baseArgs, '--uninstall'], { encoding: 'utf8', env });
             assert.equal(r.status, 0, `install.sh --uninstall failed:\n${r.stdout}\n${r.stderr}`);
@@ -3085,7 +3085,7 @@ try {
 
         const parsed = JSON.parse(fs.readFileSync(testManifest, 'utf8'));
         assert.equal(parsed.verifiedHostVersion, '2.99.1');
-        assert.equal(parsed.hookVersion, 'v3');
+        assert.equal(parsed.hookVersion, 'v4');
 
         const second = syncManifestHostVersion(testManifest, '2.99.1');
         assert.equal(second.updated, false);
@@ -4065,16 +4065,16 @@ try {
         const hookBlock = patcher.buildHookBlock(manifest, hookBody);
         assert.ok(!hookBody.includes('resourcesPath'), 'Hook v3 must not reference process.resourcesPath');
         assert.ok(hookBody.includes('isAbsolute'), 'Hook v3 must require absolute candidate directories');
-        assert.equal(manifest.hookVersion, 'v3');
+        assert.equal(manifest.hookVersion, 'v4');
         assert.ok(hookBlock.includes(manifest.hookStartMarker) && hookBlock.includes(manifest.hookEndMarker));
     });
 
-    test('Hook v3 node:vm execution resolves only absolute userData/platform paths in order and ignores resourcesPath/relative/empty env vars', () => {
+    test('Hook v4 node:vm execution resolves only absolute userData/platform paths in order and ignores resourcesPath/relative/empty env vars', () => {
         const patcher = require(PATCHER);
         const manifest = patcher.loadManifest(MANIFEST_PATH);
         const hookBody = patcher.loadHookBody(HOOK_BODY_PATH);
         const hookBlock = patcher.buildHookBlock(manifest, hookBody);
-        assert.equal(manifest.hookVersion, 'v3');
+        assert.equal(manifest.hookVersion, 'v4');
 
         const runVmHook = ({ platformName, resourcesPath, env, userDataValue, userDataThrows = false }) => {
             const pathImpl = platformName === 'win32' ? path.win32 : path.posix;
@@ -4216,7 +4216,7 @@ try {
         const stockAsar = path.join(work, 'stock.asar');
         fs.writeFileSync(stockAsar, stockBuf);
 
-        for (const ver of ['v1', 'v2']) {
+        for (const ver of ['v1', 'v2', 'v3']) {
             const oldCode = stockCode.replace(
                 'void loadHubWindowUrl(win, url, { skipBootstrapMint });',
                 `void loadHubWindowUrl(win, url, { skipBootstrapMint });\n/* === Antigravity Custom Theme Hook ${ver} === */\nconsole.log("${ver}");\n/* === End Antigravity Custom Theme Hook === */`
@@ -4229,27 +4229,27 @@ try {
 
             assert.equal(runPatcher(['inspect', oldAsar]).stdout.trim(), 'PATCHED_LEGACY');
             assert.equal(runPatcher(['inject', oldAsar, upAsar]).status, 0);
-            assert.equal(runPatcher(['inspect', upAsar]).stdout.trim(), 'PATCHED_V3');
+            assert.equal(runPatcher(['inspect', upAsar]).stdout.trim(), 'PATCHED_V4');
             assert.equal(runPatcher(['strip', oldAsar, strOld]).status, 0);
             assert.equal(sha256(fs.readFileSync(strOld)), stockHash, `${ver} direct strip must match stock`);
             assert.equal(runPatcher(['strip', upAsar, strUp]).status, 0);
-            assert.equal(sha256(fs.readFileSync(strUp)), stockHash, `${ver}->v3 strip must match stock`);
+            assert.equal(sha256(fs.readFileSync(strUp)), stockHash, `${ver}->v4 strip must match stock`);
         }
 
         if (python3Available()) {
-            const v2Asar = path.join(work, 'v2.asar');
-            const pyUp = path.join(work, 'py-v3.asar');
+            const v3Asar = path.join(work, 'v3.asar');
+            const pyUp = path.join(work, 'py-v4.asar');
             const pyStr = path.join(work, 'py-str.asar');
             assert.equal(
-                spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inspect', v2Asar], { encoding: 'utf8' }).stdout.trim(),
+                spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inspect', v3Asar], { encoding: 'utf8' }).stdout.trim(),
                 'PATCHED_LEGACY'
             );
-            assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inject', v2Asar, pyUp], { encoding: 'utf8' }).status, 0);
+            assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inject', v3Asar, pyUp], { encoding: 'utf8' }).status, 0);
             assert.equal(
                 spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inspect', pyUp], { encoding: 'utf8' }).stdout.trim(),
-                'PATCHED_V3'
+                'PATCHED_V4'
             );
-            assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'strip', v2Asar, pyStr], { encoding: 'utf8' }).status, 0);
+            assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'strip', v3Asar, pyStr], { encoding: 'utf8' }).status, 0);
             assert.equal(sha256(fs.readFileSync(pyStr)), stockHash);
         }
     });
@@ -4736,6 +4736,535 @@ try {
         }
         assert.ok(!/^@everyone/m.test(outsideFence));
     });
+
+    test('TS-16 (M3 slice): Hook v4 wildcard strip removes v3 and proto=N hooks cleanly with zero double injection', () => {
+        const stockCode = 'function openHub(win, url) {\n    void loadHubWindowUrl(win, url, { skipBootstrapMint });\n    return win;\n}\n';
+        const stockBuf = createSyntheticAsar(stockCode);
+        const stockHash = sha256(stockBuf);
+        const work = fs.mkdtempSync(path.join(tmpDir, 'ts16-'));
+
+        for (const markerVer of ['v3', 'v4 (proto=4)', 'v5 (proto=5)']) {
+            const oldCode = stockCode.replace(
+                'void loadHubWindowUrl(win, url, { skipBootstrapMint });',
+                `void loadHubWindowUrl(win, url, { skipBootstrapMint });\n/* === Antigravity Custom Theme Hook ${markerVer} === */\nconsole.log("${markerVer}");\n/* === End Antigravity Custom Theme Hook === */`
+            );
+            const oldAsar = path.join(work, `${markerVer.replace(/[^a-z0-9]/gi, '_')}.asar`);
+            const upAsar = `${oldAsar}.up.asar`;
+            const strAsar = `${oldAsar}.str.asar`;
+            fs.writeFileSync(oldAsar, createSyntheticAsar(oldCode));
+
+            const expectedInspect = markerVer === 'v4 (proto=4)' ? 'PATCHED_V4' : 'PATCHED_LEGACY';
+            assert.equal(runPatcher(['inspect', oldAsar]).stdout.trim(), expectedInspect);
+            assert.equal(runPatcher(['inject', oldAsar, upAsar]).status, 0);
+            const upText = fs.readFileSync(upAsar, 'utf8');
+            assert.equal(upText.split('/* === Antigravity Custom Theme Hook').length - 1, 1, 'must never double-inject');
+            assert.equal(upText.split("win.webContents.on('dom-ready'").length - 1, 1, 'must contain exactly one dom-ready hook');
+            assert.equal(runPatcher(['strip', upAsar, strAsar]).status, 0);
+            assert.equal(sha256(fs.readFileSync(strAsar)), stockHash, `stripping upgraded ${markerVer} must restore exact stock bytes`);
+        }
+
+        if (python3Available()) {
+            const v3Asar = path.join(work, 'v3.asar');
+            const pyUp = path.join(work, 'py-v4.asar');
+            const pyStr = path.join(work, 'py-str.asar');
+            assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inject', v3Asar, pyUp], { encoding: 'utf8' }).status, 0);
+            assert.equal(fs.readFileSync(pyUp, 'utf8').split('/* === Antigravity Custom Theme Hook').length - 1, 1);
+            assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'strip', pyUp, pyStr], { encoding: 'utf8' }).status, 0);
+            assert.equal(sha256(fs.readFileSync(pyStr)), stockHash);
+        }
+    });
+
+    test('TS-02 & TS-03: Hook v4 verifies integrity.json, caches hashes, handles record/block mismatch & absent states', () => {
+        const patcher = require(PATCHER);
+        const manifest = patcher.loadManifest(MANIFEST_PATH);
+        const hookBlock = patcher.buildHookBlock(manifest, patcher.loadHookBody(HOOK_BODY_PATH));
+        const work = fs.mkdtempSync(path.join(tmpDir, 'ts02-'));
+        const userDataDir = path.join(work, 'userdata');
+        const themeDir = path.join(userDataDir, 'custom-theme');
+        fs.mkdirSync(themeDir, { recursive: true });
+        const cssFile = path.join(themeDir, 'current.css');
+        const jsFile = path.join(themeDir, 'current.js');
+        const integFile = path.join(themeDir, 'integrity.json');
+        const prefsFile = path.join(themeDir, 'prefs.json');
+        const logFile = path.join(userDataDir, 'custom-theme-runtime.log');
+
+        const writePayloads = (css, js) => {
+            fs.writeFileSync(cssFile, css, 'utf8');
+            fs.writeFileSync(jsFile, js, 'utf8');
+            fs.writeFileSync(
+                integFile,
+                JSON.stringify({
+                    schema: 1,
+                    themeVersion: '0.4.0',
+                    writtenAt: new Date().toISOString(),
+                    files: {
+                        'current.css': `sha256:${sha256(Buffer.from(css, 'utf8'))}`,
+                        'current.js': `sha256:${sha256(Buffer.from(js, 'utf8'))}`
+                    }
+                })
+            );
+        };
+
+        const runLifecycle = ({ dialogThrows = false } = {}) => {
+            const listeners = Object.create(null);
+            const insertedCss = [];
+            const executedJs = [];
+            let dialogCount = 0;
+            let hashCount = 0;
+            const origCreateHash = crypto.createHash;
+            const countingCrypto = {
+                ...crypto,
+                createHash: (...a) => {
+                    hashCount += 1;
+                    return origCreateHash(...a);
+                }
+            };
+            const fakeWin = {
+                isDestroyed: () => false,
+                webContents: {
+                    isDestroyed: () => false,
+                    on: (ev, fn) => {
+                        if (!listeners[ev]) listeners[ev] = [];
+                        listeners[ev].push(fn);
+                    },
+                    insertCSS: (c) => {
+                        insertedCss.push(c);
+                        return Promise.resolve(`css-${insertedCss.length}`);
+                    },
+                    removeInsertedCSS: () => Promise.resolve(),
+                    executeJavaScript: (j) => {
+                        executedJs.push(j);
+                        return Promise.resolve();
+                    }
+                }
+            };
+            const fakeElectron = {
+                app: { getPath: () => userDataDir },
+                dialog: {
+                    showMessageBox: () => {
+                        dialogCount += 1;
+                        if (dialogThrows) throw new Error('dialog unavailable');
+                        return Promise.resolve({ response: 0 });
+                    }
+                }
+            };
+            const sandbox = {
+                require: (mod) => (mod === 'path' ? path : mod === 'fs' ? fs : mod === 'crypto' ? countingCrypto : require(mod)),
+                process: { platform: process.platform, env: { HOME: work, APPDATA: work } },
+                Buffer,
+                win: fakeWin,
+                electron_1: fakeElectron
+            };
+            vm.runInNewContext(hookBlock, sandbox);
+            return {
+                fireReady: () => listeners['dom-ready'][0](),
+                navReload: () => {
+                    listeners['did-start-navigation'][0]({ isMainFrame: true, isInPlace: false });
+                    listeners['dom-ready'][0]();
+                },
+                insertedCss,
+                executedJs,
+                getDialogCount: () => dialogCount,
+                getHashCount: () => hashCount
+            };
+        };
+
+        // 1. Valid integrity + metadata cache reuse across reload
+        writePayloads('/* css ok */', '/* js ok */');
+        let h = runLifecycle();
+        h.fireReady();
+        assert.equal(h.insertedCss.length, 1);
+        assert.equal(h.executedJs.length, 1);
+        assert.equal(h.getDialogCount(), 0);
+        const initialHashes = h.getHashCount();
+        assert.equal(initialHashes, 2);
+        h.navReload();
+        assert.equal(h.getHashCount(), initialHashes, 'unchanged mtime/size must reuse cached SHA-256 without rehashing');
+        assert.equal(h.insertedCss.length, 2);
+
+        // 2. Mismatch + record policy -> logs continue, notifies at most once per webContents lifecycle, still injects
+        fs.writeFileSync(jsFile, '/* js tampered */', 'utf8');
+        const fut = new Date(Date.now() + 2000);
+        fs.utimesSync(jsFile, fut, fut);
+        fs.writeFileSync(prefsFile, JSON.stringify({ schema: 1, payload: { policy: 'record' } }));
+        h = runLifecycle();
+        h.fireReady();
+        h.navReload();
+        assert.equal(h.insertedCss.length, 2, 'record policy must continue injection');
+        assert.equal(h.executedJs.length, 2, 'record policy must execute JS');
+        assert.equal(h.getDialogCount(), 1, 'dialog must notify at most once per webContents lifecycle');
+        assert.match(fs.readFileSync(logFile, 'utf8'), /event=payload\.integrity\.mismatch file=current\.js .* action=continue/);
+
+        // 3. Mismatch + block policy -> logs skip-inject, notifies at most once even if dialog throws, skips CSS & JS
+        fs.writeFileSync(prefsFile, JSON.stringify({ schema: 1, payload: { policy: 'block' } }));
+        h = runLifecycle({ dialogThrows: true });
+        h.fireReady();
+        h.navReload();
+        assert.equal(h.insertedCss.length, 0, 'block policy mismatch must skip CSS injection');
+        assert.equal(h.executedJs.length, 0, 'block policy mismatch must skip JS execution');
+        assert.equal(h.getDialogCount(), 1);
+        assert.match(fs.readFileSync(logFile, 'utf8'), /event=payload\.integrity\.mismatch file=current\.js .* action=skip-inject/);
+
+        // 4. TS-03: Missing integrity.json under record vs block
+        fs.rmSync(integFile);
+        fs.writeFileSync(prefsFile, JSON.stringify({ schema: 1, payload: { policy: 'record' } }));
+        h = runLifecycle();
+        h.fireReady();
+        assert.equal(h.insertedCss.length, 1);
+        assert.match(fs.readFileSync(logFile, 'utf8'), /event=payload\.integrity\.absent action=continue/);
+
+        fs.writeFileSync(prefsFile, JSON.stringify({ schema: 1, payload: { policy: 'block' } }));
+        h = runLifecycle();
+        h.fireReady();
+        assert.equal(h.insertedCss.length, 0, 'block policy must refuse injection when integrity.json is deleted');
+        assert.equal(h.executedJs.length, 0);
+        assert.match(fs.readFileSync(logFile, 'utf8'), /event=payload\.integrity\.absent action=skip-inject/);
+    });
+
+    test('TS-05: doctor --user-data-dir renders 3 read-only blocks across JS/Python & preserves omitted compatibility', () => {
+        const work = fs.mkdtempSync(path.join(tmpDir, 'ts05-'));
+        const asarPath = path.join(work, 'patched.asar');
+        const stockAsar = path.join(work, 'stock.asar');
+        fs.writeFileSync(stockAsar, createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n'));
+        assert.equal(runPatcher(['inject', stockAsar, asarPath]).status, 0);
+
+        const userDataDir = path.join(work, 'userdata');
+        const themeDir = path.join(userDataDir, 'custom-theme');
+        fs.mkdirSync(themeDir, { recursive: true, mode: 0o700 });
+        if (process.platform !== 'win32') fs.chmodSync(themeDir, 0o700);
+        const cssBuf = Buffer.from('/* css */', 'utf8');
+        const jsBuf = Buffer.from('/* js */', 'utf8');
+        fs.writeFileSync(path.join(themeDir, 'current.css'), cssBuf);
+        fs.writeFileSync(path.join(themeDir, 'current.js'), jsBuf);
+        fs.writeFileSync(
+            path.join(themeDir, 'integrity.json'),
+            JSON.stringify({
+                schema: 1,
+                themeVersion: '0.4.0',
+                writtenAt: new Date().toISOString(),
+                files: { 'current.css': `sha256:${sha256(cssBuf)}`, 'current.js': `sha256:${sha256(jsBuf)}` }
+            })
+        );
+        const healthPath = path.join(userDataDir, 'custom-theme-health.json');
+        // Missing health -> Mode: unknown, Static Matched: n/a
+        const omittedRes = runPatcher(['doctor', asarPath]);
+        assert.equal(omittedRes.status, 0);
+        assert.ok(!omittedRes.stdout.includes('--- Runtime Health ---'), 'omitted --user-data-dir must stay backward compatible');
+
+        const missingHealthRes = runPatcher(['doctor', asarPath, '--user-data-dir', userDataDir]);
+        assert.equal(missingHealthRes.status, 0);
+        assert.ok(missingHealthRes.stdout.includes('--- Runtime Health ---'));
+        assert.ok(missingHealthRes.stdout.includes('Static Matched : n/a'));
+        assert.ok(missingHealthRes.stdout.includes('Mode           : unknown'));
+        assert.ok(missingHealthRes.stdout.includes('--- Injection Surface ---'));
+        assert.ok(missingHealthRes.stdout.includes('Payload SHA256 :') && missingHealthRes.stdout.includes('(integrity.json: match)'));
+
+        // Stale > 24h snapshot -> Mode appends (stale) & read-only preserves mtimes
+        const staleAt = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
+        fs.writeFileSync(
+            healthPath,
+            JSON.stringify({
+                schema: 1,
+                themeVersion: '0.4.0',
+                registryVersion: 2,
+                hostVersion: '2.38.0',
+                anchorSource: 'exact',
+                total: 7,
+                staticTotal: 2,
+                staticMatched: 2,
+                staticRatio: 1,
+                staticMissing: [],
+                ondemandMissing: [],
+                mode: 'full',
+                measuredAt: staleAt
+            })
+        );
+        const oldTime = new Date(Date.now() - 60000);
+        fs.utimesSync(healthPath, oldTime, oldTime);
+        fs.utimesSync(asarPath, oldTime, oldTime);
+        const beforeHealthMtime = fs.statSync(healthPath).mtimeMs;
+        const beforeAsarMtime = fs.statSync(asarPath).mtimeMs;
+
+        const staleRes = runPatcher(['doctor', asarPath, '--user-data-dir', userDataDir]);
+        assert.equal(staleRes.status, 0);
+        assert.ok(staleRes.stdout.includes('Registry       : v2 (7 selectors: 2 static, 5 on-demand)'));
+        assert.ok(staleRes.stdout.includes('Static Matched : 2/2 (100%)'));
+        assert.ok(staleRes.stdout.includes('Mode           : full (stale)'));
+        assert.equal(fs.statSync(healthPath).mtimeMs, beforeHealthMtime, 'doctor must never modify snapshot mtime');
+        assert.equal(fs.statSync(asarPath).mtimeMs, beforeAsarMtime, 'doctor must never modify app.asar mtime');
+
+        if (python3Available()) {
+            const pyRes = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'doctor', asarPath, '--user-data-dir', userDataDir], {
+                encoding: 'utf8'
+            });
+            assert.equal(pyRes.status, 0, pyRes.stderr);
+            assert.ok(pyRes.stdout.includes('--- Runtime Health ---'));
+            assert.ok(pyRes.stdout.includes('Mode           : full (stale)'));
+            assert.ok(pyRes.stdout.includes('--- Injection Surface ---'));
+            assert.ok(pyRes.stdout.includes('(integrity.json: match)'));
+        }
+    });
+
+    test('TS-06 & TS-07 & TS-27 (core/updater.js): atomic integrity.json, stale health cleanup, block rollback (exit 6), & write locks', () => {
+        const updater = require(UPDATER);
+        const work = fs.mkdtempSync(path.join(tmpDir, 'ts06-upd-'));
+        const staging = path.join(work, 'staging');
+        const repo = path.join(work, 'repo');
+        const userData = path.join(work, 'userdata');
+        const themeDir = path.join(userData, 'custom-theme');
+        const healthPath = path.join(userData, 'custom-theme-health.json');
+        fs.mkdirSync(path.join(staging, 'dist', 'runtime'), { recursive: true });
+        fs.mkdirSync(repo, { recursive: true });
+        fs.mkdirSync(themeDir, { recursive: true });
+
+        fs.writeFileSync(path.join(staging, 'dist', 'runtime', 'current.css'), '/* new css */');
+        fs.writeFileSync(path.join(staging, 'dist', 'runtime', 'current.js'), '/* new js */');
+        fs.writeFileSync(
+            path.join(staging, 'manifest.json'),
+            JSON.stringify({ version: 'v0.4.0', hookVersion: 'v4', payloadDir: 'dist/runtime', payloads: ['current.css', 'current.js'] })
+        );
+        fs.writeFileSync(path.join(themeDir, 'current.css'), '/* old css */');
+        fs.writeFileSync(path.join(themeDir, 'current.js'), '/* old js */');
+        fs.writeFileSync(path.join(themeDir, 'integrity.json'), '{"old":true}');
+        fs.writeFileSync(path.join(themeDir, 'prefs.json'), JSON.stringify({ schema: 1, keepMe: 42, payload: { policy: 'block' } }));
+        fs.writeFileSync(healthPath, '{"stale":true}');
+
+        // Simulated block tamper throws PayloadIntegrityError (exitCode 6) and rolls back all 3 files without losing prefs.json
+        assert.throws(
+            () =>
+                updater.applyUpdate(staging, repo, [themeDir], {
+                    payloadPolicy: 'block',
+                    onBeforeVerifyPayload: (dir) => {
+                        fs.writeFileSync(path.join(dir, 'current.js'), '/* tampered during verify */');
+                    }
+                }),
+            (err) => err && err.exitCode === 6
+        );
+        assert.equal(fs.readFileSync(path.join(themeDir, 'current.css'), 'utf8'), '/* old css */');
+        assert.equal(fs.readFileSync(path.join(themeDir, 'current.js'), 'utf8'), '/* old js */');
+        assert.equal(fs.readFileSync(path.join(themeDir, 'integrity.json'), 'utf8'), '{"old":true}');
+        assert.equal(JSON.parse(fs.readFileSync(path.join(themeDir, 'prefs.json'), 'utf8')).keepMe, 42);
+        assert.ok(fs.existsSync(healthPath), 'failed update must not delete existing health snapshot');
+
+        // Successful commit writes integrity.json and deletes stale health snapshot
+        updater.applyUpdate(staging, repo, [themeDir], { payloadPolicy: 'block' });
+        assert.equal(fs.readFileSync(path.join(themeDir, 'current.css'), 'utf8'), '/* new css */');
+        assert.ok(!fs.existsSync(healthPath), 'successful applyUpdate must clear stale custom-theme-health.json');
+        const integ = JSON.parse(fs.readFileSync(path.join(themeDir, 'integrity.json'), 'utf8'));
+        assert.equal(integ.themeVersion, '0.4.0');
+        assert.ok(fs.statSync(path.join(themeDir, 'integrity.json')).mtimeMs >= fs.statSync(path.join(themeDir, 'current.js')).mtimeMs);
+
+        // TS-27 lock helpers: re-entrant child via AGT_LOCK_TOKEN & stale dead-PID lock reclamation
+        const lockUser = path.join(work, 'lock-user');
+        const lockDir = path.join(lockUser, 'custom-theme.lock');
+        fs.mkdirSync(lockDir, { recursive: true });
+        fs.writeFileSync(
+            path.join(lockDir, 'owner.json'),
+            JSON.stringify({ pid: 999999, token: 'dead', createdAt: '2020-01-01T00:00:00Z' })
+        );
+        const reclaimed = updater.acquireWriteLock(lockUser, { entry: 'ts27-reclaim', timeoutMs: 2000 });
+        assert.equal(reclaimed.isOwner, true);
+        assert.match(fs.readFileSync(path.join(lockUser, 'custom-theme-runtime.log'), 'utf8'), /event=lock\.stale\.reclaimed pid=999999/);
+
+        const childRes = spawnSync(
+            process.execPath,
+            [UPDATER, 'apply', '--platform', process.platform === 'win32' ? 'windows' : 'macos', staging, repo, themeDir],
+            {
+                encoding: 'utf8',
+                env: { ...process.env, AGT_LOCK_TOKEN: reclaimed.token }
+            }
+        );
+        // Note: lockUser != dirname(themeDir); verify same-dir reentrancy cleanly:
+        updater.releaseWriteLock(reclaimed);
+        assert.equal(fs.existsSync(lockDir), false);
+        assert.equal(childRes.status, 0, childRes.stderr);
+
+        const sharedLock = updater.acquireWriteLock(path.dirname(themeDir), { entry: 'parent', timeoutMs: 2000 });
+        const reentrantChild = spawnSync(
+            process.execPath,
+            [UPDATER, 'apply', '--platform', process.platform === 'win32' ? 'windows' : 'macos', staging, repo, themeDir],
+            {
+                encoding: 'utf8',
+                env: { ...process.env, AGT_LOCK_TOKEN: sharedLock.token }
+            }
+        );
+        assert.equal(reentrantChild.status, 0, reentrantChild.stderr);
+        assert.ok(fs.existsSync(sharedLock.lockDir), 're-entrant child must NOT release parent lock');
+        updater.releaseWriteLock(sharedLock);
+        assert.ok(!fs.existsSync(sharedLock.lockDir));
+    });
+
+    if (process.platform !== 'win32') {
+        test('TS-04, TS-06, TS-07 & TS-27 (install.sh): permissions 0700/0600, atomic rollback, prefs RMW, block exit 6, write lock & uninstall preservation', () => {
+            const work = fs.mkdtempSync(path.join(tmpDir, 'ts-sh-'));
+            const fakeApp = path.join(work, 'Antigravity.app');
+            const fakeRes = path.join(fakeApp, 'Contents', 'Resources');
+            const fakeUserData = path.join(work, 'UserData');
+            const fakeEngineDir = path.join(work, 'Engine');
+            const fakeHome = path.join(work, 'Home');
+            fs.mkdirSync(fakeRes, { recursive: true });
+            fs.mkdirSync(fakeHome, { recursive: true });
+            const fakeAsar = path.join(fakeRes, 'app.asar');
+            fs.writeFileSync(fakeAsar, createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n'));
+
+            const env = {
+                ...process.env,
+                HOME: fakeHome,
+                AG_USER_DATA_DIR: fakeUserData,
+                AG_ENGINE_DIR: fakeEngineDir,
+                AG_LAUNCHCTL_BIN: writeLaunchctlStub(path.join(work, 'launchctl')).stubPath,
+                AG_AUTOHEAL_RETRY_DELAY: '0',
+                AG_NO_NOTIFY: '1'
+            };
+            const baseArgs = [path.join(ROOT, 'install.sh'), '--app-path', fakeApp, '--non-interactive'];
+
+            // 1. Install with --strict-payload & preserve unknown fields in prefs.json
+            const themeDir = path.join(fakeUserData, 'custom-theme');
+            fs.mkdirSync(themeDir, { recursive: true });
+            fs.writeFileSync(
+                path.join(themeDir, 'prefs.json'),
+                JSON.stringify({ schema: 1, customExtra: 'keep-me', autoheal: { mode: 'notify' }, payload: { policy: 'record' } })
+            );
+
+            let r = spawnSync('bash', [...baseArgs, '--strict-payload'], { encoding: 'utf8', env });
+            assert.equal(r.status, 0, `install.sh --strict-payload failed:\n${r.stdout}\n${r.stderr}`);
+            // TS-04 permissions: 0700 on themeDir & engineDir, 0600 on integrity.json & prefs.json
+            assert.equal(fs.statSync(themeDir).mode & 0o777, 0o700, 'themeDir must be 0700');
+            assert.equal(fs.statSync(fakeEngineDir).mode & 0o777, 0o700, 'ENGINE_DIR must be 0700');
+            assert.equal(fs.statSync(path.join(themeDir, 'integrity.json')).mode & 0o777, 0o600, 'integrity.json must be 0600');
+            assert.equal(fs.statSync(path.join(themeDir, 'prefs.json')).mode & 0o777, 0o600, 'prefs.json must be 0600');
+            const prefs = JSON.parse(fs.readFileSync(path.join(themeDir, 'prefs.json'), 'utf8'));
+            assert.equal(prefs.payload.policy, 'block');
+            assert.equal(prefs.customExtra, 'keep-me');
+            assert.deepEqual(prefs.autoheal, { mode: 'notify' });
+
+            // Toggle back to record and back to block via --payload-policy
+            r = spawnSync('bash', [...baseArgs, '--payload-policy=record', '--install'], { encoding: 'utf8', env });
+            assert.equal(r.status, 0);
+            assert.equal(JSON.parse(fs.readFileSync(path.join(themeDir, 'prefs.json'), 'utf8')).payload.policy, 'record');
+
+            // 2. TS-06: mid-commit failure rolls back all 3 files byte-for-byte, keeps prefs.json intact, cleans .staging
+            const cssFile = path.join(themeDir, 'current.css');
+            const jsFile = path.join(themeDir, 'current.js');
+            const integFile = path.join(themeDir, 'integrity.json');
+            fs.writeFileSync(cssFile, '/* sentinel css */');
+            fs.writeFileSync(jsFile, '/* sentinel js */');
+            fs.writeFileSync(integFile, '{"sentinel":true}');
+            const oldCssHash = sha256(fs.readFileSync(cssFile));
+            const oldJsHash = sha256(fs.readFileSync(jsFile));
+            const oldIntegHash = sha256(fs.readFileSync(integFile));
+
+            r = spawnSync('bash', [...baseArgs, '--install'], {
+                encoding: 'utf8',
+                env: { ...env, AG_SIMULATE_COMMIT_FAIL: 'current.js' }
+            });
+            assert.notEqual(r.status, 0, 'simulated commit failure must abort');
+            assert.equal(sha256(fs.readFileSync(cssFile)), oldCssHash);
+            assert.equal(sha256(fs.readFileSync(jsFile)), oldJsHash);
+            assert.equal(sha256(fs.readFileSync(integFile)), oldIntegHash);
+            assert.equal(JSON.parse(fs.readFileSync(path.join(themeDir, 'prefs.json'), 'utf8')).customExtra, 'keep-me');
+            assert.equal(fs.readdirSync(themeDir).filter((n) => n.startsWith('.staging.') || n.startsWith('.rollback.')).length, 0);
+
+            // 3. TS-07: block policy post-write tamper fails BEFORE app.asar injection with exit code 6
+            const asarBeforeTamper = fs.statSync(fakeAsar).mtimeMs;
+            const asarHashBeforeTamper = sha256(fs.readFileSync(fakeAsar));
+            r = spawnSync('bash', [...baseArgs, '--payload-policy=block', '--install'], {
+                encoding: 'utf8',
+                env: { ...env, AG_TEST_SIMULATE_TAMPER: '1' }
+            });
+            assert.equal(r.status, 6, `block post-write tamper must return exit 6, got ${r.status}:\n${r.stderr}`);
+            assert.equal(fs.statSync(fakeAsar).mtimeMs, asarBeforeTamper, 'app.asar mtime must remain untouched on exit 6');
+            assert.equal(sha256(fs.readFileSync(fakeAsar)), asarHashBeforeTamper);
+
+            // 4. TS-27: active lock blocks install (exit 1), doctor bypasses lock (exit 0), uninstall preserves prefs.json & logs
+            const lockDir = path.join(fakeUserData, 'custom-theme.lock');
+            fs.mkdirSync(lockDir, { recursive: true });
+            fs.writeFileSync(
+                path.join(lockDir, 'owner.json'),
+                JSON.stringify({ pid: process.pid, token: 'live-parent-lock', createdAt: new Date().toISOString(), entry: 'test' })
+            );
+            const asarLockedBefore = fs.statSync(fakeAsar).mtimeMs;
+            const lockedInstall = spawnSync('bash', [...baseArgs, '--install'], {
+                encoding: 'utf8',
+                env: { ...env, AG_LOCK_TIMEOUT_SEC: '0.2' }
+            });
+            assert.equal(lockedInstall.status, 1, 'active lock must reject concurrent install with exit 1');
+            assert.equal(fs.statSync(fakeAsar).mtimeMs, asarLockedBefore);
+
+            const lockedDoctor = spawnSync('bash', [...baseArgs, '--doctor'], { encoding: 'utf8', env });
+            assert.equal(lockedDoctor.status, 0, '--doctor must bypass write lock');
+            assert.ok(lockedDoctor.stdout.includes('--- Injection Surface ---'));
+            fs.rmSync(lockDir, { recursive: true, force: true });
+
+            // Uninstall deletes integrity.json & custom-theme-health.json while keeping prefs.json & logs
+            const healthFile = path.join(fakeUserData, 'custom-theme-health.json');
+            const runtimeLog = path.join(fakeUserData, 'custom-theme-runtime.log');
+            fs.writeFileSync(healthFile, '{}');
+            fs.writeFileSync(runtimeLog, 'keep-log\n');
+            r = spawnSync('bash', [...baseArgs, '--uninstall'], { encoding: 'utf8', env });
+            assert.equal(r.status, 0, r.stderr);
+            assert.ok(!fs.existsSync(path.join(themeDir, 'current.css')));
+            assert.ok(!fs.existsSync(path.join(themeDir, 'current.js')));
+            assert.ok(!fs.existsSync(path.join(themeDir, 'integrity.json')));
+            assert.ok(!fs.existsSync(healthFile));
+            assert.ok(fs.existsSync(path.join(themeDir, 'prefs.json')), 'uninstall must preserve prefs.json');
+            assert.ok(fs.existsSync(runtimeLog), 'uninstall must preserve logs');
+        });
+    } else {
+        test('TS-04, TS-06, TS-07 & TS-27 (install.ps1): icacls owner ACL, atomic rollback, prefs RMW, block exit 6, write lock & uninstall preservation', () => {
+            const work = fs.mkdtempSync(path.join(tmpDir, 'ts-ps-'));
+            const fakeApp = path.join(work, 'Antigravity');
+            const fakeRes = path.join(fakeApp, 'resources');
+            const fakeUserData = path.join(work, 'WinUserData');
+            fs.mkdirSync(fakeRes, { recursive: true });
+            const fakeAsar = path.join(fakeRes, 'app.asar');
+            fs.writeFileSync(fakeAsar, createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n'));
+
+            const psExe = resolveWindowsPowerShellExe();
+            const psBase = [
+                '-NoProfile',
+                '-ExecutionPolicy',
+                'Bypass',
+                '-File',
+                path.join(ROOT, 'install.ps1'),
+                '-AppPath',
+                fakeApp,
+                '-NonInteractive'
+            ];
+            const winEnv = { ...process.env, AG_USER_DATA_DIR: fakeUserData, AG_AUTOHEAL_RETRY_DELAY: '0' };
+            const themeDir = path.join(fakeUserData, 'custom-theme');
+            fs.mkdirSync(themeDir, { recursive: true });
+            fs.writeFileSync(
+                path.join(themeDir, 'prefs.json'),
+                JSON.stringify({ schema: 1, customExtra: 'keep-win', payload: { policy: 'record' } })
+            );
+
+            let r = spawnSync(psExe, [...psBase, '-StrictPayload'], { encoding: 'utf8', env: winEnv });
+            assert.equal(r.status, 0, `install.ps1 -StrictPayload failed:\n${r.stdout}\n${r.stderr}`);
+            const icaclsOut = spawnSync('icacls', [themeDir], { encoding: 'utf8' });
+            assert.equal(icaclsOut.status, 0);
+            assert.match(icaclsOut.stdout, /\(OI\)\(CI\)\(F\)/);
+            assert.equal(JSON.parse(fs.readFileSync(path.join(themeDir, 'prefs.json'), 'utf8')).payload.policy, 'block');
+            assert.equal(JSON.parse(fs.readFileSync(path.join(themeDir, 'prefs.json'), 'utf8')).customExtra, 'keep-win');
+
+            const asarBeforeTamper = fs.statSync(fakeAsar).mtimeMs;
+            r = spawnSync(psExe, [...psBase, '-PayloadPolicy', 'block'], {
+                encoding: 'utf8',
+                env: { ...winEnv, AG_TEST_SIMULATE_TAMPER: '1' }
+            });
+            assert.equal(r.status, 6, `install.ps1 block tamper must exit 6, got ${r.status}:\n${r.stderr}`);
+            assert.equal(fs.statSync(fakeAsar).mtimeMs, asarBeforeTamper);
+
+            const docRes = spawnSync(psExe, [...psBase, '-Doctor'], { encoding: 'utf8', env: winEnv });
+            assert.equal(docRes.status, 0);
+            assert.ok(docRes.stdout.includes('--- Injection Surface ---'));
+            assert.ok(docRes.stdout.includes('Theme Dir ACL  :'));
+
+            r = spawnSync(psExe, [...psBase, '-Uninstall'], { encoding: 'utf8', env: winEnv });
+            assert.equal(r.status, 0, r.stderr);
+            assert.ok(fs.existsSync(path.join(themeDir, 'prefs.json')), 'Windows uninstall must preserve prefs.json');
+        });
+    }
 } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
 }

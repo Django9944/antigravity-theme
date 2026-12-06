@@ -4,9 +4,10 @@
     "void loadHubWindowUrl(win, url, { skipBootstrapMint });",
     "void win.loadURL(url);"
   ],
+  "autohealModeDefault": "notify",
   "hookEndMarker": "/* === End Antigravity Custom Theme Hook === */",
-  "hookStartMarker": "/* === Antigravity Custom Theme Hook v3 === */",
-  "hookVersion": "v3",
+  "hookStartMarker": "/* === Antigravity Custom Theme Hook v4 (proto=4) === */",
+  "hookVersion": "v4",
   "hostUpdaterUrl": "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest",
   "legacyMarker": "custom-theme injection hook",
   "name": "antigravity-theme",
@@ -15,6 +16,7 @@
     "current.css",
     "current.js"
   ],
+  "protocolVersion": 4,
   "releaseSigningKeys": [
     {
       "algorithm": "ed25519",
@@ -23,6 +25,7 @@
     }
   ],
   "repo": "Django9944/antigravity-theme",
+  "runtimeHealthSchema": 1,
   "verifiedHostVersion": "2.38.0",
   "version": "v0.3.7"
 }
