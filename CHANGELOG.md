@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.4.2
+
+### Patch Changes
+
+- Automated patch release: refactor(css): consolidate host dark overrides via Token-First variables (OPT-14) (#98) (`746bb7b`)
+
 ## 0.4.1
 
 ### Patch Changes
