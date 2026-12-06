@@ -59,12 +59,12 @@ jobs:
       - name: Build deterministic Theme Pack
         run: pnpm build
 
-      - name: Assert dist/ & manifest.json match committed artifacts (tracked and untracked)
+      - name: Assert dist/, manifest.json & lib/engine-files.{sh,ps1} match committed artifacts
         run: |
-          if [ -n "$(git status --porcelain dist/ manifest.json)" ]; then
-            echo "dist/ or manifest.json is out of sync with src/. Run pnpm build and commit."
-            git status --short dist/ manifest.json
-            git diff dist/ manifest.json
+          if [ -n "$(git status --porcelain dist/ manifest.json lib/engine-files.sh lib/engine-files.ps1)" ]; then
+            echo "Generated artifacts (dist/, manifest.json, lib/engine-files.{sh,ps1}) are out of sync. Run pnpm build and commit."
+            git status --short dist/ manifest.json lib/engine-files.sh lib/engine-files.ps1
+            git diff dist/ manifest.json lib/engine-files.sh lib/engine-files.ps1
             exit 1
           fi
 
@@ -92,8 +92,28 @@ jobs:
             -o "$SC_TAR"
           echo "${SC_SHA256}  ${SC_TAR}" | sha256sum -c -
           tar -xf "$SC_TAR" -C "$RUNNER_TEMP"
-          "${RUNNER_TEMP}/shellcheck-${SC_VERSION}/shellcheck" -s bash \
-            install.sh install.command uninstall.command 检查更新.command check-update.command .github/scripts/apply-bot-change.sh
+          if grep -rnE "#[[:space:]]*shellcheck[[:space:]]+disable=" install.sh lib/*.sh i18n/*.sh; then
+            echo "::error::Inline shellcheck disable directives are forbidden"
+            exit 1
+          fi
+          SHELL_FILES=()
+          while IFS= read -r f; do
+            [ -n "$f" ] && SHELL_FILES+=("$f")
+          done < <(node -e '
+            const fs = require("node:fs");
+            const m = JSON.parse(fs.readFileSync("engine-files.json", "utf8"));
+            for (const e of m.entries) {
+              if (!fs.existsSync(e.path)) {
+                console.error("Missing declared engine-files.json entry:", e.path);
+                process.exit(1);
+              }
+              if (e.path.endsWith(".sh") || e.path.endsWith(".command")) {
+                console.log(e.path);
+              }
+            }
+          ')
+          SHELL_FILES+=(".github/scripts/apply-bot-change.sh")
+          "${RUNNER_TEMP}/shellcheck-${SC_VERSION}/shellcheck" -s bash -x -e SC1091 "${SHELL_FILES[@]}"
 
       - name: Lint GitHub workflows (actionlint v1.7.12 & zizmor v1.33.1)
         env:
@@ -173,7 +193,24 @@ jobs:
 
       - name: Verify Unix shell script syntax
         if: runner.os != 'Windows'
-        run: bash -n install.sh install.command uninstall.command 检查更新.command check-update.command
+        run: |
+          SHELL_FILES=()
+          while IFS= read -r f; do
+            [ -n "$f" ] && SHELL_FILES+=("$f")
+          done < <(node -e '
+            const fs = require("node:fs");
+            const m = JSON.parse(fs.readFileSync("engine-files.json", "utf8"));
+            for (const e of m.entries) {
+              if (!fs.existsSync(e.path)) {
+                console.error("Missing declared engine-files.json entry:", e.path);
+                process.exit(1);
+              }
+              if (e.path.endsWith(".sh") || e.path.endsWith(".command")) {
+                console.log(e.path);
+              }
+            }
+          ')
+          bash -n "${SHELL_FILES[@]}"
 
       - name: Verify macOS synthetic .app codesign seal impact
         if: runner.os == 'macOS'
@@ -223,12 +260,26 @@ jobs:
             Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.24.0 -Force -Scope CurrentUser -Repository PSGallery
           }
           Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
-          $findings = Invoke-ScriptAnalyzer -Path install.ps1 -Settings .psscriptanalyzer.psd1 -Severity Warning,Error
-          if ($findings) {
-            $findings | Format-Table -AutoSize | Out-String | Write-Host
-            throw "PSScriptAnalyzer reported $($findings.Count) finding(s) in install.ps1"
+          $engineManifest = Get-Content -LiteralPath 'engine-files.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          $psFiles = @()
+          foreach ($entry in $engineManifest.entries) {
+            if (-not (Test-Path -LiteralPath $entry.path -PathType Leaf)) {
+              throw "Missing declared engine-files.json entry: $($entry.path)"
+            }
+            if ($entry.path -like '*.ps1') {
+              $psFiles += $entry.path
+            }
           }
-          Write-Host "PSScriptAnalyzer 1.24.0 passed with 0 warnings/errors."
+          $allFindings = @()
+          foreach ($psFile in $psFiles) {
+            $findings = Invoke-ScriptAnalyzer -Path $psFile -Settings .psscriptanalyzer.psd1 -Severity Warning,Error
+            if ($findings) { $allFindings += $findings }
+          }
+          if ($allFindings.Count -gt 0) {
+            $allFindings | Format-Table -AutoSize | Out-String | Write-Host
+            throw "PSScriptAnalyzer reported $($allFindings.Count) finding(s)"
+          }
+          Write-Host "PSScriptAnalyzer 1.24.0 passed across $($psFiles.Count) file(s) with 0 warnings/errors."
 
       - name: Run ASAR Engine, Updater & Sandbox Installer Tests
         run: |
