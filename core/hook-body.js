@@ -69,6 +69,69 @@ try {
             fs_.appendFileSync(_logPath, `${new Date().toISOString()} ${line}\n`, 'utf8');
         } catch (e) {}
     };
+    const _ctAnchorSourceRaw = '__AGT_ANCHOR_SOURCE__';
+    const _ctAnchorSource = _ctAnchorSourceRaw === 'fallback-regex' ? 'fallback-regex' : 'exact';
+    const _ctGetHostVersion = () => {
+        try {
+            if (typeof electron_1 !== 'undefined' && electron_1 && electron_1.app && typeof electron_1.app.getVersion === 'function') {
+                const _v = electron_1.app.getVersion();
+                if (typeof _v === 'string' && _v.trim()) return _v.trim();
+            }
+        } catch (e) {}
+        return 'unknown';
+    };
+    const _ctWriteHealth = (themeDir, eh) => {
+        if (!themeDir || !eh || typeof eh !== 'object') return;
+        try {
+            const _userDataDir = path_.dirname(themeDir);
+            const _healthPath = path_.join(_userDataDir, 'custom-theme-health.json');
+            const _themeVer = typeof eh.themeVersion === 'string' ? eh.themeVersion.replace(/^v/i, '') : '0.0.0';
+            const _regVer = Number.isFinite(eh.registryVersion) ? eh.registryVersion : 2;
+            const _hostVer = _ctGetHostVersion();
+            const _staticMissing = Array.isArray(eh.staticMissing) ? eh.staticMissing.map(String) : [];
+            const _ondemandMissing = Array.isArray(eh.ondemandMissing) ? eh.ondemandMissing.map(String) : [];
+            const _total = Number.isFinite(eh.total) ? eh.total : 0;
+            const _st = Number.isFinite(eh.staticTotal) ? eh.staticTotal : 0;
+            const _sm = Number.isFinite(eh.staticMatched) ? eh.staticMatched : 0;
+            const _ratio = Number.isFinite(eh.staticRatio) ? eh.staticRatio : 0;
+            const _mode = typeof eh.mode === 'string' && eh.mode ? eh.mode : 'unknown';
+            const _snap = {
+                schema: Number.isFinite(eh.schema) ? eh.schema : 1,
+                themeVersion: _themeVer,
+                registryVersion: _regVer,
+                hostVersion: _hostVer,
+                anchorSource: _ctAnchorSource,
+                total: _total,
+                staticTotal: _st,
+                staticMatched: _sm,
+                staticRatio: _ratio,
+                staticMissing: _staticMissing,
+                ondemandMissing: _ondemandMissing,
+                mode: _mode,
+                measuredAt: typeof eh.measuredAt === 'string' && eh.measuredAt ? eh.measuredAt : new Date().toISOString()
+            };
+            const _payload = `${JSON.stringify(_snap, null, 2)}\n`;
+            const _tmpPath = path_.join(_userDataDir, `.custom-theme-health.json.tmp.${process.pid}.${Date.now()}`);
+            try {
+                if (typeof fs_.renameSync === 'function') {
+                    fs_.writeFileSync(_tmpPath, _payload, { encoding: 'utf8', mode: 0o600 });
+                    fs_.renameSync(_tmpPath, _healthPath);
+                } else {
+                    fs_.writeFileSync(_healthPath, _payload, 'utf8');
+                }
+            } catch (writeErr) {
+                try {
+                    if (typeof fs_.unlinkSync === 'function') fs_.unlinkSync(_tmpPath);
+                } catch (_e) {}
+                throw writeErr;
+            }
+            const _missingStr = _staticMissing.length ? _staticMissing.join(',') : '-';
+            _ctLog(
+                themeDir,
+                `event=engine.health version=${_themeVer} registry=${_regVer} host=${_hostVer} anchor=${_ctAnchorSource} static=${_sm}/${_st} ratio=${Number(_ratio).toFixed(2)} mode=${_mode} missing=${_missingStr}`
+            );
+        } catch (e) {}
+    };
     let _ctIntegrityNotified = false;
     const _ctNotifyOnce = (message, detail) => {
         if (_ctIntegrityNotified) return;
@@ -164,7 +227,29 @@ try {
                     .catch(() => {});
             }
             const _js = _jsEntry ? _jsEntry.content : null;
-            if (_js && _js.trim()) win.webContents.executeJavaScript(_js, true).catch(() => {});
+            if (_js && _js.trim()) {
+                const _execPromise = win.webContents.executeJavaScript(_js, true);
+                if (_execPromise && typeof _execPromise.then === 'function') {
+                    let _timer = null;
+                    let _settled = false;
+                    if (typeof setTimeout === 'function') {
+                        _timer = setTimeout(() => {
+                            _settled = true;
+                        }, 8000);
+                        if (_timer && typeof _timer.unref === 'function') _timer.unref();
+                    }
+                    _execPromise
+                        .then((_res) => {
+                            if (_timer !== null && typeof clearTimeout === 'function') clearTimeout(_timer);
+                            if (!_settled && _res && typeof _res === 'object') {
+                                _ctWriteHealth(_themeDir, _res);
+                            }
+                        })
+                        .catch(() => {
+                            if (_timer !== null && typeof clearTimeout === 'function') clearTimeout(_timer);
+                        });
+                }
+            }
         } catch (e) {}
     };
     win.webContents.on('did-start-navigation', (ev, _u, inPlace, isMain) => {

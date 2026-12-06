@@ -5265,6 +5265,177 @@ try {
             assert.ok(fs.existsSync(path.join(themeDir, 'prefs.json')), 'Windows uninstall must preserve prefs.json');
         });
     }
+
+    test('T-03-05: inject writes __AGT_ANCHOR_SOURCE__ (exact vs fallback-regex) identically across JS and Python', () => {
+        const patcher = require(PATCHER);
+        const work = fs.mkdtempSync(path.join(tmpDir, 't0305-'));
+        const exactStock = path.join(work, 'exact-stock.asar');
+        const exactJsOut = path.join(work, 'exact-js.asar');
+        const fallbackStock = path.join(work, 'fallback-stock.asar');
+        const fallbackJsOut = path.join(work, 'fallback-js.asar');
+
+        fs.writeFileSync(exactStock, createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n'));
+        fs.writeFileSync(fallbackStock, createSyntheticAsar('void loadHubWindowUrl(win, targetUrl, customOpts);\n'));
+
+        assert.equal(runPatcher(['inject', exactStock, exactJsOut]).status, 0);
+        assert.equal(runPatcher(['inject', fallbackStock, fallbackJsOut]).status, 0);
+
+        const exactUtils = patcher.parseAsar(exactJsOut).content;
+        const fallbackUtils = patcher.parseAsar(fallbackJsOut).content;
+        assert.ok(!exactUtils.includes('__AGT_ANCHOR_SOURCE__'), 'placeholder must be replaced on exact inject');
+        assert.ok(!fallbackUtils.includes('__AGT_ANCHOR_SOURCE__'), 'placeholder must be replaced on fallback inject');
+        assert.ok(exactUtils.includes("const _ctAnchorSourceRaw = 'exact'"), 'exact inject must embed exact anchorSource');
+        assert.ok(
+            fallbackUtils.includes("const _ctAnchorSourceRaw = 'fallback-regex'"),
+            'fallback inject must embed fallback-regex anchorSource'
+        );
+
+        if (python3Available()) {
+            const exactPyOut = path.join(work, 'exact-py.asar');
+            const fallbackPyOut = path.join(work, 'fallback-py.asar');
+            const py1 = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inject', exactStock, exactPyOut], { encoding: 'utf8' });
+            const py2 = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inject', fallbackStock, fallbackPyOut], { encoding: 'utf8' });
+            assert.equal(py1.status, 0, py1.stderr);
+            assert.equal(py2.status, 0, py2.stderr);
+            assert.equal(sha256(fs.readFileSync(exactJsOut)), sha256(fs.readFileSync(exactPyOut)), 'JS/Python exact inject byte parity');
+            assert.equal(
+                sha256(fs.readFileSync(fallbackJsOut)),
+                sha256(fs.readFileSync(fallbackPyOut)),
+                'JS/Python fallback inject byte parity'
+            );
+        }
+    });
+
+    await testAsync(
+        'TS-10: HOOK persists 13-field custom-theme-health.json, appends event=engine.health log, and preserves snapshot on undefined',
+        async () => {
+            const patcher = require(PATCHER);
+            const work = fs.mkdtempSync(path.join(tmpDir, 'ts10-'));
+            const userDataDir = path.join(work, 'userdata');
+            const themeDir = path.join(userDataDir, 'custom-theme');
+            fs.mkdirSync(themeDir, { recursive: true });
+            const cssFile = path.join(themeDir, 'current.css');
+            const jsFile = path.join(themeDir, 'current.js');
+            const healthFile = path.join(userDataDir, 'custom-theme-health.json');
+            const logFile = path.join(userDataDir, 'custom-theme-runtime.log');
+            fs.writeFileSync(cssFile, '/* css */');
+            fs.writeFileSync(jsFile, '/* js */');
+
+            const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+            const hookBody = fs.readFileSync(path.join(ROOT, 'core', 'hook-body.js'), 'utf8');
+
+            const invokeHook = ({ anchorSource, hostVersionValue, throwVersion, engineResult }) => {
+                const hookBlock = patcher.buildHookBlock(manifest, hookBody, anchorSource);
+                const listeners = {};
+                const fakeWin = {
+                    isDestroyed: () => false,
+                    webContents: {
+                        isDestroyed: () => false,
+                        on: (ev, fn) => {
+                            listeners[ev] = fn;
+                        },
+                        insertCSS: () => Promise.resolve('css-1'),
+                        removeInsertedCSS: () => Promise.resolve(),
+                        executeJavaScript: () => Promise.resolve(engineResult)
+                    }
+                };
+                const sandbox = {
+                    require: (mod) => (mod === 'path' ? path : mod === 'fs' ? fs : require(mod)),
+                    process: { pid: process.pid, platform: process.platform, env: { HOME: work, APPDATA: work } },
+                    Buffer,
+                    setTimeout,
+                    clearTimeout,
+                    win: fakeWin,
+                    electron_1: {
+                        app: {
+                            getPath: () => userDataDir,
+                            getVersion: () => {
+                                if (throwVersion) throw new Error('no version');
+                                return hostVersionValue;
+                            }
+                        },
+                        dialog: { showMessageBox: () => Promise.resolve({ response: 0 }) }
+                    }
+                };
+                vm.runInNewContext(hookBlock, sandbox);
+                listeners['dom-ready']();
+            };
+
+            const enginePayload11 = {
+                schema: 1,
+                themeVersion: '0.4.0',
+                registryVersion: 2,
+                total: 7,
+                staticTotal: 2,
+                staticMatched: 2,
+                staticRatio: 1,
+                staticMissing: [],
+                ondemandMissing: ['media.modal', 'mermaid.viewport', 'settings.dialog', 'settings.wrap', 'mermaid.backdrop'],
+                mode: 'full',
+                measuredAt: '2026-12-06T12:00:00.000Z'
+            };
+
+            invokeHook({ anchorSource: 'exact', hostVersionValue: '2.38.0', engineResult: enginePayload11 });
+            await new Promise((r) => setTimeout(r, 20));
+            assert.ok(fs.existsSync(healthFile), 'HOOK must write custom-theme-health.json');
+            const snap1 = JSON.parse(fs.readFileSync(healthFile, 'utf8'));
+            assert.equal(Object.keys(snap1).length, 13);
+            assert.equal(snap1.hostVersion, '2.38.0');
+            assert.equal(snap1.anchorSource, 'exact');
+            assert.equal(snap1.mode, 'full');
+            const logText = fs.readFileSync(logFile, 'utf8');
+            assert.match(
+                logText,
+                /event=engine\.health version=0\.4\.0 registry=2 host=2\.38\.0 anchor=exact static=2\/2 ratio=1\.00 mode=full missing=-/
+            );
+
+            // Same-version re-injection resolving undefined preserves existing health snapshot
+            invokeHook({ anchorSource: 'exact', hostVersionValue: '2.38.0', engineResult: undefined });
+            await new Promise((r) => setTimeout(r, 20));
+            const snapAfterUndef = JSON.parse(fs.readFileSync(healthFile, 'utf8'));
+            assert.deepEqual(snapAfterUndef, snap1, 'undefined engine return must preserve existing health snapshot');
+
+            // fallback-regex + throwing app.getVersion -> hostVersion='unknown', anchorSource='fallback-regex'
+            invokeHook({
+                anchorSource: 'fallback-regex',
+                throwVersion: true,
+                engineResult: { ...enginePayload11, staticMatched: 1, staticRatio: 0.5, staticMissing: ['pane.maximize'], mode: 'degraded' }
+            });
+            await new Promise((r) => setTimeout(r, 20));
+            const snap2 = JSON.parse(fs.readFileSync(healthFile, 'utf8'));
+            assert.equal(snap2.hostVersion, 'unknown');
+            assert.equal(snap2.anchorSource, 'fallback-regex');
+            assert.equal(snap2.mode, 'degraded');
+        }
+    );
+
+    test('TS-14 & T-03-00: doctor --user-data-dir corrupt health fallback & --dump-dom-outline CLI', () => {
+        const work = fs.mkdtempSync(path.join(tmpDir, 'ts14-'));
+        const stockAsar = path.join(work, 'stock.asar');
+        const patchedAsar = path.join(work, 'patched.asar');
+        const userDataDir = path.join(work, 'userdata');
+        fs.mkdirSync(userDataDir, { recursive: true });
+        fs.writeFileSync(stockAsar, createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n'));
+        assert.equal(runPatcher(['inject', stockAsar, patchedAsar]).status, 0);
+
+        fs.writeFileSync(path.join(userDataDir, 'custom-theme-health.json'), '{corrupt json!!!');
+        const docRes = runPatcher(['doctor', patchedAsar, '--user-data-dir', userDataDir]);
+        assert.equal(docRes.status, 0);
+        assert.ok(docRes.stdout.includes('Static Matched : n/a'));
+        assert.ok(docRes.stdout.includes('Mode           : unknown'));
+
+        const helpRes = runPatcher(['--dump-dom-outline', '--help']);
+        assert.equal(helpRes.status, 0);
+        const rawHtmlPath = path.join(work, 'raw.html');
+        const outPath = path.join(work, 'outline.html');
+        fs.writeFileSync(rawHtmlPath, '<div data-testid="pane-titlebar-toolbar" data-secret="x@y.com">User Secret Text</div>');
+        const dumpRes = runPatcher(['--dump-dom-outline', '--input', rawHtmlPath, '--output', outPath]);
+        assert.equal(dumpRes.status, 0);
+        const outline = fs.readFileSync(outPath, 'utf8');
+        assert.ok(outline.includes('data-testid="pane-titlebar-toolbar"'));
+        assert.ok(!outline.includes('User Secret Text'));
+        assert.ok(!outline.includes('data-secret'));
+    });
 } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
 }

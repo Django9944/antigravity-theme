@@ -62,8 +62,9 @@ function loadHookBody(hookBodyPath = HOOK_BODY_PATH) {
     return fs.readFileSync(hookBodyPath, 'utf8').replace(/\r\n/g, '\n').trimEnd();
 }
 
-function buildHookBlock(manifest, hookBody) {
-    const normalizedBody = String(hookBody).replace(/\r\n/g, '\n').trimEnd();
+function buildHookBlock(manifest, hookBody, anchorSource = 'exact') {
+    const safeSource = anchorSource === 'fallback-regex' ? 'fallback-regex' : 'exact';
+    const normalizedBody = String(hookBody).replace(/\r\n/g, '\n').trimEnd().replaceAll('__AGT_ANCHOR_SOURCE__', safeSource);
     return `\n${manifest.hookStartMarker}\n${normalizedBody}\n${manifest.hookEndMarker}`;
 }
 
@@ -123,16 +124,21 @@ function getEngineConfig(manifestPath = MANIFEST_PATH, hookBodyPath = HOOK_BODY_
     return cfg;
 }
 
-function findAnchor(text, cfg = getEngineConfig()) {
+function findAnchorWithSource(text, cfg = getEngineConfig()) {
     if (!text) return null;
     for (const candidate of cfg.anchors) {
-        if (text.includes(candidate)) return candidate;
+        if (text.includes(candidate)) return { anchor: candidate, source: 'exact' };
     }
     if (cfg.anchorFallbackRe) {
         const match = text.match(cfg.anchorFallbackRe);
-        if (match) return match[0];
+        if (match) return { anchor: match[0], source: 'fallback-regex' };
     }
     return null;
+}
+
+function findAnchor(text, cfg = getEngineConfig()) {
+    const res = findAnchorWithSource(text, cfg);
+    return res ? res.anchor : null;
 }
 
 function collectUtilsEntries(root) {
@@ -764,13 +770,80 @@ function inspectDoctorUserData(userDataDir) {
     };
 }
 
+const DOM_OUTLINE_STRUCT_ATTR_RE =
+    /^(?:role|data-testid|class|aria-hidden|data-base-ui-[a-z0-9-]+|data-floating-ui-[a-z0-9-]+|data-radix-[a-z0-9-]+|data-select-[a-z0-9-]+|data-menu-[a-z0-9-]+|data-popover-[a-z0-9-]+|data-combobox-[a-z0-9-]+|data-backdrop|data-positioner|data-dialog-backdrop|data-alert-dialog-backdrop|data-ag-[a-z0-9-]+)$/i;
+const DOM_OUTLINE_ARIA_LABEL_ALLOWLIST = new Set(['settings', 'restore pane', 'maximize pane', 'close', '关闭']);
+
+function sanitizeDomOutline(html) {
+    const cleaned = String(html || '')
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+    const tokens = [];
+    const tagRe = /<\/?([a-zA-Z][a-zA-Z0-9:-]*)([^>]*?)(\/?)>/g;
+    for (const m of cleaned.matchAll(tagRe)) {
+        const rawTag = m[0];
+        const tag = m[1].toLowerCase();
+        if (rawTag.startsWith('</')) {
+            tokens.push(`</${tag}>`);
+            continue;
+        }
+        const attrs = [];
+        const attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+        for (const am of (m[2] || '').matchAll(attrRe)) {
+            const name = am[1];
+            const val = am[2] ?? am[3] ?? am[4] ?? '';
+            const lower = name.toLowerCase();
+            if (lower === 'aria-label') {
+                if (DOM_OUTLINE_ARIA_LABEL_ALLOWLIST.has(val.trim().toLowerCase())) {
+                    attrs.push(`aria-label="${val.trim()}"`);
+                }
+                continue;
+            }
+            if (!DOM_OUTLINE_STRUCT_ATTR_RE.test(lower)) continue;
+            const safeVal = val
+                .replace(/[\r\n\t]+/g, ' ')
+                .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
+                .replace(/(?:https?|file|vscode):\/\/[^\s"'<>]+/gi, '[redacted-url]')
+                .replace(/"/g, '&quot;')
+                .trim();
+            attrs.push(am[2] !== undefined || am[3] !== undefined || am[4] !== undefined ? `${lower}="${safeVal}"` : lower);
+        }
+        const attrStr = attrs.length ? ` ${attrs.join(' ')}` : '';
+        const selfClose = m[3] ? ' /' : '';
+        tokens.push(`<${tag}${attrStr}${selfClose}>`);
+    }
+    return tokens.length ? `${tokens.join('\n')}\n` : '';
+}
+
 function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIFEST_PATH, hookBodyPath = HOOK_BODY_PATH) {
     try {
         const [action, targetAsar, outputAsar] = argv;
 
         if (!action) {
-            io.error('用法: asar-patcher.js <inspect [--json]|verify-patched|verify-clean|inject|strip|doctor|meta> [args...]');
+            io.error(
+                '用法: asar-patcher.js <inspect [--json]|verify-patched|verify-clean|inject|strip|doctor|meta|--dump-dom-outline> [args...]'
+            );
             return 1;
+        }
+
+        if (action === '--dump-dom-outline' || action === 'dump-dom-outline') {
+            if (argv.includes('--help') || argv.includes('-h')) {
+                io.log('用法: asar-patcher.js --dump-dom-outline [--input <file>] [--output <file>]');
+                return 0;
+            }
+            const rest = argv.slice(1);
+            let inputFile = null;
+            let outputFile = null;
+            for (let i = 0; i < rest.length; i++) {
+                if (rest[i] === '--input' && rest[i + 1]) inputFile = rest[++i];
+                else if (rest[i] === '--output' && rest[i + 1]) outputFile = rest[++i];
+            }
+            const rawHtml = inputFile ? fs.readFileSync(inputFile, 'utf8') : fs.readFileSync(0, 'utf8');
+            const outline = sanitizeDomOutline(rawHtml);
+            if (outputFile) fs.writeFileSync(outputFile, outline, 'utf8');
+            else process.stdout.write(outline);
+            return 0;
         }
 
         const cfg = getEngineConfig(manifestPath, hookBodyPath);
@@ -962,11 +1035,12 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
                 );
             }
             const cleanUtils = stripHooksFromText(parsed.content, cfg);
-            const anchorToUse = findAnchor(cleanUtils, cfg);
-            if (!anchorToUse) {
+            const anchorMatch = findAnchorWithSource(cleanUtils, cfg);
+            if (!anchorMatch) {
                 throw new Error('未找到注入锚点（loadHubWindowUrl / win.loadURL）');
             }
-            const newUtils = cleanUtils.replace(anchorToUse, () => anchorToUse + cfg.hookBlock);
+            const injectedBlock = buildHookBlock(cfg.manifest, cfg.hookBody, anchorMatch.source);
+            const newUtils = cleanUtils.replace(anchorMatch.anchor, () => anchorMatch.anchor + injectedBlock);
             const outSize = writeRebuiltAsar(parsed, newUtils, outputAsar);
             const check = parseAsar(outputAsar, cfg);
             if (
@@ -1004,6 +1078,7 @@ module.exports = {
     loadHookBody,
     buildHookBlock,
     getEngineConfig,
+    findAnchorWithSource,
     findAnchor,
     stripHooksFromText,
     parseAsar,
@@ -1012,6 +1087,7 @@ module.exports = {
     verifyAllBounds,
     writeRebuiltAsar,
     inspectHostFuses,
+    sanitizeDomOutline,
     runCli,
     main
 };
