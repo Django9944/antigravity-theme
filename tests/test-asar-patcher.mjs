@@ -1859,7 +1859,7 @@ try {
                             uninstRegion[1],
                             '$lockedDir = Join-Path $env:TEMP ("t40-locked-" + [guid]::NewGuid().ToString("N"))',
                             'New-Item -ItemType Directory -Path $lockedDir -Force | Out-Null',
-                            '$lockedFile = Join-Path $lockedDir "locked.js"',
+                            '$lockedFile = Join-Path $lockedDir "current.js"',
                             '[System.IO.File]::WriteAllText($lockedFile, "x")',
                             '$stream = [System.IO.File]::Open($lockedFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)',
                             'try {',
