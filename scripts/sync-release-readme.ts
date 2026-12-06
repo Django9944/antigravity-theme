@@ -243,10 +243,29 @@ export function syncReadmeReleaseHistory(rootDir = DEFAULT_ROOT_DIR): {
   return { version: pkg.version, releaseCount: releases.length };
 }
 
+export interface GenerateReleaseNotesOptions {
+  readonly emergencyOverrideReason?: string;
+  readonly emergencyOverrideActor?: string;
+}
+
+function resolveMinimumDirectUpgradeVersion(version: string): string {
+  const parts = version.replace(/^v/i, '').split('.');
+  const major = Number.parseInt(parts[0] ?? '0', 10);
+  const minor = Number.parseInt(parts[1] ?? '0', 10);
+  if (major > 0 || minor >= 5) {
+    return 'v0.3.5';
+  }
+  return 'v0.2.8';
+}
+
 /**
  * Generates GitHub Release notes combining the project description, variant overview, and iteration changes for `targetVersion`.
  */
-export function generateReleaseNotes(rootDir = DEFAULT_ROOT_DIR, targetVersion?: string): string {
+export function generateReleaseNotes(
+  rootDir = DEFAULT_ROOT_DIR,
+  targetVersion?: string,
+  options?: GenerateReleaseNotesOptions,
+): string {
   const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')) as {
     name: string;
     version: string;
@@ -254,16 +273,38 @@ export function generateReleaseNotes(rootDir = DEFAULT_ROOT_DIR, targetVersion?:
   };
   const manifestPath = resolve(rootDir, 'manifest.json');
   let hookVersion = 'v2';
+  let verifiedHostVersion = 'unknown';
   if (existsSync(manifestPath)) {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
       hookVersion?: unknown;
+      verifiedHostVersion?: unknown;
     };
     if (typeof manifest.hookVersion === 'string' && manifest.hookVersion.trim()) {
       hookVersion = manifest.hookVersion.trim();
     }
+    if (typeof manifest.verifiedHostVersion === 'string' && manifest.verifiedHostVersion.trim()) {
+      verifiedHostVersion = manifest.verifiedHostVersion.trim();
+    }
+  }
+  let watchRunId = 'unrecorded';
+  if (verifiedHostVersion !== 'unknown') {
+    const credPath = resolve(rootDir, '.github/verified-host', `${verifiedHostVersion}.json`);
+    if (existsSync(credPath)) {
+      try {
+        const cred = JSON.parse(readFileSync(credPath, 'utf8')) as { watchRunId?: unknown };
+        if (typeof cred.watchRunId === 'string' && cred.watchRunId.trim()) {
+          watchRunId = cred.watchRunId.trim();
+        }
+      } catch {
+        watchRunId = 'unrecorded';
+      }
+    }
   }
   const version = (targetVersion ?? pkg.version).replace(/^v/, '');
   const tag = `v${version}`;
+  const minDirectUpgradeVersion = resolveMinimumDirectUpgradeVersion(version);
+  const overrideReason = (options?.emergencyOverrideReason ?? process.env.EMERGENCY_OVERRIDE_REASON ?? '').trim();
+  const overrideActor = (options?.emergencyOverrideActor ?? process.env.GITHUB_ACTOR ?? 'unknown').trim();
 
   const changelogRaw = readFileSync(resolve(rootDir, 'CHANGELOG.md'), 'utf8');
   const releases = parseChangelogReleases(changelogRaw);
@@ -282,6 +323,17 @@ export function generateReleaseNotes(rootDir = DEFAULT_ROOT_DIR, targetVersion?:
       : sanitizedBody || `- Release ${tag} of ${pkg.name}.`
     : `- Release ${tag} of ${pkg.name}.`;
 
+  const metadataLines = [
+    `## Host Compatibility & Upgrade Metadata`,
+    ``,
+    `- **Verified Antigravity Host**: \`${verifiedHostVersion}\` (watch run: \`${watchRunId}\`)`,
+    `- **Minimum Direct-Upgrade Version**: \`${minDirectUpgradeVersion}\``,
+  ];
+  if (overrideReason.length > 0) {
+    metadataLines.push(`- **Emergency Drift Override**: \`${overrideActor}\` — ${sanitizeReleaseText(overrideReason)}`);
+  }
+  metadataLines.push(``);
+
   return [
     `## Project Overview`,
     ``,
@@ -297,6 +349,7 @@ export function generateReleaseNotes(rootDir = DEFAULT_ROOT_DIR, targetVersion?:
     ``,
     iterationBody,
     ``,
+    ...metadataLines,
     `## Release Bundles & Verification`,
     ``,
     `| Asset | Purpose |`,

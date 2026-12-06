@@ -33,6 +33,7 @@ jobs:
       build_id: ${{ steps.probe.outputs.build_id }}
       is_new: ${{ steps.probe.outputs.is_new }}
       host_version_status: ${{ steps.probe.outputs.host_version_status }}
+      needs_credential_refresh: ${{ steps.probe.outputs.needs_credential_refresh }}
       verified_ran: ${{ steps.verify_asar.outputs.verified_ran }}
       compatible: ${{ steps.verify_asar.outputs.compatible }}
       has_bot_change: ${{ steps.sync_patch.outputs.has_bot_change }}
@@ -74,10 +75,32 @@ jobs:
             writeOutput("is_new", data.isNewHostVersion ? "true" : "false");
             writeOutput("host_version_status", data.hostVersionStatus || "");
           ' "$WATCH_DIR/probe.json"
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const { pathToFileURL } = require("node:url");
+            (async () => {
+              const mod = await import(pathToFileURL(path.resolve("scripts/check-release-drift.mjs")).href);
+              const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+              const ver = String(manifest.verifiedHostVersion || "").trim();
+              const credPath = path.resolve(".github/verified-host", ver + ".json");
+              let needsRefresh = true;
+              if (fs.existsSync(credPath)) {
+                try {
+                  const cred = JSON.parse(fs.readFileSync(credPath, "utf8"));
+                  const res = mod.validateVerifiedHostCredential(cred, ver);
+                  needsRefresh = !res.valid || res.ageDays >= mod.REFRESH_CREDENTIAL_AGE_DAYS;
+                } catch {
+                  needsRefresh = true;
+                }
+              }
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, "needs_credential_refresh=" + (needsRefresh ? "true" : "false") + "\n");
+            })();
+          '
 
       - name: Download official Antigravity.zip & run real app.asar injection test
         id: verify_asar
-        if: steps.probe.outputs.is_new == 'true' || github.event.inputs.force_verify_asar == 'true'
+        if: steps.probe.outputs.is_new == 'true' || steps.probe.outputs.needs_credential_refresh == 'true' || github.event.inputs.force_verify_asar == 'true'
         env:
           WATCH_DIR: ${{ runner.temp }}/watch-report
         run: |
@@ -97,20 +120,44 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_OUTPUT, "verified_ran=true\ncompatible=" + (compatible ? "true" : "false") + "\n");
           ' "$WATCH_DIR/verified.json"
 
-      - name: Prepare manifest.json patch artifact when compatible
+      - name: Prepare manifest.json & verified-host credential patch artifact when compatible
         id: sync_patch
-        if: steps.probe.outputs.is_new == 'true' && steps.verify_asar.outputs.compatible == 'true'
+        if: steps.verify_asar.outputs.compatible == 'true' && (steps.probe.outputs.is_new == 'true' || steps.probe.outputs.needs_credential_refresh == 'true' || github.event.inputs.force_verify_asar == 'true')
         env:
           WATCH_DIR: ${{ runner.temp }}/watch-report
+          WATCH_RUN_ID: ${{ github.run_id }}
         run: |
           pnpm install --frozen-lockfile
+          if [ -n "$(node -p "process.argv[1]" -- "$WATCH_RUN_ID")" ]; then
+            node -e '
+              const fs = require("node:fs");
+              const path = require("node:path");
+              const verified = JSON.parse(fs.readFileSync(path.join(process.env.WATCH_DIR, "verified.json"), "utf8"));
+              const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+              const targetVer = String(verified.latestHostVersion || manifest.verifiedHostVersion || "").trim();
+              if (!/^\d+\.\d+\.\d+$/.test(targetVer)) {
+                throw new Error("Invalid target host version for credential: " + targetVer);
+              }
+              const credDir = path.resolve(".github/verified-host");
+              fs.mkdirSync(credDir, { recursive: true });
+              const cred = {
+                schema: 1,
+                hostVersion: targetVer,
+                buildId: String(verified.buildId || "unknown"),
+                verifiedAt: new Date().toISOString(),
+                watchRunId: String(process.env.WATCH_RUN_ID || ""),
+                status: "passed"
+              };
+              fs.writeFileSync(path.join(credDir, targetVer + ".json"), JSON.stringify(cred, null, 2) + "\n", "utf8");
+            '
+          fi
           pnpm build
-          if [ -z "$(git status --porcelain manifest.json)" ]; then
+          if [ -z "$(git status --porcelain manifest.json .github/verified-host)" ]; then
             echo "has_bot_change=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           mkdir -p "$WATCH_DIR/bot-change"
-          git add -- manifest.json
+          git add -- manifest.json .github/verified-host
           git diff --cached --binary > "$WATCH_DIR/bot-change/changes.patch"
           git diff --cached --name-only > "$WATCH_DIR/bot-change/files.txt"
           cat "$WATCH_DIR/bot-change/files.txt"
@@ -153,15 +200,15 @@ jobs:
           name: antigravity-watch-report
           path: ${{ runner.temp }}/watch-report
 
-      - name: Apply manifest.json change and commit
+      - name: Apply manifest.json & verified-host credential change and commit
         id: commit
-        if: needs.probe.outputs.is_new == 'true' && needs.probe.outputs.compatible == 'true' && needs.probe.outputs.has_bot_change == 'true'
+        if: needs.probe.outputs.compatible == 'true' && needs.probe.outputs.has_bot_change == 'true'
         env:
           WATCH_DIR: ${{ runner.temp }}/watch-report
           LATEST_VER: ${{ needs.probe.outputs.latest_ver }}
         run: |
           set +e
-          bash .github/scripts/apply-bot-change.sh "$WATCH_DIR/bot-change" '^manifest\.json$'
+          bash .github/scripts/apply-bot-change.sh "$WATCH_DIR/bot-change" '^(manifest\.json|\.github/verified-host/[0-9]+\.[0-9]+\.[0-9]+\.json)$'
           rc=$?
           set -e
           if [ "$rc" -eq 3 ]; then
@@ -292,7 +339,7 @@ jobs:
             const body = [
               `Automated host compatibility watch verified Antigravity ${markdownCode(ver)} (${markdownCode(buildId)}) against real \`app.asar\` injection & byte-exact stripping.`,
               '',
-              '- Updated `manifest.json` (`verifiedHostVersion`)',
+              '- Updated `manifest.json` (`verifiedHostVersion`) & `.github/verified-host/` credential',
               '',
               'Once merged, `Release` workflow will automatically open a patch release PR if needed.',
             ].join('\n');

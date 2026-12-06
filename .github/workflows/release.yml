@@ -23,6 +23,10 @@ on:
         required: false
         default: false
         type: boolean
+      emergency_override_reason:
+        description: 'Optional audit reason to bypass pre-release upstream host drift gate on emergency security/hotfix releases'
+        required: false
+        type: string
 
 permissions: {}
 
@@ -667,11 +671,20 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - name: Pre-release upstream drift & credential gate
+        env:
+          EMERGENCY_OVERRIDE_REASON: ${{ github.event_name == 'workflow_dispatch' && inputs.emergency_override_reason || '' }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: node scripts/check-release-drift.mjs
+
       - name: Install, verify & pack release artifacts
         id: pack
         env:
           REPLAY_VERSION: ${{ inputs.replay_version }}
           EVENT_NAME: ${{ github.event_name }}
+          EMERGENCY_OVERRIDE_REASON: ${{ github.event_name == 'workflow_dispatch' && inputs.emergency_override_reason || '' }}
+          GITHUB_ACTOR: ${{ github.actor }}
         run: |
           pnpm install --frozen-lockfile
           pnpm typecheck
