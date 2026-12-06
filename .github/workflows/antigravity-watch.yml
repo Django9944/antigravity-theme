@@ -83,7 +83,7 @@ jobs:
               const mod = await import(pathToFileURL(path.resolve("scripts/check-release-drift.mjs")).href);
               const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
               const ver = String(manifest.verifiedHostVersion || "").trim();
-              const credPath = path.resolve(".github/verified-host", `${ver}.json`);
+              const credPath = path.resolve(".github/verified-host", ver + ".json");
               let needsRefresh = true;
               if (fs.existsSync(credPath)) {
                 try {
@@ -94,7 +94,7 @@ jobs:
                   needsRefresh = true;
                 }
               }
-              fs.appendFileSync(process.env.GITHUB_OUTPUT, `needs_credential_refresh=${needsRefresh ? "true" : "false"}\n`);
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, "needs_credential_refresh=" + (needsRefresh ? "true" : "false") + "\n");
             })();
           '
 
@@ -136,7 +136,7 @@ jobs:
               const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
               const targetVer = String(verified.latestHostVersion || manifest.verifiedHostVersion || "").trim();
               if (!/^\d+\.\d+\.\d+$/.test(targetVer)) {
-                throw new Error(`Invalid target host version for credential: ${targetVer}`);
+                throw new Error("Invalid target host version for credential: " + targetVer);
               }
               const credDir = path.resolve(".github/verified-host");
               fs.mkdirSync(credDir, { recursive: true });
@@ -148,7 +148,7 @@ jobs:
                 watchRunId: String(process.env.WATCH_RUN_ID || ""),
                 status: "passed"
               };
-              fs.writeFileSync(path.join(credDir, `${targetVer}.json`), `${JSON.stringify(cred, null, 2)}\n`, "utf8");
+              fs.writeFileSync(path.join(credDir, targetVer + ".json"), JSON.stringify(cred, null, 2) + "\n", "utf8");
             '
           fi
           pnpm build
