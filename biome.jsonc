@@ -1,0 +1,63 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "ignoreUnknown": true,
+    "includes": ["src/**", "core/**", "scripts/**", "tests/**", "!src/runtime/styles/**", "!tests/fixtures/**"]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineEnding": "lf",
+    "lineWidth": 120
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "semicolons": "always",
+      "trailingCommas": "all"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended"
+    }
+  },
+  "overrides": [
+    {
+      "includes": [
+        "core/**/*.js",
+        "src/runtime/engine-template.js",
+        "scripts/*.mjs",
+        "tests/test-asar-patcher.mjs"
+      ],
+      "formatter": {
+        "indentWidth": 4,
+        "lineWidth": 140
+      },
+      "javascript": {
+        "formatter": {
+          "trailingCommas": "none"
+        }
+      }
+    },
+    {
+      "includes": ["scripts/check-doc-claims.mjs", "scripts/check-biome-suppressions.mjs"],
+      "formatter": {
+        "indentWidth": 2,
+        "lineWidth": 120
+      },
+      "javascript": {
+        "formatter": {
+          "trailingCommas": "all"
+        }
+      }
+    }
+  ]
+}

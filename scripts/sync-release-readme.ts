@@ -14,9 +14,7 @@ const ZH_BULLET_TRANSLATIONS: Readonly<Record<string, readonly string[]>> = {
   '0.2.3': [
     '自动补丁发版：优化 F16 语音呼吸动画为纯合成层渲染并新增 F20 Windows 每 4 小时定时自愈巡检（`73af415`）；修复 F9 xterm 终端桥接对 Proxy 根样式声明的捕获（`54e7dc6`）；为 F9 属性桥接增加快速路径并优化 F6 选区选择器（`e240f58`）；同步 `verifiedHostVersion` 至 `2.36.0`（`223a440`）。',
   ],
-  '0.2.2': [
-    '自动补丁发版：提升确认弹窗（Confirmation Modal）背景不透明度与毛玻璃模糊度（`b9ad054`）。',
-  ],
+  '0.2.2': ['自动补丁发版：提升确认弹窗（Confirmation Modal）背景不透明度与毛玻璃模糊度（`b9ad054`）。'],
   '0.2.1': [
     '**桌面运行时质感与性能打磨**：改用纯黑悬浮投影与主题色系磨砂玻璃弹窗，解除总览面板与弹窗退场动画阻塞，优化折叠态模糊卸载与引擎体积，并完成 Hook v2 去重与安装器加固。',
     '**自适应首页预览与文档对齐**：新增明暗自适应 SVG 首页预览图与本地化发版历史同步，明确独立项目定位与安全/贡献治理规范。',
@@ -50,8 +48,7 @@ const CHANGELOG_PREAMBLE_LINES = [
 function isChangelogPreambleLine(line: string): boolean {
   const trimmed = line.trim();
   return (
-    trimmed.startsWith('All notable changes to ') ||
-    trimmed.startsWith('This project adheres to [Semantic Versioning]')
+    trimmed.startsWith('All notable changes to ') || trimmed.startsWith('This project adheres to [Semantic Versioning]')
   );
 }
 
@@ -69,7 +66,10 @@ export function normalizeChangelogPreamble(changelogMarkdown: string): string {
 
   const headerLines = lines.slice(0, titleIndex + 1);
   const restLines = lines.slice(titleIndex + 1).filter((line) => !isChangelogPreambleLine(line));
-  const tail = restLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const tail = restLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 
   const segments = [headerLines.join('\n').trimEnd(), CHANGELOG_PREAMBLE_LINES.join('\n')];
   if (tail) {
@@ -151,15 +151,9 @@ export function renderReadmeReleaseHistory(
   const blocks: string[] = [];
   releases.forEach((rel, idx) => {
     const tag = `v${rel.version}`;
-    const badge =
-      idx === 0
-        ? locale === 'zh-CN'
-          ? '（当前最新版本 / Latest）'
-          : '(Latest Release)'
-        : '';
+    const badge = idx === 0 ? (locale === 'zh-CN' ? '（当前最新版本 / Latest）' : '(Latest Release)') : '';
     const heading = `### [${tag}](${repoUrl}/releases/tag/${tag}) ${badge}`.trim();
-    const localizedBullets =
-      locale === 'zh-CN' ? ZH_BULLET_TRANSLATIONS[rel.version] : undefined;
+    const localizedBullets = locale === 'zh-CN' ? ZH_BULLET_TRANSLATIONS[rel.version] : undefined;
     const activeBullets = (
       localizedBullets ??
       (locale === 'zh-CN'
@@ -183,11 +177,7 @@ function countMarkerOccurrences(content: string, marker: string): number {
   return content.split(marker).length - 1;
 }
 
-function replaceBetweenMarkers(
-  content: string,
-  replacementBody: string,
-  fileLabel: string,
-): string {
+function replaceBetweenMarkers(content: string, replacementBody: string, fileLabel: string): string {
   const startCount = countMarkerOccurrences(content, RELEASE_HISTORY_START);
   const endCount = countMarkerOccurrences(content, RELEASE_HISTORY_END);
   const startIdx = content.indexOf(RELEASE_HISTORY_START);
@@ -243,10 +233,7 @@ export function syncReadmeReleaseHistory(rootDir = DEFAULT_ROOT_DIR): {
 
   let zhContent = replaceBetweenMarkers(readFileSync(zhPath, 'utf8'), zhBlock, 'README.zh-CN.md');
   zhContent = zhContent
-    .replace(
-      /^(- \*\*当前版本\*\*：`)v?[0-9]+\.[0-9]+\.[0-9]+(?:[+-][0-9A-Za-z.-]+)?(`)/m,
-      `$1v${pkg.version}$2`,
-    )
+    .replace(/^(- \*\*当前版本\*\*：`)v?[0-9]+\.[0-9]+\.[0-9]+(?:[+-][0-9A-Za-z.-]+)?(`)/m, `$1v${pkg.version}$2`)
     .replace(
       /antigravity-theme-v[0-9]+\.[0-9]+\.[0-9]+(?:[+-][0-9A-Za-z.-]+)?-(macos|windows)\.zip/g,
       `antigravity-theme-v${pkg.version}-$1.zip`,
@@ -259,10 +246,7 @@ export function syncReadmeReleaseHistory(rootDir = DEFAULT_ROOT_DIR): {
 /**
  * Generates GitHub Release notes combining the project description, variant overview, and iteration changes for `targetVersion`.
  */
-export function generateReleaseNotes(
-  rootDir = DEFAULT_ROOT_DIR,
-  targetVersion?: string,
-): string {
+export function generateReleaseNotes(rootDir = DEFAULT_ROOT_DIR, targetVersion?: string): string {
   const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')) as {
     name: string;
     version: string;
@@ -283,9 +267,7 @@ export function generateReleaseNotes(
 
   const changelogRaw = readFileSync(resolve(rootDir, 'CHANGELOG.md'), 'utf8');
   const releases = parseChangelogReleases(changelogRaw);
-  const matching = targetVersion
-    ? releases.find((r) => r.version === version)
-    : releases[0];
+  const matching = targetVersion ? releases.find((r) => r.version === version) : releases[0];
   if (targetVersion && !matching) {
     throw new Error(`Version v${version} not found in CHANGELOG.md`);
   }
@@ -331,8 +313,7 @@ function runCli(): void {
   const args = process.argv.slice(2);
   const writeNotesIdx = args.indexOf('--write-notes');
   const versionIdx = args.indexOf('--version');
-  const targetVersion =
-    versionIdx !== -1 && args[versionIdx + 1] ? args[versionIdx + 1] : undefined;
+  const targetVersion = versionIdx !== -1 && args[versionIdx + 1] ? args[versionIdx + 1] : undefined;
 
   const { version, releaseCount } = syncReadmeReleaseHistory(DEFAULT_ROOT_DIR);
   console.log(

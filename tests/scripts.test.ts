@@ -185,13 +185,15 @@ describe('Release Notes & README Iteration Sync', () => {
     }
 
     const originalChangelog = readFileSync(resolve(ROOT_DIR, 'CHANGELOG.md'), 'utf8');
-    const mutatedChangelog = originalChangelog.replace(
-      'All notable changes to `@django9944/antigravity-theme` will be documented in this file.\nThis project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).\n\n',
-      '',
-    ).replace(
-      '# Changelog\n\n',
-      '# Changelog\n\n## 0.2.5\n\n### Patch Changes\n\n- Automated patch release: example fix (`abc1234`)\n\nAll notable changes to `@django9944/antigravity-theme` will be documented in this file.\nThis project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).\n\n',
-    );
+    const mutatedChangelog = originalChangelog
+      .replace(
+        'All notable changes to `@django9944/antigravity-theme` will be documented in this file.\nThis project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).\n\n',
+        '',
+      )
+      .replace(
+        '# Changelog\n\n',
+        '# Changelog\n\n## 0.2.5\n\n### Patch Changes\n\n- Automated patch release: example fix (`abc1234`)\n\nAll notable changes to `@django9944/antigravity-theme` will be documented in this file.\nThis project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).\n\n',
+      );
     writeFileSync(resolve(dir, 'CHANGELOG.md'), mutatedChangelog, 'utf8');
 
     const firstSync = syncReadmeReleaseHistory(dir);
@@ -271,10 +273,7 @@ interface PrepareAutoPatchModule {
     files: string[],
     options?: { packageJsonDiff?: { before: string; after: string } },
   ): boolean;
-  createPatchChangesetContent(
-    packageName: string,
-    commits: Array<{ shortSha: string; subject: string }>,
-  ): string;
+  createPatchChangesetContent(packageName: string, commits: Array<{ shortSha: string; subject: string }>): string;
   collectPendingPatchInfo(rootDir?: string): {
     shouldRelease: boolean;
     reason: string;
@@ -419,9 +418,7 @@ function byCodeUnit(a: string, b: string): number {
 
 function listFilesPosix(dir: string, prefix = ''): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory()
-      ? listFilesPosix(join(dir, entry.name), `${prefix}${entry.name}/`)
-      : [`${prefix}${entry.name}`],
+    entry.isDirectory() ? listFilesPosix(join(dir, entry.name), `${prefix}${entry.name}/`) : [`${prefix}${entry.name}`],
   );
 }
 
@@ -472,9 +469,7 @@ function toDosDateTime(epochSeconds: number): { dosDate: number; dosTime: number
 
 /** Environment for fixture git commands: drops inherited GIT_* variables so they never touch another repo. */
 function gitFixtureEnv(commitTime: number): NodeJS.ProcessEnv {
-  const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
-  );
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
   return {
     ...inherited,
     GIT_AUTHOR_NAME: 'Fixture',
@@ -546,9 +541,7 @@ describe('packRelease Purity & Version Enforcement', () => {
   it('rejects stale dist/manifest.json version mismatch', () => {
     const dir = stageValidWorkspace();
     const pkgPath = resolve(dir, 'package.json');
-    const pkg = JSON.parse(
-      `{"name":"@django9944/antigravity-theme","version":"9.9.9"}`,
-    ) as Record<string, string>;
+    const pkg = JSON.parse(`{"name":"@django9944/antigravity-theme","version":"9.9.9"}`) as Record<string, string>;
     writeFileSync(pkgPath, JSON.stringify(pkg), 'utf8');
     expect(() => packRelease(dir)).toThrow(/Stale dist\/manifest\.json version/i);
   });
@@ -569,15 +562,17 @@ describe('packRelease Purity & Version Enforcement', () => {
       expect(existsSync(resolve(dir, 'release', `.stage-${stageBase}`))).toBe(false);
     }
 
-    const expectedSums =
-      res.archives.map((entry) => `${entry.checksum}  ${entry.name}`).join('\n') + '\n';
+    const expectedSums = res.archives.map((entry) => `${entry.checksum}  ${entry.name}`).join('\n') + '\n';
     expect(readFileSync(res.checksumsPath, 'utf8')).toBe(expectedSums);
-    const pkgVer = (JSON.parse(readFileSync(resolve(ROOT_DIR, 'package.json'), 'utf8')) as { version: string })
-      .version;
+    const pkgVer = (JSON.parse(readFileSync(resolve(ROOT_DIR, 'package.json'), 'utf8')) as { version: string }).version;
     const escapedVer = pkgVer.replace(/\./g, '\\.');
     expect(basename(res.archives[0]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}\\.zip$`));
-    expect(basename(res.archives[1]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}-macos\\.zip$`));
-    expect(basename(res.archives[2]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}-windows\\.zip$`));
+    expect(basename(res.archives[1]!.archivePath)).toMatch(
+      new RegExp(`^antigravity-theme-v${escapedVer}-macos\\.zip$`),
+    );
+    expect(basename(res.archives[2]!.archivePath)).toMatch(
+      new RegExp(`^antigravity-theme-v${escapedVer}-windows\\.zip$`),
+    );
   });
 
   it.skipIf(!ZIP_AVAILABLE)(
@@ -608,27 +603,32 @@ describe('packRelease Purity & Version Enforcement', () => {
 
       const second = packRelease(dir);
       expect(readFileSync(second.checksumsPath, 'utf8')).toBe(firstSums);
-      expect(
-        second.archives.map((archive) => readZipEntries(archive.archivePath).map((entry) => entry.name)),
-      ).toEqual(firstListings);
+      expect(second.archives.map((archive) => readZipEntries(archive.archivePath).map((entry) => entry.name))).toEqual(
+        firstListings,
+      );
 
       // Only the three ZIP archives and their checksums: no .tar.gz alternative, no staging leftovers.
       const bundle = basename(second.archivePath, '.zip');
       expect(readdirSync(resolve(dir, 'release')).sort(byCodeUnit)).toEqual(
         ['SHA256SUMS.txt', `${bundle}-macos.zip`, `${bundle}-windows.zip`, `${bundle}.zip`].sort(byCodeUnit),
       );
-      expect(firstSums.trimEnd().split('\n').map((line) => line.split('  ')[1])).toEqual([
-        `${bundle}.zip`,
-        `${bundle}-macos.zip`,
-        `${bundle}-windows.zip`,
-      ]);
+      expect(
+        firstSums
+          .trimEnd()
+          .split('\n')
+          .map((line) => line.split('  ')[1]),
+      ).toEqual([`${bundle}.zip`, `${bundle}-macos.zip`, `${bundle}-windows.zip`]);
 
       // Same files and top-level layout as before; entries sorted, no directory entries,
       // no uid/gid or extended-timestamp extra fields, fixed timestamps and modes.
       const expectedNames = [
-        [...listFilesPosix(resolve(dir, 'dist'), 'dist/'), 'CHANGELOG.md', 'LICENSE', 'README.md', 'README.zh-CN.md'].map(
-          (file) => `${bundle}/${file}`,
-        ),
+        [
+          ...listFilesPosix(resolve(dir, 'dist'), 'dist/'),
+          'CHANGELOG.md',
+          'LICENSE',
+          'README.md',
+          'README.zh-CN.md',
+        ].map((file) => `${bundle}/${file}`),
         MACOS_ARCHIVE_ENTRIES,
         WINDOWS_ARCHIVE_ENTRIES,
       ];
@@ -641,7 +641,8 @@ describe('packRelease Purity & Version Enforcement', () => {
           expect([entry.dosDate, entry.dosTime], entry.name).toEqual([dosDate, dosTime]);
           expect(entry.mode, entry.name).toBe(/\.(sh|command)$/.test(entry.name) ? 0o100755 : 0o100644);
           // Bit 11 marks UTF-8 names; without it Expand-Archive decodes 检查更新.bat in the OEM code page.
-          expect(entry.flags & 0x0800, entry.name).toBe(/[^\x00-\x7f]/.test(entry.name) ? 0x0800 : 0);
+          const hasNonAscii = [...entry.name].some((ch) => (ch.codePointAt(0) ?? 0) > 0x7f);
+          expect(entry.flags & 0x0800, entry.name).toBe(hasNonAscii ? 0x0800 : 0);
         }
       });
     },
@@ -704,7 +705,11 @@ const SIGN_RELEASE_SCRIPT = resolve(ROOT_DIR, 'scripts/sign-release.mjs');
 
 describe('sign-release.mjs Ed25519 checksum signatures', () => {
   function publicKeyEntry(id: string, publicKey: KeyObject): { id: string; algorithm: string; publicKey: string } {
-    return { id, algorithm: 'ed25519', publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64') };
+    return {
+      id,
+      algorithm: 'ed25519',
+      publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+    };
   }
 
   function stageSigningFixture(): {
@@ -734,9 +739,7 @@ describe('sign-release.mjs Ed25519 checksum signatures', () => {
   }
 
   function runSignRelease(args: string[], env: NodeJS.ProcessEnv = {}) {
-    const inherited = Object.fromEntries(
-      Object.entries(process.env).filter(([key]) => key !== 'RELEASE_SIGNING_KEY'),
-    );
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'RELEASE_SIGNING_KEY'));
     return spawnSync(process.execPath, [SIGN_RELEASE_SCRIPT, ...args], {
       encoding: 'utf8',
       env: { ...inherited, ...env },
@@ -778,7 +781,9 @@ describe('sign-release.mjs Ed25519 checksum signatures', () => {
 
   it('fails clearly, without echoing key material, on a missing or malformed key', () => {
     const { sums, manifest } = stageSigningFixture();
-    expect(runSignRelease(['sign', sums, '--manifest', manifest]).stderr).toMatch(/RELEASE_SIGNING_KEY is empty or not set/);
+    expect(runSignRelease(['sign', sums, '--manifest', manifest]).stderr).toMatch(
+      /RELEASE_SIGNING_KEY is empty or not set/,
+    );
 
     const garbage = '-----BEGIN PRIVATE KEY-----\nc2VjcmV0LW1hdGVyaWFs\n-----END PRIVATE KEY-----\n';
     const res = runSignRelease(['sign', sums, '--manifest', manifest], { RELEASE_SIGNING_KEY: garbage });
@@ -786,8 +791,12 @@ describe('sign-release.mjs Ed25519 checksum signatures', () => {
     expect(res.stderr).toMatch(/not a valid PEM private key/);
     expect(res.stdout + res.stderr).not.toContain('c2VjcmV0LW1hdGVyaWFs');
 
-    const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-    expect(runSignRelease(['sign', sums, '--manifest', manifest], { RELEASE_SIGNING_KEY: rsa }).stderr).toMatch(/not an Ed25519 key/);
+    const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 })
+      .privateKey.export({ type: 'pkcs8', format: 'pem' })
+      .toString();
+    expect(runSignRelease(['sign', sums, '--manifest', manifest], { RELEASE_SIGNING_KEY: rsa }).stderr).toMatch(
+      /not an Ed25519 key/,
+    );
     expect(existsSync(`${sums}.sig`)).toBe(false);
   });
 
@@ -981,12 +990,7 @@ interface RemoteCommitInfo {
 
 interface PushDecision {
   readonly action: 'push' | 'skip';
-  readonly reason:
-    | 'automation_skip_label'
-    | 'new_branch'
-    | 'unchanged_tree'
-    | 'non_bot_commits'
-    | 'update_bot_branch';
+  readonly reason: 'automation_skip_label' | 'new_branch' | 'unchanged_tree' | 'non_bot_commits' | 'update_bot_branch';
   readonly nonBotCommits: readonly RemoteCommitInfo[];
 }
 
@@ -1000,10 +1004,7 @@ interface BotBranchGuardModule {
     prLabels: readonly string[];
   }): PushDecision;
   buildForceWithLeaseArgs(branch: string, remoteSha: string | null): string;
-  formatBotSkipComment(input: {
-    branch: string;
-    nonBotCommits: readonly RemoteCommitInfo[];
-  }): string;
+  formatBotSkipComment(input: { branch: string; nonBotCommits: readonly RemoteCommitInfo[] }): string;
 }
 
 interface AlertIssueSpec {
@@ -1034,10 +1035,7 @@ interface WorkflowFailureAlertModule {
     eventName: string;
     failedJobs: readonly string[];
   }): AlertIssueSpec;
-  findExistingAlertIssue(
-    issues: readonly GitHubIssueSummary[],
-    title: string,
-  ): GitHubIssueSummary | null;
+  findExistingAlertIssue(issues: readonly GitHubIssueSummary[], title: string): GitHubIssueSummary | null;
 }
 
 const BOT_GUARD_SCRIPT = resolve(ROOT_DIR, '.github/scripts/bot-branch-guard.mjs');
@@ -1351,7 +1349,10 @@ interface CheckReleaseStateModule {
     repo: string;
     tag: string;
     token?: string;
-    fetchFn?: (url: string, init?: RequestInit) => Promise<{
+    fetchFn?: (
+      url: string,
+      init?: RequestInit,
+    ) => Promise<{
       status: number;
       statusText?: string;
       json(): Promise<unknown>;
@@ -1361,7 +1362,10 @@ interface CheckReleaseStateModule {
   checkNpmPackageVersion(input: {
     pkgName: string;
     version: string;
-    fetchFn?: (url: string, init?: RequestInit) => Promise<{
+    fetchFn?: (
+      url: string,
+      init?: RequestInit,
+    ) => Promise<{
       status: number;
       statusText?: string;
       text?(): Promise<string>;
@@ -1638,5 +1642,123 @@ describe('Governance & Signature Claims Checker (OPT-01 / OPT-10)', () => {
     const pkgRes = checkDocClaims(pkgDir);
     expect(pkgRes.ok).toBe(false);
     expect(pkgRes.errors.some((e) => e.includes('package.json description'))).toBe(true);
+  });
+});
+
+describe('Biome Suppression Count & New-File Gate (OPT-06)', () => {
+  const SUPPRESS_COMMENT_PREFIX = `// ${['biome', 'ignore'].join('-')}`;
+
+  async function loadSuppressionChecker(): Promise<{
+    checkBiomeSuppressions: (opts?: { rootDir?: string; baseSha?: string }) => {
+      ok: boolean;
+      errors: string[];
+      actual: { total: number; files: Record<string, number> };
+    };
+  }> {
+    return (await import(pathToFileURL(resolve(ROOT_DIR, 'scripts/check-biome-suppressions.mjs')).href)) as {
+      checkBiomeSuppressions: (opts?: { rootDir?: string; baseSha?: string }) => {
+        ok: boolean;
+        errors: string[];
+        actual: { total: number; files: Record<string, number> };
+      };
+    };
+  }
+
+  function createGitSuppressionRepo(initialFiles: Record<string, string>): string {
+    const repo = makeTempDir('agy-suppression-');
+    const env = gitFixtureEnv(1700000456);
+    execFileSync('git', ['init', '-q'], { cwd: repo, env });
+    for (const [rel, body] of Object.entries(initialFiles)) {
+      const full = resolve(repo, rel);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, body, 'utf8');
+    }
+    execFileSync('git', ['add', '.'], { cwd: repo, env });
+    execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', 'base'], {
+      cwd: repo,
+      env,
+    });
+    return repo;
+  }
+
+  it('passes against the repository root when working tree matches suppression-count.json', async () => {
+    const { checkBiomeSuppressions } = await loadSuppressionChecker();
+    const res = checkBiomeSuppressions({ rootDir: ROOT_DIR, baseSha: 'HEAD~0' });
+    expect(res.errors).toEqual([]);
+    expect(res.ok).toBe(true);
+  });
+
+  it('enforces working-tree match, first-introduction exception, base budget, and new-file zero-suppression ban', async () => {
+    const { checkBiomeSuppressions } = await loadSuppressionChecker();
+    const env = gitFixtureEnv(1700000500);
+
+    // 1) First-introduction exception: base commit has no suppression-count.json -> allowed
+    const firstRepo = createGitSuppressionRepo({
+      'src/existing.ts': 'export const a = 1;\n',
+    });
+    writeFileSync(
+      resolve(firstRepo, 'src/existing.ts'),
+      `${SUPPRESS_COMMENT_PREFIX} lint/style/useConst: baseline\nexport const a = 1;\n`,
+      'utf8',
+    );
+    writeFileSync(
+      resolve(firstRepo, 'suppression-count.json'),
+      `${JSON.stringify({ schema: 1, total: 1, files: { 'src/existing.ts': 1 } }, null, 2)}\n`,
+      'utf8',
+    );
+    const firstRes = checkBiomeSuppressions({ rootDir: firstRepo, baseSha: 'HEAD' });
+    expect(firstRes.errors).toEqual([]);
+    expect(firstRes.ok).toBe(true);
+
+    // Commit baseline, then mismatch suppression-count.json vs tree -> fails
+    execFileSync('git', ['add', '.'], { cwd: firstRepo, env });
+    execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', 'baseline'], {
+      cwd: firstRepo,
+      env,
+    });
+    writeFileSync(
+      resolve(firstRepo, 'suppression-count.json'),
+      `${JSON.stringify({ schema: 1, total: 0, files: {} }, null, 2)}\n`,
+      'utf8',
+    );
+    const mismatchRes = checkBiomeSuppressions({ rootDir: firstRepo, baseSha: 'HEAD' });
+    expect(mismatchRes.ok).toBe(false);
+    expect(mismatchRes.errors.some((e) => e.includes('does not match'))).toBe(true);
+
+    // 2) Increasing suppression count in existing file above base -> fails (AC-06.5)
+    writeFileSync(
+      resolve(firstRepo, 'src/existing.ts'),
+      `${SUPPRESS_COMMENT_PREFIX} lint/style/useConst: one\n${SUPPRESS_COMMENT_PREFIX} lint/style/useConst: two\nexport const a = 1;\n`,
+      'utf8',
+    );
+    writeFileSync(
+      resolve(firstRepo, 'suppression-count.json'),
+      `${JSON.stringify({ schema: 1, total: 2, files: { 'src/existing.ts': 2 } }, null, 2)}\n`,
+      'utf8',
+    );
+    const incRes = checkBiomeSuppressions({ rootDir: firstRepo, baseSha: 'HEAD' });
+    expect(incRes.ok).toBe(false);
+    expect(incRes.errors.some((e) => e.includes('increased'))).toBe(true);
+
+    // 3) Newly added file with a suppression even if another file decreased -> fails (AC-06.6)
+    writeFileSync(resolve(firstRepo, 'src/existing.ts'), 'export const a = 1;\n', 'utf8');
+    writeFileSync(
+      resolve(firstRepo, 'src/brand-new.ts'),
+      `${SUPPRESS_COMMENT_PREFIX} lint/style/useConst: forbidden-in-new\nexport const b = 2;\n`,
+      'utf8',
+    );
+    writeFileSync(
+      resolve(firstRepo, 'suppression-count.json'),
+      `${JSON.stringify({ schema: 1, total: 1, files: { 'src/brand-new.ts': 1 } }, null, 2)}\n`,
+      'utf8',
+    );
+    execFileSync('git', ['add', '.'], { cwd: firstRepo, env });
+    execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', 'new-file-suppress'], {
+      cwd: firstRepo,
+      env,
+    });
+    const newFileRes = checkBiomeSuppressions({ rootDir: firstRepo, baseSha: 'HEAD~1' });
+    expect(newFileRes.ok).toBe(false);
+    expect(newFileRes.errors.some((e) => e.includes('Newly added file'))).toBe(true);
   });
 });

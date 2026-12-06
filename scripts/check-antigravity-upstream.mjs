@@ -76,7 +76,7 @@ export function parseElectronUpdaterYaml(yamlText) {
         url,
         sha512: sha512Match ? sha512Match[1].trim() : '',
         size: sizeMatch ? Number(sizeMatch[1]) : 0,
-        fileName: pathMatch ? pathMatch[1].trim() : (url ? path.basename(url) : '')
+        fileName: pathMatch ? pathMatch[1].trim() : url ? path.basename(url) : ''
     };
 }
 
@@ -188,7 +188,9 @@ function httpsGet(url, { allowedHosts, pathPrefix = '', maxRedirects = 5, timeou
                     res.resume();
                     if (maxRedirects <= 0) return reject(new UpstreamError(`Too many redirects: ${target}`));
                     const next = new URL(res.headers.location, target).toString();
-                    return resolve(httpsGet(next, { allowedHosts, pathPrefix, maxRedirects: maxRedirects - 1, timeoutMs, requestFn }, onBody));
+                    return resolve(
+                        httpsGet(next, { allowedHosts, pathPrefix, maxRedirects: maxRedirects - 1, timeoutMs, requestFn }, onBody)
+                    );
                 }
                 if (res.statusCode < 200 || res.statusCode >= 300) {
                     res.resume();
@@ -208,27 +210,32 @@ function httpsGet(url, { allowedHosts, pathPrefix = '', maxRedirects = 5, timeou
  * @param {{ maxBytes: number, allowedHosts: readonly string[], pathPrefix?: string, maxRedirects?: number, timeoutMs?: number, requestFn?: (url: string, options: import('node:https').RequestOptions, onResponse: (res: import('node:http').IncomingMessage) => void) => import('node:http').ClientRequest }} options
  */
 export function fetchBuffer(url, { maxBytes, ...options }) {
-    return httpsGet(url, options, (res, req) => new Promise((resolve, reject) => {
-        const declared = Number(res.headers['content-length']);
-        if (Number.isFinite(declared) && declared > maxBytes) {
-            req.destroy();
-            reject(new UpstreamError(`Response declares ${declared} bytes, over the ${maxBytes}-byte limit: ${url}`));
-            return;
-        }
-        const chunks = [];
-        let total = 0;
-        res.on('data', (chunk) => {
-            total += chunk.length;
-            if (total > maxBytes) {
-                req.destroy();
-                reject(new UpstreamError(`Response exceeds the ${maxBytes}-byte limit: ${url}`));
-                return;
-            }
-            chunks.push(chunk);
-        });
-        res.on('end', () => resolve(Buffer.concat(chunks)));
-        res.on('error', reject);
-    }));
+    return httpsGet(
+        url,
+        options,
+        (res, req) =>
+            new Promise((resolve, reject) => {
+                const declared = Number(res.headers['content-length']);
+                if (Number.isFinite(declared) && declared > maxBytes) {
+                    req.destroy();
+                    reject(new UpstreamError(`Response declares ${declared} bytes, over the ${maxBytes}-byte limit: ${url}`));
+                    return;
+                }
+                const chunks = [];
+                let total = 0;
+                res.on('data', (chunk) => {
+                    total += chunk.length;
+                    if (total > maxBytes) {
+                        req.destroy();
+                        reject(new UpstreamError(`Response exceeds the ${maxBytes}-byte limit: ${url}`));
+                        return;
+                    }
+                    chunks.push(chunk);
+                });
+                res.on('end', () => resolve(Buffer.concat(chunks)));
+                res.on('error', reject);
+            })
+    );
 }
 
 /**
@@ -242,29 +249,30 @@ export async function downloadVerified(url, destPath, expected, options = {}) {
         await httpsGet(
             url,
             { allowedHosts: UPSTREAM_DOWNLOAD_HOSTS, pathPrefix: UPSTREAM_DOWNLOAD_PATH_PREFIX, timeoutMs: 600000, ...options },
-            (res, req) => new Promise((resolve, reject) => {
-                const out = fs.createWriteStream(destPath, { flags: 'wx', mode: 0o600 });
-                const fail = (err) => {
-                    req.destroy();
-                    out.destroy();
-                    reject(err);
-                };
-                out.on('error', fail);
-                res.on('error', fail);
-                res.on('data', (chunk) => {
-                    total += chunk.length;
-                    if (total > expected.size) {
-                        fail(new UpstreamError(`Download exceeds the declared size of ${expected.size} bytes`));
-                        return;
-                    }
-                    hash.update(chunk);
-                    if (!out.write(chunk)) {
-                        res.pause();
-                        out.once('drain', () => res.resume());
-                    }
-                });
-                res.on('end', () => out.end(resolve));
-            })
+            (res, req) =>
+                new Promise((resolve, reject) => {
+                    const out = fs.createWriteStream(destPath, { flags: 'wx', mode: 0o600 });
+                    const fail = (err) => {
+                        req.destroy();
+                        out.destroy();
+                        reject(err);
+                    };
+                    out.on('error', fail);
+                    res.on('error', fail);
+                    res.on('data', (chunk) => {
+                        total += chunk.length;
+                        if (total > expected.size) {
+                            fail(new UpstreamError(`Download exceeds the declared size of ${expected.size} bytes`));
+                            return;
+                        }
+                        hash.update(chunk);
+                        if (!out.write(chunk)) {
+                            res.pause();
+                            out.once('drain', () => res.resume());
+                        }
+                    });
+                    res.on('end', () => out.end(resolve));
+                })
         );
         if (total !== expected.size) throw new UpstreamError(`Downloaded ${total} bytes, expected ${expected.size}`);
         const digest = hash.digest('base64');
@@ -299,7 +307,8 @@ export function findZipEntry(zipPath, entryName) {
             if (locator < 0 || tail.readUInt32LE(locator) !== 0x07064b50) throw new UpstreamError('ZIP64 locator missing');
             const recordOffset = Number(tail.readBigUInt64LE(locator + 8));
             const record = readAt(fd, recordOffset, 56);
-            if (record.length < 56 || record.readUInt32LE(0) !== 0x06064b50) throw new UpstreamError('ZIP64 end of central directory record missing');
+            if (record.length < 56 || record.readUInt32LE(0) !== 0x06064b50)
+                throw new UpstreamError('ZIP64 end of central directory record missing');
             entries = Number(record.readBigUInt64LE(32));
             cdSize = Number(record.readBigUInt64LE(40));
             cdOffset = Number(record.readBigUInt64LE(48));
@@ -310,7 +319,8 @@ export function findZipEntry(zipPath, entryName) {
         const matches = [];
         let offset = 0;
         for (let i = 0; i < entries; i++) {
-            if (offset + 46 > cd.length || cd.readUInt32LE(offset) !== 0x02014b50) throw new UpstreamError(`Bad ZIP central directory header #${i}`);
+            if (offset + 46 > cd.length || cd.readUInt32LE(offset) !== 0x02014b50)
+                throw new UpstreamError(`Bad ZIP central directory header #${i}`);
             const nameLength = cd.readUInt16LE(offset + 28);
             const extraLength = cd.readUInt16LE(offset + 30);
             const commentLength = cd.readUInt16LE(offset + 32);
@@ -321,14 +331,15 @@ export function findZipEntry(zipPath, entryName) {
                     method: cd.readUInt16LE(offset + 10),
                     compressedSize: cd.readUInt32LE(offset + 20),
                     uncompressedSize: cd.readUInt32LE(offset + 24),
-                    externalAttributes: cd.readUInt32LE(offset + 38),
+                    externalAttributes: cd.readUInt32LE(offset + 38)
                 });
             }
             offset += 46 + nameLength + extraLength + commentLength;
         }
         if (matches.length !== 1) throw new UpstreamError(`Expected exactly one ${entryName} in the ZIP, found ${matches.length}`);
         const entry = matches[0];
-        if (entry.uncompressedSize === 0xffffffff || entry.compressedSize === 0xffffffff) throw new UpstreamError(`${entryName} uses ZIP64 sizes`);
+        if (entry.uncompressedSize === 0xffffffff || entry.compressedSize === 0xffffffff)
+            throw new UpstreamError(`${entryName} uses ZIP64 sizes`);
         if (((entry.externalAttributes >>> 16) & 0o170000) === 0o120000) throw new UpstreamError(`${entryName} is a symlink`);
         return entry;
     } finally {
@@ -342,7 +353,8 @@ export function extractZipEntry(zipPath, entryName, destPath, maxBytes = MAX_APP
         throw new UpstreamError(`Refusing unsafe ZIP entry name: ${JSON.stringify(entryName)}`);
     }
     const entry = findZipEntry(zipPath, entryName);
-    if (entry.uncompressedSize > maxBytes) throw new UpstreamError(`${entryName} is ${entry.uncompressedSize} bytes, over the ${maxBytes}-byte limit`);
+    if (entry.uncompressedSize > maxBytes)
+        throw new UpstreamError(`${entryName} is ${entry.uncompressedSize} bytes, over the ${maxBytes}-byte limit`);
     const fd = fs.openSync(destPath, 'wx', 0o600);
     let res;
     try {
@@ -354,7 +366,9 @@ export function extractZipEntry(zipPath, entryName, destPath, maxBytes = MAX_APP
     if (res.error || res.status !== 0 || size !== entry.uncompressedSize) {
         fs.rmSync(destPath, { force: true });
         const detail = res.error ? res.error.message : (res.stderr || '').trim();
-        throw new UpstreamError(`Extracting ${entryName} failed (exit ${res.status}, ${size}/${entry.uncompressedSize} bytes) ${detail}`.trim());
+        throw new UpstreamError(
+            `Extracting ${entryName} failed (exit ${res.status}, ${size}/${entry.uncompressedSize} bytes) ${detail}`.trim()
+        );
     }
     return entry;
 }
@@ -483,9 +497,13 @@ export function renderTrackingIssueBody(result, prUrl = '') {
         `| **版本比较** | ${markdownCode(result.hostVersionStatus)} |`,
         `| **真实 ASAR 兼容性** | ${badge} |`,
         `| **命中注入锚点** | ${markdownCode(doc.matchedAnchor || '<NONE>')} |`,
-        `| **ASAR SHA256 (前16位)** | ${markdownCode(`${doc.asarSha256 || 'N/A'}...`)} (${Number(doc.asarSize) || 0} bytes) |`,
+        `| **ASAR SHA256 (前16位)** | ${markdownCode(`${doc.asarSha256 || 'N/A'}...`)} (${Number(doc.asarSize) || 0} bytes) |`
     ];
-    for (const [key, label] of [['mac_arm64', 'macOS arm64 官方包'], ['mac_x64', 'macOS x64 官方包'], ['win_x64', 'Windows x64 官方包']]) {
+    for (const [key, label] of [
+        ['mac_arm64', 'macOS arm64 官方包'],
+        ['mac_x64', 'macOS x64 官方包'],
+        ['win_x64', 'Windows x64 官方包']
+    ]) {
         lines.push(`| **${label}** | ${markdownCode(result.platforms?.[key]?.url || 'N/A')} |`);
     }
     if (prUrl) lines.push(`| **自动同步 PR** | ${markdownCode(prUrl)} |`);
@@ -582,7 +600,9 @@ async function runCli() {
             console.log(`Matched Anchor        : ${asarVerification.doctor?.matchedAnchor || '<NONE>'}`);
         }
         if (manifestSync) {
-            console.log(`Manifest Host Sync    : ${manifestSync.updated ? `${manifestSync.previousVersion} -> ${manifestSync.verifiedHostVersion}` : `Already at ${manifestSync.verifiedHostVersion}`}`);
+            console.log(
+                `Manifest Host Sync    : ${manifestSync.updated ? `${manifestSync.previousVersion} -> ${manifestSync.verifiedHostVersion}` : `Already at ${manifestSync.verifiedHostVersion}`}`
+            );
         }
         console.log('============================================');
     }

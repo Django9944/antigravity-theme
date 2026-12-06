@@ -32,10 +32,7 @@ describe('Shiki Tier-1 Embedded Code-Fence Visual Regression (Layer 3)', () => {
 
   beforeAll(async () => {
     const themes = THEME_IDS.map(
-      (id) =>
-        JSON.parse(
-          readFileSync(resolve(ROOT_DIR, 'dist', id, 'code-theme.json'), 'utf8'),
-        ) as ThemeInput,
+      (id) => JSON.parse(readFileSync(resolve(ROOT_DIR, 'dist', id, 'code-theme.json'), 'utf8')) as ThemeInput,
     );
     highlighter = await createHighlighter({
       themes,

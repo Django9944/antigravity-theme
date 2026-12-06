@@ -146,9 +146,7 @@ export function blendOver(fgHexWithAlpha: string, bgHex: string): string {
   const bg = hexToRgb(bgHex);
 
   if (bg.a < 1) {
-    throw new Error(
-      `blendOver requires an opaque background (#rrggbb), received translucent "${bgHex}".`,
-    );
+    throw new Error(`blendOver requires an opaque background (#rrggbb), received translucent "${bgHex}".`);
   }
 
   const blendChannel = (f: number, b: number): string => {

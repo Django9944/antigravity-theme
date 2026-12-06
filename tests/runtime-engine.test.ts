@@ -69,8 +69,7 @@ afterEach(async () => {
 describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
   it('mounts vars -> base -> dark layers in order and avoids rewriting base/dark on theme or mode switches (F5)', async () => {
     const win = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
     });
 
     win.eval(RUNTIME_JS);
@@ -132,9 +131,9 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     });
 
     const clickTheme = (id: string) => {
-      const item = win.document.querySelector(
-        `.antigravity-theme-item[data-theme-id="${id}"]`,
-      ) as { click(): void } | null;
+      const item = win.document.querySelector(`.antigravity-theme-item[data-theme-id="${id}"]`) as {
+        click(): void;
+      } | null;
       expect(item).not.toBeNull();
       item!.click();
     };
@@ -186,8 +185,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
   it('fills base stylesheet lazily on first custom theme and dark stylesheet lazily on first dark entry (Task 30)', async () => {
     const win = createWindow((w) => {
       w.localStorage.setItem('antigravity_selected_theme', 'stock');
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
     });
 
     win.eval(RUNTIME_JS);
@@ -212,9 +210,9 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(baseEl!.disabled).toBe(true);
     expect(darkEl!.disabled).toBe(true);
 
-    const orbitalItem = win.document.querySelector(
-      '.antigravity-theme-item[data-theme-id="orbital"]',
-    ) as { click(): void } | null;
+    const orbitalItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="orbital"]') as {
+      click(): void;
+    } | null;
     orbitalItem!.click();
     expect(baseEl!.textContent!.length).toBeGreaterThan(50_000);
     expect(baseEl!.disabled).toBe(false);
@@ -296,8 +294,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
   it('relocates theme selector to rightmost toolbar when split pane opens (F1 regression guard)', async () => {
     const rafQueue: Array<() => void> = [];
     const win = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div id="tb1" data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div id="tb1" data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       const tb1 = w.document.getElementById('tb1')!;
       mockBox(tb1, { left: 0, top: 0, width: 500, height: 30 });
       Object.defineProperty(w, 'requestAnimationFrame', {
@@ -391,9 +388,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
       rafQueue.shift()!();
     }
 
-    expect(
-      queriedSelectors.some((s) => s.includes('div:has(> [role="dialog"][aria-label="Settings"])')),
-    ).toBe(false);
+    expect(queriedSelectors.some((s) => s.includes('div:has(> [role="dialog"][aria-label="Settings"])'))).toBe(false);
   });
 
   it('skips modal and maximize full-document queries during streaming frames and combines maximize queries (Task 29)', async () => {
@@ -479,8 +474,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     let hiddenFlag = false;
 
     const win = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div id="tb1" data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div id="tb1" data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       Object.defineProperty(w.document, 'hidden', {
         configurable: true,
         get: () => hiddenFlag,
@@ -529,8 +523,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
   it('caches failed update checks for 1h and skips fetch when opt-out flag is set (F17)', async () => {
     const fetchFail = vi.fn(() => Promise.reject(new Error('offline')));
     const win1 = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       Object.defineProperty(w, 'fetch', {
         configurable: true,
         writable: true,
@@ -554,8 +547,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
 
     const fetchCached = vi.fn(() => Promise.reject(new Error('should not fetch')));
     const win2 = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       w.localStorage.setItem(
         'ag_custom_theme_update_cache_v1',
         JSON.stringify({
@@ -577,8 +569,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
 
     const fetchOptOut = vi.fn(() => Promise.reject(new Error('should not fetch')));
     const win3 = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       w.localStorage.setItem('ag_custom_theme_disable_update_check', '1');
       Object.defineProperty(w, 'fetch', {
         configurable: true,
@@ -593,8 +584,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
 
   it('fast-paths non---background properties while bridging root --background to --terminal-bg for xterm (F9)', () => {
     const win = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
     });
 
     win.eval(RUNTIME_JS);
@@ -607,9 +597,9 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(rootStyle.getPropertyValue('--foreground')).toBe('#abcdef');
     expect(rootStyle.getPropertyValue('--background')).toBe('#112233');
 
-    const stockItem = win.document.querySelector(
-      '.antigravity-theme-item[data-theme-id="stock"]',
-    ) as { click(): void } | null;
+    const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
+      click(): void;
+    } | null;
     expect(stockItem).not.toBeNull();
     stockItem!.click();
 
@@ -618,8 +608,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
 
   it('injects --shell token for custom themes, clears it on stock reset, and includes browser-hole Aurora Mesh overrides', () => {
     const win = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
     });
 
     win.eval(RUNTIME_JS);
@@ -636,9 +625,9 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     );
     expect(baseEl?.textContent).toContain('html:has(> body[data-has-browser-hole="true"])');
 
-    const stockItem = win.document.querySelector(
-      '.antigravity-theme-item[data-theme-id="stock"]',
-    ) as { click(): void } | null;
+    const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
+      click(): void;
+    } | null;
     expect(stockItem).not.toBeNull();
     stockItem!.click();
 
@@ -647,8 +636,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
 
   it('supports WAI-ARIA menu roles, keyboard navigation (ArrowDown/ArrowUp/Home/End/Enter), and Escape focus restoration (P1-4)', () => {
     const win = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
     });
 
     win.eval(RUNTIME_JS);
@@ -664,9 +652,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
       style: { display: string };
       dispatchEvent(ev: unknown): boolean;
     };
-    const items = Array.from(
-      win.document.querySelectorAll('.antigravity-theme-item'),
-    ) as unknown as Array<{
+    const items = Array.from(win.document.querySelectorAll('.antigravity-theme-item')) as unknown as Array<{
       dataset: { themeId?: string };
       getAttribute(name: string): string | null;
     }>;
@@ -677,9 +663,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(items.length).toBeGreaterThanOrEqual(8);
     for (const item of items) {
       expect(item.getAttribute('role')).toBe('menuitemradio');
-      expect(item.getAttribute('aria-checked')).toBe(
-        item.dataset.themeId === 'orbital' ? 'true' : 'false',
-      );
+      expect(item.getAttribute('aria-checked')).toBe(item.dataset.themeId === 'orbital' ? 'true' : 'false');
     }
 
     btn.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
@@ -711,23 +695,22 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
         },
       };
       w.localStorage.setItem('antigravity_selected_theme', 'stock');
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
     });
 
     win.eval(RUNTIME_JS);
     expect(setOverlayCalls.length).toBe(0);
 
-    const prismItem = win.document.querySelector(
-      '.antigravity-theme-item[data-theme-id="prism"]',
-    ) as { click(): void } | null;
+    const prismItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="prism"]') as {
+      click(): void;
+    } | null;
     prismItem!.click();
     const afterCustomCount = setOverlayCalls.length;
     expect(afterCustomCount).toBeGreaterThanOrEqual(1);
 
-    const stockItem = win.document.querySelector(
-      '.antigravity-theme-item[data-theme-id="stock"]',
-    ) as { click(): void } | null;
+    const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
+      click(): void;
+    } | null;
     stockItem!.click();
     expect(setOverlayCalls.length).toBeGreaterThan(afterCustomCount);
   });
@@ -790,7 +773,9 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(setThemeColorCalls.length).toBe(0);
 
     // Switch to custom theme, then back to Stock while the Settings modal is visible
-    const prismItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="prism"]') as { click(): void } | null;
+    const prismItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="prism"]') as {
+      click(): void;
+    } | null;
     prismItem!.click();
     await flushMicrotasks();
     while (rafQueue.length > 0) rafQueue.shift()!();
@@ -798,7 +783,9 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     const themeColorBeforeStock = setThemeColorCalls.length;
     expect(overlayBeforeStock).toBeGreaterThanOrEqual(1);
 
-    const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as { click(): void } | null;
+    const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
+      click(): void;
+    } | null;
     stockItem!.click();
     await flushMicrotasks();
     while (rafQueue.length > 0) rafQueue.shift()!();
@@ -828,12 +815,13 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
           },
         };
         w.document.documentElement.style.setProperty('--sidebar', sidebarValue);
-        w.document.body.innerHTML =
-          '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+        w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       });
       win.eval(RUNTIME_JS);
       setOverlayCalls.length = 0;
-      const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as { click(): void } | null;
+      const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
+        click(): void;
+      } | null;
       stockItem!.click();
       return setOverlayCalls[0]?.color || '';
     };
@@ -852,8 +840,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     let intervalCount = 0;
 
     const win = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       const OrigMO = w.MutationObserver;
       Object.defineProperty(w, 'MutationObserver', {
         configurable: true,
@@ -896,8 +883,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     let disconnectCount = 0;
 
     const win = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       const OrigMO = w.MutationObserver;
       Object.defineProperty(w, 'MutationObserver', {
         configurable: true,
@@ -936,7 +922,8 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     win.eval(olderRuntimeJs);
     expect(win.document.querySelectorAll('#antigravity-theme-selector').length).toBe(1);
     expect(activeIntervals.size).toBe(1);
-    const engineAfterOld = (win as unknown as { __antigravityThemeEngine?: { version: string } }).__antigravityThemeEngine;
+    const engineAfterOld = (win as unknown as { __antigravityThemeEngine?: { version: string } })
+      .__antigravityThemeEngine;
     expect(engineAfterOld?.version).toBe('v0.2.9');
 
     // Executing newer runtime disposes the old instance first without duplicating timers/selectors.
@@ -944,7 +931,8 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(win.document.querySelectorAll('#antigravity-theme-selector').length).toBe(1);
     expect(activeIntervals.size).toBe(1);
     expect(disconnectCount).toBeGreaterThanOrEqual(3);
-    const engineAfterNew = (win as unknown as { __antigravityThemeEngine?: { version: string } }).__antigravityThemeEngine;
+    const engineAfterNew = (win as unknown as { __antigravityThemeEngine?: { version: string } })
+      .__antigravityThemeEngine;
     expect(engineAfterNew?.version).not.toBe('v0.2.9');
 
     // pagehide disposes cleanly (not relying on unload).
@@ -959,8 +947,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     const releaseUrl = 'https://github.com/Django9944/antigravity-theme/releases/tag/v9.9.9';
     const openCalls: unknown[][] = [];
     const winWithUpdate = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       w.localStorage.setItem(
         'ag_custom_theme_update_cache_v1',
         JSON.stringify({
@@ -1036,8 +1023,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(winWithUpdate.document.activeElement).toBe(btn);
 
     const winWithoutUpdate = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       w.localStorage.setItem(
         'ag_custom_theme_update_cache_v1',
         JSON.stringify({
@@ -1066,8 +1052,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     const defaultReleaseUrl = 'https://github.com/Django9944/antigravity-theme/releases/latest';
     const openCalls: unknown[][] = [];
     const win = createWindow((w) => {
-      w.document.body.innerHTML =
-        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       w.localStorage.setItem(
         'ag_custom_theme_update_cache_v1',
         JSON.stringify({

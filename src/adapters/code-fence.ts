@@ -35,13 +35,7 @@ export function emitCodeFenceTheme(ir: SemanticIR): CodeFenceThemeDocument {
     },
     {
       name: 'Keywords & Storage',
-      scope: [
-        'keyword',
-        'storage.type',
-        'storage.modifier',
-        'keyword.other.fn',
-        'keyword.other.rust',
-      ],
+      scope: ['keyword', 'storage.type', 'storage.modifier', 'keyword.other.fn', 'keyword.other.rust'],
       settings: { foreground: ir.code.keyword },
     },
     {
@@ -69,12 +63,7 @@ export function emitCodeFenceTheme(ir: SemanticIR): CodeFenceThemeDocument {
     },
     {
       name: 'Functions & Methods',
-      scope: [
-        'entity.name.function',
-        'meta.function-call.generic',
-        'support.function',
-        'entity.name.function.macro',
-      ],
+      scope: ['entity.name.function', 'meta.function-call.generic', 'support.function', 'entity.name.function.macro'],
       settings: { foreground: ir.code.function },
     },
     {
@@ -99,12 +88,7 @@ export function emitCodeFenceTheme(ir: SemanticIR): CodeFenceThemeDocument {
     },
     {
       name: 'Parameters & Self/This',
-      scope: [
-        'variable.parameter',
-        'variable.language.this',
-        'variable.language.self',
-        'variable.language.super',
-      ],
+      scope: ['variable.parameter', 'variable.language.this', 'variable.language.self', 'variable.language.super'],
       settings: { foreground: ir.code.parameter },
     },
     {
@@ -139,10 +123,7 @@ export function emitCodeFenceTheme(ir: SemanticIR): CodeFenceThemeDocument {
     },
     {
       name: 'Template Interpolation Punctuation',
-      scope: [
-        'punctuation.definition.template-expression',
-        'punctuation.section.embedded',
-      ],
+      scope: ['punctuation.definition.template-expression', 'punctuation.section.embedded'],
       settings: { foreground: ir.code.controlFlow },
     },
     {
@@ -152,21 +133,12 @@ export function emitCodeFenceTheme(ir: SemanticIR): CodeFenceThemeDocument {
     },
     {
       name: 'Numbers, Decimal Dots & CSS Units',
-      scope: [
-        'constant.numeric',
-        'punctuation.separator.dot.decimal',
-        'keyword.other.unit',
-      ],
+      scope: ['constant.numeric', 'punctuation.separator.dot.decimal', 'keyword.other.unit'],
       settings: { foreground: ir.code.number },
     },
     {
       name: 'Constants, Booleans & Null',
-      scope: [
-        'constant.language',
-        'constant.other',
-        'variable.other.constant',
-        'entity.name.type.enum-member',
-      ],
+      scope: ['constant.language', 'constant.other', 'variable.other.constant', 'entity.name.type.enum-member'],
       settings: { foreground: ir.code.constant },
     },
     {
@@ -215,11 +187,7 @@ export function emitCodeFenceTheme(ir: SemanticIR): CodeFenceThemeDocument {
     },
     {
       name: 'Markdown Headings',
-      scope: [
-        'markup.heading',
-        'entity.name.section.markdown',
-        'punctuation.definition.heading.markdown',
-      ],
+      scope: ['markup.heading', 'entity.name.section.markdown', 'punctuation.definition.heading.markdown'],
       settings: { foreground: ir.code.heading, fontStyle: 'bold' },
     },
     {

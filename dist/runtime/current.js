@@ -7,7 +7,9 @@ const THEME_PACK_VERSION = "v0.3.5";
 const existingEngine = window.__antigravityThemeEngine;
 if (existingEngine && existingEngine.version === THEME_PACK_VERSION) return;
 if (existingEngine && typeof existingEngine.dispose === 'function') {
-try { existingEngine.dispose(); } catch (e) {}
+try {
+existingEngine.dispose();
+} catch (e) {}
 } else if (!existingEngine && window.__antigravityThemeEngineLoaded) {
 return;
 }
@@ -17,9 +19,7 @@ const engineController = typeof AbortController === 'function' ? new AbortContro
 const listenerSignal = engineController ? engineController.signal : undefined;
 function listen(target, type, handler, capture) {
 if (!target || typeof target.addEventListener !== 'function') return;
-const opts = listenerSignal
-? (capture ? { capture: true, signal: listenerSignal } : { signal: listenerSignal })
-: Boolean(capture);
+const opts = listenerSignal ? (capture ? { capture: true, signal: listenerSignal } : { signal: listenerSignal }) : Boolean(capture);
 target.addEventListener(type, handler, opts);
 }
 const PANE_TOOLBAR_SELECTOR = '[data-testid="pane-titlebar-toolbar"]';
@@ -54,7 +54,10 @@ function resolveTrustedReleaseUrl(rawUrl) {
 return isTrustedReleaseUrl(rawUrl) ? String(rawUrl) : DEFAULT_RELEASE_URL;
 }
 function parseThemeSemver(tag) {
-const clean = String(tag || '').trim().replace(/^[vV]/, '').split('-')[0];
+const clean = String(tag || '')
+.trim()
+.replace(/^[vV]/, '')
+.split('-')[0];
 const parts = clean.split('.').map((n) => parseInt(n, 10));
 if (!parts.length || parts.some((n) => Number.isNaN(n))) return null;
 while (parts.length < 3) parts.push(0);
@@ -100,7 +103,9 @@ failed: true,
 hasUpdate: false
 };
 latestUpdateInfo = info;
-try { localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(info)); } catch (e) {}
+try {
+localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(info));
+} catch (e) {}
 }
 function checkThemeUpdateOnce() {
 if (window.__antigravityThemeUpdateChecked) return;
@@ -110,8 +115,8 @@ if (localStorage.getItem(UPDATE_DISABLE_KEY) === '1') return;
 const raw = localStorage.getItem(UPDATE_CACHE_KEY);
 if (raw) {
 const cached = JSON.parse(raw);
-const ttl = (cached && cached.failed) ? UPDATE_FAIL_TTL_MS : UPDATE_CHECK_TTL_MS;
-if (cached && cached.checkedAt && (Date.now() - cached.checkedAt) < ttl && cached.localVersion === THEME_PACK_VERSION) {
+const ttl = cached && cached.failed ? UPDATE_FAIL_TTL_MS : UPDATE_CHECK_TTL_MS;
+if (cached && cached.checkedAt && Date.now() - cached.checkedAt < ttl && cached.localVersion === THEME_PACK_VERSION) {
 cached.url = resolveTrustedReleaseUrl(cached.url);
 latestUpdateInfo = cached;
 renderUpdateBadgeUI();
@@ -140,7 +145,9 @@ url,
 hasUpdate: isRemoteNewer(tag, THEME_PACK_VERSION)
 };
 latestUpdateInfo = info;
-try { localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(info)); } catch (e) {}
+try {
+localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(info));
+} catch (e) {}
 renderUpdateBadgeUI();
 })
 .catch(() => {
@@ -159,9 +166,7 @@ const STYLE_DARK_ID = 'antigravity-theme-dark';
 const LEGACY_STYLE_ID = 'antigravity-active-theme';
 function renderThemeIcon(iconSvg, scope) {
 if (!iconSvg) return '';
-return iconSvg
-.replace(/id="(ag-svg-[^"]+)"/g, `id="$1-${scope}"`)
-.replace(/url\(#(ag-svg-[^)]+)\)/g, `url(#$1-${scope})`);
+return iconSvg.replace(/id="(ag-svg-[^"]+)"/g, `id="$1-${scope}"`).replace(/url\(#(ag-svg-[^)]+)\)/g, `url(#$1-${scope})`);
 }
 function isEffectiveDark() {
 return isDarkMode();
@@ -173,7 +178,7 @@ const cacheKey = useDark ? '_varsDark' : '_varsLight';
 if (theme[cacheKey] !== undefined) return theme[cacheKey];
 const vals = useDark ? theme.td : theme.t;
 let vars = '';
-const modeShared = useDark ? (SHARED_TOKENS.dark || {}) : (SHARED_TOKENS.light || {});
+const modeShared = useDark ? SHARED_TOKENS.dark || {} : SHARED_TOKENS.light || {};
 for (const [k, v] of Object.entries(SHARED_TOKENS.all || {})) {
 if (v) vars += k + ':' + v + ';';
 }
@@ -203,16 +208,18 @@ return `${theme.id}:${useDark ? 'dark' : 'light'}`;
 }
 function themeNameFor(theme, isDark) {
 if (!theme) return '';
-const dark = (isDark === undefined) ? isEffectiveDark() : isDark;
-return (dark && theme.nameDark) ? theme.nameDark : theme.name;
+const dark = isDark === undefined ? isEffectiveDark() : isDark;
+return dark && theme.nameDark ? theme.nameDark : theme.name;
 }
 let userInteractionEpoch = 0;
 let nativeWriteQueue = Promise.resolve();
 function queueNativeUpdate(patch) {
 if (!(window.nativeStorage && typeof window.nativeStorage.updateItems === 'function')) return;
-nativeWriteQueue = nativeWriteQueue.then(() => {
+nativeWriteQueue = nativeWriteQueue
+.then(() => {
 return Promise.resolve(window.nativeStorage.updateItems(patch)).catch(() => {});
-}).catch(() => {});
+})
+.catch(() => {});
 }
 let lastAppliedOverlay = null;
 let lastIsDark = null;
@@ -251,7 +258,8 @@ function reconcileAllPrefs() {
 try {
 if (!(window.nativeStorage && typeof window.nativeStorage.getItems === 'function')) return;
 const startEpoch = userInteractionEpoch;
-Promise.resolve(window.nativeStorage.getItems()).then((items) => {
+Promise.resolve(window.nativeStorage.getItems())
+.then((items) => {
 if (userInteractionEpoch !== startEpoch || !items) return;
 const savedTheme = normalizeThemeId(items[THEME_PREF_KEY]);
 let targetTheme = activeThemeId();
@@ -263,7 +271,8 @@ themeChanged = true;
 if (themeChanged) {
 applyTheme(targetTheme, false);
 }
-}).catch(() => {});
+})
+.catch(() => {});
 } catch (e) {}
 }
 const MODAL_PULSE_MS = 120;
@@ -278,14 +287,15 @@ let modalChromeDismissedNode = null;
 let modalDismissListenersInstalled = false;
 function isDarkMode() {
 try {
-return (document.body && (
-document.body.classList.contains('dark') ||
+return (
+(document.body &&
+(document.body.classList.contains('dark') ||
 document.body.classList.contains('theme-dark') ||
-document.body.classList.contains('dark-theme')
-)) ||
+document.body.classList.contains('dark-theme'))) ||
 document.documentElement.classList.contains('dark') ||
 document.documentElement.classList.contains('theme-dark') ||
-document.documentElement.classList.contains('dark-theme');
+document.documentElement.classList.contains('dark-theme')
+);
 } catch (e) {
 return false;
 }
@@ -323,7 +333,7 @@ return 'orbital';
 }
 }
 function getTheme(id) {
-return THEMES.find(t => t.id === id) || THEMES[0];
+return THEMES.find((t) => t.id === id) || THEMES[0];
 }
 function linearToSrgbByte(c) {
 const clamped = Math.max(0, Math.min(1, c));
@@ -340,10 +350,16 @@ const text = String(str).trim();
 let m = text.match(/^#([0-9a-fA-F]{3,8})$/);
 if (m) {
 let h = m[1];
-if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
-else if (h.length === 4) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2]+h[3]+h[3];
-if (h.length === 6) return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16), 1];
-if (h.length === 8) return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16), parseInt(h.slice(6,8),16) / 255];
+if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+else if (h.length === 4) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2] + h[3] + h[3];
+if (h.length === 6) return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), 1];
+if (h.length === 8)
+return [
+parseInt(h.slice(0, 2), 16),
+parseInt(h.slice(2, 4), 16),
+parseInt(h.slice(4, 6), 16),
+parseInt(h.slice(6, 8), 16) / 255
+];
 }
 m = text.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s\/]+([\d.]+%?))?\s*\)/);
 if (m) {
@@ -351,40 +367,40 @@ return [+m[1], +m[2], +m[3], parseCssAlpha(m[4])];
 }
 m = text.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?/);
 if (m) {
-return [Math.round(+m[1]*255), Math.round(+m[2]*255), Math.round(+m[3]*255), parseCssAlpha(m[4])];
+return [Math.round(+m[1] * 255), Math.round(+m[2] * 255), Math.round(+m[3] * 255), parseCssAlpha(m[4])];
 }
 m = text.match(/^oklch\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i);
 if (m) {
-const L = m[1] === 'none' ? 0 : (m[1].endsWith('%') ? parseFloat(m[1]) / 100 : parseFloat(m[1]));
-const C = m[2] === 'none' ? 0 : (m[2].endsWith('%') ? parseFloat(m[2]) * 0.004 : parseFloat(m[2]));
+const L = m[1] === 'none' ? 0 : m[1].endsWith('%') ? parseFloat(m[1]) / 100 : parseFloat(m[1]);
+const C = m[2] === 'none' ? 0 : m[2].endsWith('%') ? parseFloat(m[2]) * 0.004 : parseFloat(m[2]);
 let hDeg = 0;
 if (m[3] !== 'none') {
-if (m[3].endsWith('rad')) hDeg = parseFloat(m[3]) * 180 / Math.PI;
+if (m[3].endsWith('rad')) hDeg = (parseFloat(m[3]) * 180) / Math.PI;
 else if (m[3].endsWith('grad')) hDeg = parseFloat(m[3]) * 0.9;
 else if (m[3].endsWith('turn')) hDeg = parseFloat(m[3]) * 360;
 else hDeg = parseFloat(m[3]);
 }
 if (Number.isFinite(L) && Number.isFinite(C) && Number.isFinite(hDeg)) {
-const hRad = hDeg * Math.PI / 180;
+const hRad = (hDeg * Math.PI) / 180;
 const okA = C * Math.cos(hRad);
 const okB = C * Math.sin(hRad);
 const l_ = L + 0.3963377774 * okA + 0.2158037573 * okB;
 const m_ = L - 0.1055613458 * okA - 0.0638541728 * okB;
-const s_ = L - 0.0894841775 * okA - 1.2914855480 * okB;
+const s_ = L - 0.0894841775 * okA - 1.291485548 * okB;
 const l3 = l_ * l_ * l_;
 const m3 = m_ * m_ * m_;
 const s3 = s_ * s_ * s_;
 const rLin = +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
 const gLin = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
-const bLin = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3;
+const bLin = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3;
 return [linearToSrgbByte(rLin), linearToSrgbByte(gLin), linearToSrgbByte(bLin), parseCssAlpha(m[4])];
 }
 }
 m = text.match(/^lab\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i);
 if (m) {
 const L = m[1] === 'none' ? 0 : parseFloat(m[1]);
-const a = m[2] === 'none' ? 0 : (m[2].endsWith('%') ? parseFloat(m[2]) * 1.25 : parseFloat(m[2]));
-const b = m[3] === 'none' ? 0 : (m[3].endsWith('%') ? parseFloat(m[3]) * 1.25 : parseFloat(m[3]));
+const a = m[2] === 'none' ? 0 : m[2].endsWith('%') ? parseFloat(m[2]) * 1.25 : parseFloat(m[2]);
+const b = m[3] === 'none' ? 0 : m[3].endsWith('%') ? parseFloat(m[3]) * 1.25 : parseFloat(m[3]);
 if (Number.isFinite(L) && Number.isFinite(a) && Number.isFinite(b)) {
 const kappa = 24389 / 27;
 const epsilon = 216 / 24389;
@@ -397,43 +413,55 @@ const zr = Math.pow(fz, 3) > epsilon ? Math.pow(fz, 3) : (116 * fz - 16) / kappa
 const X50 = xr * 0.9642956764295677;
 const Y50 = yr;
 const Z50 = zr * 0.8251046025104602;
-const X65 =  0.9554734527042182 * X50 - 0.0230985368742614 * Y50 + 0.0632593086610217 * Z50;
-const Y65 = -0.0283697069632081 * X50 + 1.0099954580058226 * Y50 + 0.0210413989669430 * Z50;
-const Z65 =  0.0123140016883199 * X50 - 0.0205076964334779 * Y50 + 1.3303659366080753 * Z50;
-const rLin =  3.2409699419045213 * X65 - 1.5373831775700935 * Y65 - 0.4986107602930033 * Z65;
+const X65 = 0.9554734527042182 * X50 - 0.0230985368742614 * Y50 + 0.0632593086610217 * Z50;
+const Y65 = -0.0283697069632081 * X50 + 1.0099954580058226 * Y50 + 0.021041398966943 * Z50;
+const Z65 = 0.0123140016883199 * X50 - 0.0205076964334779 * Y50 + 1.3303659366080753 * Z50;
+const rLin = 3.2409699419045213 * X65 - 1.5373831775700935 * Y65 - 0.4986107602930033 * Z65;
 const gLin = -0.9692436362808798 * X65 + 1.8759675015077206 * Y65 + 0.0415550574071756 * Z65;
-const bLin =  0.0556300796969936 * X65 - 0.2039769588889766 * Y65 + 1.0569715142428786 * Z65;
+const bLin = 0.0556300796969936 * X65 - 0.2039769588889766 * Y65 + 1.0569715142428786 * Z65;
 return [linearToSrgbByte(rLin), linearToSrgbByte(gLin), linearToSrgbByte(bLin), parseCssAlpha(m[4])];
 }
 }
 return null;
 }
 function toHex(r, g, b) {
-return '#' + [r,g,b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2,'0').toUpperCase()).join('');
+return (
+'#' +
+[r, g, b]
+.map((v) =>
+Math.max(0, Math.min(255, Math.round(v)))
+.toString(16)
+.padStart(2, '0')
+.toUpperCase()
+)
+.join('')
+);
 }
 function contrastColor(hex) {
 const c = parseCssColor(hex);
 if (!c) return '#1B2A4A';
-const lum = (0.299*c[0] + 0.587*c[1] + 0.114*c[2]) / 255;
+const lum = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
 return lum > 0.55 ? '#1B2A4A' : '#FFFFFF';
 }
 try {
 const origGetPropertyValue = CSSStyleDeclaration.prototype.getPropertyValue;
 const rootDeclarations = new WeakSet();
 let capturingRootDecl = false;
-CSSStyleDeclaration.prototype.getPropertyValue = function(prop) {
+CSSStyleDeclaration.prototype.getPropertyValue = function (prop) {
 if (prop !== '--background') {
 return origGetPropertyValue.call(this, prop);
 }
 if (capturingRootDecl) {
-try { rootDeclarations.add(this); } catch (e) {}
+try {
+rootDeclarations.add(this);
+} catch (e) {}
 return '';
 }
 const val = origGetPropertyValue.call(this, prop);
 if (val && val.trim() === 'transparent' && activeThemeId() !== 'stock') {
 let isRoot = false;
 try {
-isRoot = (this === document.documentElement.style) || rootDeclarations.has(this);
+isRoot = this === document.documentElement.style || rootDeclarations.has(this);
 } catch (e) {}
 if (isRoot) {
 const termBg = origGetPropertyValue.call(this, '--terminal-bg').trim();
@@ -459,7 +487,7 @@ registerRootDeclaration(document.documentElement.style);
 if (typeof window.getComputedStyle === 'function') {
 const origGetComputedStyle = window.getComputedStyle;
 registerRootDeclaration(origGetComputedStyle.call(window, document.documentElement));
-window.getComputedStyle = function(el, pseudo) {
+window.getComputedStyle = function (el, pseudo) {
 const decl = origGetComputedStyle.call(window, el, pseudo);
 try {
 if (el === document.documentElement && !pseudo) registerRootDeclaration(decl);
@@ -529,7 +557,7 @@ removeAttrIfPresent(root, 'data-antigravity-theme');
 } else {
 const theme = getTheme(themeId);
 const darkNow = isEffectiveDark();
-const variantId = darkNow ? (theme.variantIdDark || themeId) : (theme.variantIdLight || themeId);
+const variantId = darkNow ? theme.variantIdDark || themeId : theme.variantIdLight || themeId;
 setPropIfChanged(root, '--antigravity-active-theme-id', themeId);
 setAttrIfChanged(root, 'data-ag-custom-theme', 'true');
 setAttrIfChanged(root, 'data-ag-theme-id', themeId);
@@ -648,8 +676,8 @@ symbolColor: readCssVarHex('--foreground', isDark ? '#CCCCCC' : '#101010')
 const theme = getTheme(activeId);
 const darkNow = isEffectiveDark();
 return {
-color: (darkNow && theme.titlebarColorDark) ? theme.titlebarColorDark : (theme.titlebarColor || '#F3F3F3'),
-symbolColor: (darkNow && theme.symbolColorDark) ? theme.symbolColorDark : (theme.symbolColor || '#1B2A4A')
+color: darkNow && theme.titlebarColorDark ? theme.titlebarColorDark : theme.titlebarColor || '#F3F3F3',
+symbolColor: darkNow && theme.symbolColorDark ? theme.symbolColorDark : theme.symbolColor || '#1B2A4A'
 };
 }
 function compositeOverBase(overlayColor, baseColor) {
@@ -660,11 +688,7 @@ if (c[3] < 0.05) return null;
 const base = parseCssColor(baseColor);
 if (!base) return null;
 const a = c[3];
-return toHex(
-c[0] * a + base[0] * (1 - a),
-c[1] * a + base[1] * (1 - a),
-c[2] * a + base[2] * (1 - a)
-);
+return toHex(c[0] * a + base[0] * (1 - a), c[1] * a + base[1] * (1 - a), c[2] * a + base[2] * (1 - a));
 }
 let lastSyncedSurfaceColor = null;
 function safeSetTitleBarOverlay(overlay, forceSurfaceSync = false) {
@@ -691,28 +715,34 @@ window.electronNative?.wcvBrowser?.setThemeColor?.(normalized);
 }
 function enforceTitleBarColor(force = false) {
 const base = titleBarBaseColors();
-if (!force && lastAppliedOverlay &&
+if (
+!force &&
+lastAppliedOverlay &&
 lastAppliedOverlay.color === base.color &&
 lastAppliedOverlay.symbolColor === base.symbolColor &&
-lastAppliedOverlay.height === 30) {
+lastAppliedOverlay.height === 30
+) {
 return;
 }
 lastAppliedOverlay = { color: base.color, symbolColor: base.symbolColor, height: 30 };
 safeSetTitleBarOverlay(lastAppliedOverlay, force);
 }
-const MODAL_SELECTOR = [
-MEDIA_MODAL_SELECTOR,
-MERMAID_VIEWPORT_SELECTOR,
-'.settings-modal-backdrop',
-SETTINGS_DIALOG_SELECTOR
-].join(', ');
+const MODAL_SELECTOR = [MEDIA_MODAL_SELECTOR, MERMAID_VIEWPORT_SELECTOR, '.settings-modal-backdrop', SETTINGS_DIALOG_SELECTOR].join(
+', '
+);
 const SETTINGS_WRAP_SELECTOR = 'div:has(> [role="dialog"][aria-label="Settings"])';
 function installTitleBarOverlayGuard() {
 const native = window.electronNative;
 if (!native) return false;
 try {
 const wcv = native.wcvBrowser;
-if (wcv && typeof wcv.setThemeColor === 'function' && !wcv.__antigravitySurfaceColorGuardInstalled && !Object.isFrozen(wcv) && !Object.isSealed(wcv)) {
+if (
+wcv &&
+typeof wcv.setThemeColor === 'function' &&
+!wcv.__antigravitySurfaceColorGuardInstalled &&
+!Object.isFrozen(wcv) &&
+!Object.isSealed(wcv)
+) {
 const wcvDesc = Object.getOwnPropertyDescriptor(wcv, 'setThemeColor');
 if (!wcvDesc || wcvDesc.writable || wcvDesc.set) {
 const origSetThemeColor = wcv.setThemeColor.bind(wcv);
@@ -721,7 +751,12 @@ wcv.setThemeColor = function (hex, ...rest) {
 if (modalChromeActive && activeModalOverlay && activeModalOverlay.color) {
 return origSetThemeColor(activeModalOverlay.color, ...rest);
 }
-if (activeThemeId() !== 'stock' && lastAppliedOverlay && lastAppliedOverlay.color && (!hex || hex === 'transparent')) {
+if (
+activeThemeId() !== 'stock' &&
+lastAppliedOverlay &&
+lastAppliedOverlay.color &&
+(!hex || hex === 'transparent')
+) {
 return origSetThemeColor(lastAppliedOverlay.color, ...rest);
 }
 return origSetThemeColor(hex, ...rest);
@@ -836,7 +871,11 @@ if ((!layer || !layerBg || layerBg[3] < 0.05) && settingsDialog) {
 let node = settingsDialog.parentElement;
 while (node && node !== document.body) {
 const c = parseCssColor(getComputedStyle(node).backgroundColor);
-if (c && c[3] > 0.05 && coversViewport(node)) { layer = node; layerBg = c; break; }
+if (c && c[3] > 0.05 && coversViewport(node)) {
+layer = node;
+layerBg = c;
+break;
+}
 node = node.parentElement;
 }
 }
@@ -861,7 +900,9 @@ if (!base || base[3] < 0.05) {
 base = parseCssColor(getComputedStyle(document.documentElement).backgroundColor);
 }
 if (!base) return;
-let r = base[0], g = base[1], b = base[2];
+let r = base[0],
+g = base[1],
+b = base[2];
 const layers = [];
 const portals = document.body ? document.body.children : [];
 for (const el of portals) {
@@ -967,21 +1008,29 @@ const control = target.closest('button, [role="button"]');
 if (!control || !modal.contains(control)) return false;
 const label = ((control.getAttribute('aria-label') || '') + ' ' + (control.getAttribute('title') || '')).toLowerCase();
 const testid = (control.getAttribute('data-testid') || '').toLowerCase();
-return testid.indexOf('close') >= 0 ||
-/(^|[\s_-])(close|dismiss)([\s_-]|$)/.test(label) ||
-label.indexOf('关闭') >= 0;
+return testid.indexOf('close') >= 0 || /(^|[\s_-])(close|dismiss)([\s_-]|$)/.test(label) || label.indexOf('关闭') >= 0;
 }
 function installModalDismissListeners() {
 if (modalDismissListenersInstalled) return;
 modalDismissListenersInstalled = true;
-listen(document, 'keydown', (e) => {
+listen(
+document,
+'keydown',
+(e) => {
 if (e.key !== 'Escape' || !modalChromeActive) return;
 beginModalDismiss();
-}, true);
-listen(document, 'click', (e) => {
+},
+true
+);
+listen(
+document,
+'click',
+(e) => {
 if (!modalChromeActive || !isModalDismissTarget(e.target)) return;
 beginModalDismiss();
-}, true);
+},
+true
+);
 }
 let auxPaneResizingUntil = 0;
 function syncModalChrome() {
@@ -1039,39 +1088,52 @@ return;
 const btns = btnsInput || document.querySelectorAll(TOGGLE_MAXIMIZE_SELECTOR);
 let maximized = false;
 for (const btn of btns) {
-if (btn.getAttribute('aria-label') === 'Restore Pane') { maximized = true; break; }
+if (btn.getAttribute('aria-label') === 'Restore Pane') {
+maximized = true;
+break;
+}
 }
 if (maximized) setAttrIfChanged(root, 'data-aux-pane-maximized', 'true');
 else removeAttrIfPresent(root, 'data-aux-pane-maximized');
 } catch (e) {}
 }
-listen(document, 'click', (e) => {
+listen(
+document,
+'click',
+(e) => {
 if (activeThemeId() === 'stock') return;
-const target = e.target && e.target.closest
-? e.target.closest(TOGGLE_MAXIMIZE_SELECTOR)
-: null;
+const target = e.target && e.target.closest ? e.target.closest(TOGGLE_MAXIMIZE_SELECTOR) : null;
 if (target) {
 auxPaneResizingUntil = performance.now() + 350;
-setTimeout(() => { if (!disposed) syncAuxPaneState(); }, 50);
-setTimeout(() => { if (!disposed) syncAuxPaneState(); }, 200);
-setTimeout(() => { if (!disposed) syncAuxPaneState(); }, 360);
+setTimeout(() => {
+if (!disposed) syncAuxPaneState();
+}, 50);
+setTimeout(() => {
+if (!disposed) syncAuxPaneState();
+}, 200);
+setTimeout(() => {
+if (!disposed) syncAuxPaneState();
+}, 360);
 }
-}, true);
+},
+true
+);
 function themePreviewSwatches(t, isDark) {
 if (!t || t.id === 'stock') {
-return isDark
-? { base: '#18181b', accent: '#6b7280' }
-: { base: '#f4f4f5', accent: '#6b7280' };
+return isDark ? { base: '#18181b', accent: '#6b7280' } : { base: '#f4f4f5', accent: '#6b7280' };
 }
 let rawAccent = '';
-const vals = (isDark && t.td) ? t.td : t.t;
+const vals = isDark && t.td ? t.td : t.t;
 if (Array.isArray(vals) && PRIMARY_TOKEN_IDX >= 0) {
 rawAccent = vals[PRIMARY_TOKEN_IDX] || '';
 } else {
-const rawTokens = (isDark && t.tokensDark) ? t.tokensDark : (t.tokens || {});
+const rawTokens = isDark && t.tokensDark ? t.tokensDark : t.tokens || {};
 rawAccent = rawTokens['--primary'] || '';
 }
-const accent = String(rawAccent).replace(/\s*!important\s*$/i, '').trim() || (isDark ? '#86C1FF' : '#005697');
+const accent =
+String(rawAccent)
+.replace(/\s*!important\s*$/i, '')
+.trim() || (isDark ? '#86C1FF' : '#005697');
 const base = (isDark ? t.titlebarColorDark : t.titlebarColor) || (isDark ? '#10151c' : '#ecf1f5');
 return { base, accent };
 }
@@ -1111,16 +1173,14 @@ dropdown.style.borderColor = 'rgba(0, 0, 0, 0.08)';
 dropdown.style.boxShadow = '0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06)';
 }
 }
-document.querySelectorAll('.antigravity-theme-item').forEach(el => {
+document.querySelectorAll('.antigravity-theme-item').forEach((el) => {
 const tid = el.dataset.themeId;
 const isCurrent = tid === activeId;
 const t = getTheme(tid);
 el.setAttribute('aria-checked', isCurrent ? 'true' : 'false');
 el.setAttribute('tabindex', isCurrent ? '0' : '-1');
 el.style.color = isDarkTheme ? '#F3F4F6' : '#1B2A4A';
-el.style.background = isCurrent
-? (isDarkTheme ? 'rgba(66, 133, 244, 0.25)' : 'rgba(66, 133, 244, 0.12)')
-: 'transparent';
+el.style.background = isCurrent ? (isDarkTheme ? 'rgba(66, 133, 244, 0.25)' : 'rgba(66, 133, 244, 0.12)') : 'transparent';
 el.style.fontWeight = isCurrent ? '600' : 'normal';
 const nameSpan = el.querySelector('.antigravity-theme-item-text');
 if (nameSpan && t) {
@@ -1245,7 +1305,7 @@ if (open) {
 if (targetBtn) {
 const rect = targetBtn.getBoundingClientRect();
 const ddWidth = Math.max(Math.round(rect.width), 168);
-const rightAnchor = rect.right || (rect.left + rect.width);
+const rightAnchor = rect.right || rect.left + rect.width;
 const maxLeft = Math.max(8, (window.innerWidth || 1200) - ddWidth - 8);
 const left = Math.max(8, Math.min(Math.round(rightAnchor - ddWidth), maxLeft));
 dropdown.style.top = `${Math.round(rect.bottom + 6)}px`;
@@ -1291,7 +1351,8 @@ const currentId = activeThemeId();
 const currentTheme = getTheme(currentId);
 const container = document.createElement('div');
 container.id = 'antigravity-theme-selector';
-container.style.cssText = 'position: relative; display: inline-flex; align-items: center; margin-right: 2px; flex: 0 0 auto; user-select: none; pointer-events: auto; z-index: 10000;';
+container.style.cssText =
+'position: relative; display: inline-flex; align-items: center; margin-right: 2px; flex: 0 0 auto; user-select: none; pointer-events: auto; z-index: 10000;';
 applyNoDragStyle(container);
 const initialLabel = themeNameFor(currentTheme, isEffectiveDark());
 const btn = document.createElement('button');
@@ -1355,7 +1416,7 @@ z-index: 9999999;
 dropdown.removeAttribute('data-browser-occluder');
 applyNoDragStyle(dropdown);
 dropdown.innerHTML = '';
-THEMES.forEach(t => {
+THEMES.forEach((t) => {
 const isCurrent = t.id === currentId;
 const item = document.createElement('div');
 item.className = 'antigravity-theme-item';
@@ -1403,9 +1464,7 @@ item.style.background = isDarkTheme ? 'rgba(255, 255, 255, 0.08)' : 'rgba(66, 13
 item.onmouseleave = () => {
 const isNow = item.dataset.themeId === activeThemeId();
 const isDarkTheme = resolveSelectorDark(activeThemeId());
-item.style.background = isNow
-? (isDarkTheme ? 'rgba(66, 133, 244, 0.25)' : 'rgba(66, 133, 244, 0.12)')
-: 'transparent';
+item.style.background = isNow ? (isDarkTheme ? 'rgba(66, 133, 244, 0.25)' : 'rgba(66, 133, 244, 0.12)') : 'transparent';
 };
 item.onclick = (e) => {
 e.preventDefault();
@@ -1455,7 +1514,9 @@ transition: background-color 0.15s ease;
 applyNoDragStyle(updateBanner);
 function openUpdateBanner(restoreFocus) {
 const targetUrl = resolveTrustedReleaseUrl(updateBanner.dataset.releaseUrl);
-try { window.open(targetUrl, '_blank', 'noopener,noreferrer'); } catch (err) {}
+try {
+window.open(targetUrl, '_blank', 'noopener,noreferrer');
+} catch (err) {}
 setDropdownOpenState(dropdown, false, btn, restoreFocus ? { restoreFocus: true } : undefined);
 }
 updateBanner.onclick = (e) => {
@@ -1551,9 +1612,7 @@ if (currentId !== 'stock') {
 enforceTitleBarColor(true);
 }
 }
-const scheduleFrame = typeof requestAnimationFrame === 'function'
-? requestAnimationFrame
-: (fn) => setTimeout(fn, 16);
+const scheduleFrame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
 function isInsideXterm(node) {
 const el = node && (node.nodeType === 1 ? node : node.parentElement);
 return Boolean(el && el.closest && el.closest('.xterm'));
@@ -1697,7 +1756,9 @@ const selfHealTimerId = setInterval(selfHealTick, SELF_HEAL_INTERVAL_MS);
 function dispose() {
 if (disposed) return;
 disposed = true;
-try { if (engineController) engineController.abort(); } catch (e) {}
+try {
+if (engineController) engineController.abort();
+} catch (e) {}
 try {
 if (schemeQueryRef && onSchemeChangeRef) {
 if (!listenerSignal && schemeQueryRef.removeEventListener) {

@@ -123,16 +123,11 @@ export function diffUpstreamState(
 /**
  * Produces an updated UpstreamBaseline merging the newly observed release heading and `--color-*` host variables.
  */
-export function applyUpstreamBaselineUpdate(
-  baseline: UpstreamBaseline,
-  report: UpstreamCheckReport,
-): UpstreamBaseline {
+export function applyUpstreamBaselineUpdate(baseline: UpstreamBaseline, report: UpstreamCheckReport): UpstreamBaseline {
   if (!report.hasChanges) {
     return baseline;
   }
-  const mergedHostVars = [
-    ...new Set([...baseline.knownHostCssVariables, ...report.addedHostVariables]),
-  ];
+  const mergedHostVars = [...new Set([...baseline.knownHostCssVariables, ...report.addedHostVariables])];
   const next: UpstreamBaseline = {
     sourceUrl: baseline.sourceUrl,
     ...(baseline.hostCssSpecUrl ? { hostCssSpecUrl: baseline.hostCssSpecUrl } : {}),
@@ -152,10 +147,7 @@ async function fetchTextGuarded(url: string): Promise<string> {
   }
   const contentType = response.headers.get('content-type') ?? '';
   const body = await response.text();
-  if (
-    contentType.toLowerCase().includes('text/html') ||
-    /^\s*(?:<!doctype\s+html|<html\b)/i.test(body)
-  ) {
+  if (contentType.toLowerCase().includes('text/html') || /^\s*(?:<!doctype\s+html|<html\b)/i.test(body)) {
     throw new Error(`Unexpected HTML response received from ${url} instead of Markdown`);
   }
   return body;

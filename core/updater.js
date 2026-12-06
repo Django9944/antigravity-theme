@@ -217,13 +217,7 @@ function assertSafeZipArchive(zipPath) {
             }
             const extAttr = cd.readUInt32LE(offset + 38);
             const name = cd.toString('utf8', offset + 46, offset + 46 + nameLen);
-            if (
-                !name ||
-                name.includes('\0') ||
-                name.includes('\\') ||
-                name.startsWith('/') ||
-                /^[A-Za-z]:/.test(name)
-            ) {
+            if (!name || name.includes('\0') || name.includes('\\') || name.startsWith('/') || /^[A-Za-z]:/.test(name)) {
                 throw new VerificationError(`拒绝不安全的 ZIP 条目路径: ${JSON.stringify(name)}`);
             }
             const trimmed = name.replace(/\/+$/, '');
@@ -245,7 +239,10 @@ function loadManifest(manifestPath = MANIFEST_PATH) {
 }
 
 function parseSemver(tag) {
-    const clean = String(tag || '').trim().replace(/^[vV]/, '').split('-')[0];
+    const clean = String(tag || '')
+        .trim()
+        .replace(/^[vV]/, '')
+        .split('-')[0];
     const parts = clean.split('.').map((n) => parseInt(n, 10));
     if (parts.length === 0 || parts.some((n) => Number.isNaN(n))) return null;
     while (parts.length < 3) parts.push(0);
@@ -256,7 +253,14 @@ function compareSemver(a, b) {
     const pa = parseSemver(a);
     const pb = parseSemver(b);
     if (!pa || !pb) {
-        return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase() ? 0 : -1;
+        return String(a || '')
+            .trim()
+            .toLowerCase() ===
+            String(b || '')
+                .trim()
+                .toLowerCase()
+            ? 0
+            : -1;
     }
     for (let i = 0; i < 3; i++) {
         if (pa[i] > pb[i]) return 1;
@@ -420,13 +424,7 @@ function atomicCopyFile(srcPath, dstPath, { executableOnUnix = false } = {}) {
     }
 }
 
-function httpGetBuffer(
-    url,
-    maxRedirects = 5,
-    timeoutMs = 15000,
-    maxBytes = DEFAULT_MAX_META_BYTES,
-    requestFn = https.get
-) {
+function httpGetBuffer(url, maxRedirects = 5, timeoutMs = 15000, maxBytes = DEFAULT_MAX_META_BYTES, requestFn = https.get) {
     return new Promise((resolve, reject) => {
         let settled = false;
         const finishError = (err) => {
@@ -547,7 +545,13 @@ function extractZip(zipPath, destDir) {
             if (tarRes.status !== 0) {
                 const psRes = spawnSync(
                     'powershell.exe',
-                    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`],
+                    [
+                        '-NoProfile',
+                        '-ExecutionPolicy',
+                        'Bypass',
+                        '-Command',
+                        `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`
+                    ],
                     { encoding: 'utf8' }
                 );
                 if (psRes.status !== 0) {
@@ -660,13 +664,10 @@ function resolvePayloadSource(repoDir, manifest, fileName) {
     if (!ALLOWED_PAYLOAD_FILES.includes(fileName)) {
         return null;
     }
-    const payloadDir = manifest && manifest.payloadDir === ALLOWED_PAYLOAD_DIR
-        ? ALLOWED_PAYLOAD_DIR
-        : '';
-    const candidates = [
-        payloadDir ? path.join(repoDir, payloadDir, fileName) : '',
-        path.join(repoDir, 'dist', 'runtime', fileName)
-    ].filter(Boolean);
+    const payloadDir = manifest && manifest.payloadDir === ALLOWED_PAYLOAD_DIR ? ALLOWED_PAYLOAD_DIR : '';
+    const candidates = [payloadDir ? path.join(repoDir, payloadDir, fileName) : '', path.join(repoDir, 'dist', 'runtime', fileName)].filter(
+        Boolean
+    );
     for (const p of candidates) {
         if (fs.existsSync(p)) return p;
     }
@@ -895,7 +896,9 @@ function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform, onBeforeCo
         }
     } catch (err) {
         for (const t of stagedTemps) {
-            try { fs.rmSync(t, { force: true }); } catch {}
+            try {
+                fs.rmSync(t, { force: true });
+            } catch {}
         }
         throw err;
     }
@@ -908,9 +911,7 @@ function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform, onBeforeCo
                 onBeforeCommitFile(op);
             }
             const existed = fs.existsSync(op.destPath);
-            const backupPath = existed
-                ? path.join(path.dirname(op.destPath), `.${path.basename(op.destPath)}.agt-bak-${txId}-${i}`)
-                : null;
+            const backupPath = existed ? path.join(path.dirname(op.destPath), `.${path.basename(op.destPath)}.agt-bak-${txId}-${i}`) : null;
             if (existed) {
                 renameWithRetrySync(op.destPath, backupPath);
             }
@@ -933,10 +934,14 @@ function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform, onBeforeCo
         }
         for (const op of ops) {
             if (op.tmpPath) {
-                try { fs.rmSync(op.tmpPath, { force: true }); } catch {}
+                try {
+                    fs.rmSync(op.tmpPath, { force: true });
+                } catch {}
             }
             if (op.backupPath) {
-                try { fs.rmSync(op.backupPath, { force: true }); } catch {}
+                try {
+                    fs.rmSync(op.backupPath, { force: true });
+                } catch {}
             }
         }
         throw err;
@@ -944,14 +949,18 @@ function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform, onBeforeCo
 
     for (const op of ops) {
         if (op.backupPath) {
-            try { fs.rmSync(op.backupPath, { force: true }); } catch {}
+            try {
+                fs.rmSync(op.backupPath, { force: true });
+            } catch {}
         }
     }
     return newManifest;
 }
 
 function sanitizeEnvVal(val) {
-    return String(val ?? '').replace(/[\r\n]+/g, ' ').trim();
+    return String(val ?? '')
+        .replace(/[\r\n]+/g, ' ')
+        .trim();
 }
 
 function formatEnvLines(fields) {
@@ -984,7 +993,9 @@ function parseCliFlags(args) {
         } else if (arg.startsWith('--platform=')) {
             platform = arg.slice('--platform='.length);
         } else if (arg === '--format') {
-            format = String(args[++i] || '').trim().toLowerCase();
+            format = String(args[++i] || '')
+                .trim()
+                .toLowerCase();
         } else if (arg.startsWith('--format=')) {
             format = arg.slice('--format='.length).trim().toLowerCase();
         } else {
@@ -1020,19 +1031,21 @@ async function runCli() {
             summary: extractReleaseSummary(rel.body, 8)
         };
         if (format === 'env') {
-            process.stdout.write(formatEnvLines({
-                REPO: out.repo,
-                CURRENT_VERSION: out.currentVersion,
-                REMOTE_TAG: out.remoteTag,
-                HAS_UPDATE: out.hasUpdate,
-                PUBLISHED_AT: out.publishedAt,
-                HTML_URL: out.htmlUrl,
-                ASSET_NAME: out.assetName || '',
-                ASSET_URL: out.assetUrl || '',
-                CHECKSUM_URL: out.checksumUrl || '',
-                SIGNATURE_URL: out.signatureUrl || '',
-                SUMMARY_LINE: out.summary
-            }));
+            process.stdout.write(
+                formatEnvLines({
+                    REPO: out.repo,
+                    CURRENT_VERSION: out.currentVersion,
+                    REMOTE_TAG: out.remoteTag,
+                    HAS_UPDATE: out.hasUpdate,
+                    PUBLISHED_AT: out.publishedAt,
+                    HTML_URL: out.htmlUrl,
+                    ASSET_NAME: out.assetName || '',
+                    ASSET_URL: out.assetUrl || '',
+                    CHECKSUM_URL: out.checksumUrl || '',
+                    SIGNATURE_URL: out.signatureUrl || '',
+                    SUMMARY_LINE: out.summary
+                })
+            );
         } else {
             console.log(JSON.stringify(out, null, 2));
         }
@@ -1043,19 +1056,21 @@ async function runCli() {
         const workDir = positional[0];
         const out = await downloadRelease({ workDir, manifest, platform: plat });
         if (format === 'env') {
-            process.stdout.write(formatEnvLines({
-                REMOTE_TAG: out.remoteTag,
-                OLD_VERSION: out.oldVersion,
-                NEW_VERSION: out.newVersion,
-                OLD_HOOK_VERSION: out.oldHookVersion,
-                NEW_HOOK_VERSION: out.newHookVersion,
-                HOOK_CHANGED: out.hookChanged,
-                SIGNATURE_VERIFIED: out.signatureVerified,
-                SIGNING_KEY_ID: out.signingKeyId || '',
-                CHECKSUM_VERIFIED: out.checksumVerified,
-                ZIP_SHA256: out.zipSha256,
-                STAGING_DIR: out.stagingDir
-            }));
+            process.stdout.write(
+                formatEnvLines({
+                    REMOTE_TAG: out.remoteTag,
+                    OLD_VERSION: out.oldVersion,
+                    NEW_VERSION: out.newVersion,
+                    OLD_HOOK_VERSION: out.oldHookVersion,
+                    NEW_HOOK_VERSION: out.newHookVersion,
+                    HOOK_CHANGED: out.hookChanged,
+                    SIGNATURE_VERIFIED: out.signatureVerified,
+                    SIGNING_KEY_ID: out.signingKeyId || '',
+                    CHECKSUM_VERIFIED: out.checksumVerified,
+                    ZIP_SHA256: out.zipSha256,
+                    STAGING_DIR: out.stagingDir
+                })
+            );
         } else {
             console.log(JSON.stringify(out, null, 2));
         }

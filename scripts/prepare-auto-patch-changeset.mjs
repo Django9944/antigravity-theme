@@ -105,13 +105,12 @@ export function isReleasableCommit(subject, files, options = {}) {
     }
     if (!Array.isArray(files) || files.length === 0) return false;
     return files.some((file) => {
-        const f = String(file || '').replace(/\\/g, '/').trim();
+        const f = String(file || '')
+            .replace(/\\/g, '/')
+            .trim();
         if (f === 'package.json') {
             if (options.packageJsonDiff) {
-                return hasReleasablePackageJsonChange(
-                    options.packageJsonDiff.before,
-                    options.packageJsonDiff.after
-                );
+                return hasReleasablePackageJsonChange(options.packageJsonDiff.before, options.packageJsonDiff.after);
             }
             return Boolean(options.packageJsonChanged);
         }
@@ -127,9 +126,7 @@ export function isReleasableCommit(subject, files, options = {}) {
  * @returns {string}
  */
 export function createPatchChangesetContent(packageName, commits) {
-    const summaryLines = commits
-        .map((c) => `${sanitizeChangesetSubject(c.subject)} (\`${c.shortSha}\`)`)
-        .join('; ');
+    const summaryLines = commits.map((c) => `${sanitizeChangesetSubject(c.subject)} (\`${c.shortSha}\`)`).join('; ');
     return `---\n"${packageName}": patch\n---\n\nAutomated patch release: ${summaryLines}\n`;
 }
 
@@ -212,7 +209,14 @@ export function collectPendingPatchInfo(rootDir = DEFAULT_ROOT) {
         const filesRaw = gitText(rootDir, ['show', '--name-only', '--format=', sha]);
         const files = filesRaw.split(/\r?\n/).filter(Boolean);
         let packageJsonDiff;
-        if (files.some((file) => String(file || '').replace(/\\/g, '/').trim() === 'package.json')) {
+        if (
+            files.some(
+                (file) =>
+                    String(file || '')
+                        .replace(/\\/g, '/')
+                        .trim() === 'package.json'
+            )
+        ) {
             let before = null;
             let after = null;
             try {
