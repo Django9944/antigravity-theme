@@ -30,7 +30,7 @@
 
 ### 3-Step Desktop Onboarding
 
-1. **Download**: Grab **`antigravity-theme-v0.3.10-macos.zip`** or **`antigravity-theme-v0.3.10-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
+1. **Download**: Grab **`antigravity-theme-v0.3.11-macos.zip`** or **`antigravity-theme-v0.3.11-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
 2. **One-Click Install (Double-Click Launchers)**:
 
 | Action | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -221,7 +221,7 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 
 ## Project Status & Local Development
 
-- **Current Version**: `v0.3.10`
+- **Current Version**: `v0.3.11`
 - **Distribution**: [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) (`ZIP` bundles + `SHA256SUMS.txt`) & [npm (`@django9944/antigravity-theme`)](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **License**: [MIT License](./LICENSE)
 
@@ -251,7 +251,11 @@ pnpm preview          # Launch interactive 3-pane preview at http://127.0.0.1:41
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.3.10](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.10) (Latest Release)
+### [v0.3.11](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.11) (Latest Release)
+
+- Automated patch release: feat(installer): modularize install scripts and derive manifests from engine-files.json (#89) (`3545b3e`)
+
+### [v0.3.10](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.10)
 
 - Automated patch release: feat(core): enforce ASAR protocol version and cross-engine parity (#87) (`d582ebd`)
 
