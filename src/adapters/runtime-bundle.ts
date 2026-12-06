@@ -192,7 +192,44 @@ export interface CompiledRuntimeBundle {
   readonly currentJs: string;
 }
 
-/** Strips internal comments and leading indentation from engine-template.js while preserving its license header. */
+export const RUNTIME_ENGINE_MODULES = [
+  '01-bootstrap-selectors.js',
+  '02-update-badge.js',
+  '03-theme-prefs-and-color.js',
+  '04-theme-styles-and-titlebar.js',
+  '05-modal-chrome.js',
+  '06-switcher-ui.js',
+  '07-switcher-mount.js',
+  '08-health-and-lifecycle.js',
+] as const;
+
+const ENGINE_MODULES_PLACEHOLDER = '/* __ENGINE_MODULES__ */';
+
+/** Strips ESM import/export wrappers so runtime modules evaluate inside the single compiled IIFE. */
+function unwrapRuntimeModule(source: string): string {
+  const normalized = source.replace(/\r\n/g, '\n');
+  return normalized
+    .replace(
+      /^import\s+(?:\{[\s\S]*?\}|[A-Za-z_$][\w$]*|\*\s+as\s+[A-Za-z_$][\w$]*)\s+from\s+['"]\.\/[^'"]+['"];?\s*\n?/gm,
+      '',
+    )
+    .replace(/^export\s+(?=(?:const|let|var|function)\b)/gm, '');
+}
+
+/** Assembles `engine-template.js` and ordered `src/runtime/modules/*.js` sources into a single runtime template string. */
+export function assembleRuntimeEngineTemplate(): string {
+  const normalizeLf = (s: string): string => s.replace(/\r\n/g, '\n');
+  const shell = normalizeLf(readFileSync(resolve(RUNTIME_SRC_DIR, 'engine-template.js'), 'utf8'));
+  if (!shell.includes(ENGINE_MODULES_PLACEHOLDER)) {
+    throw new Error(`Missing ${ENGINE_MODULES_PLACEHOLDER} placeholder in src/runtime/engine-template.js`);
+  }
+  const assembledModules = RUNTIME_ENGINE_MODULES.map((file) =>
+    unwrapRuntimeModule(readFileSync(resolve(RUNTIME_SRC_DIR, 'modules', file), 'utf8')).trimEnd(),
+  ).join('\n\n');
+  return shell.replace(ENGINE_MODULES_PLACEHOLDER, () => assembledModules);
+}
+
+/** Strips internal comments and leading indentation from assembled engine template while preserving its license header. */
 function compactTemplateJs(js: string): string {
   const lines = js.split('\n');
   const out: string[] = [];
@@ -212,7 +249,10 @@ function compactEmbeddedCss(css: string): string {
   for (const rawLine of withoutComments.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
-    const compact = line.replace(/\s*([{};,])\s*/g, '$1').replace(/^([^:"']+):\s+/, '$1:');
+    const compact = line
+      .replace(/\s*([{};,])\s*/g, '$1')
+      .replace(/\s*!important\b/gi, '!important')
+      .replace(/^([^:"']+):\s+/, '$1:');
     out += out && !/[{},;:{]$/.test(out) ? ` ${compact}` : compact;
   }
   return out.replace(/;}/g, '}');
@@ -232,7 +272,7 @@ export function emitDesktopRuntimeBundle(
   const companionCss = normalizeLf(readFileSync(resolve(RUNTIME_SRC_DIR, 'styles/companion.css'), 'utf8'));
   const hostSurfacesCss = normalizeLf(readFileSync(resolve(RUNTIME_SRC_DIR, 'styles/host-surfaces.css'), 'utf8'));
   const hostDarkCss = normalizeLf(readFileSync(resolve(RUNTIME_SRC_DIR, 'styles/host-dark-overrides.css'), 'utf8'));
-  const templateJs = normalizeLf(readFileSync(resolve(RUNTIME_SRC_DIR, 'engine-template.js'), 'utf8'));
+  const templateJs = assembleRuntimeEngineTemplate();
   const referencedPrefixedVars = collectReferencedPrefixedVars([
     companionCss,
     hostSurfacesCss,
