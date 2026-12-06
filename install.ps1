@@ -40,6 +40,7 @@ function Confirm-InstallerSubmodules {
 
 Confirm-InstallerSubmodules
 
+. (Join-Path $Script:ScriptDir 'lib\engine-files.ps1')
 . (Join-Path $Script:ScriptDir 'i18n\en.ps1')
 . (Join-Path $Script:ScriptDir 'i18n\zh.ps1')
 . (Join-Path $Script:ScriptDir 'lib\i18n.ps1')
