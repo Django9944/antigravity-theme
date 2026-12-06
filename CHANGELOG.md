@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.3.8
+
+### Patch Changes
+
+- Automated patch release: feat(core): upgrade to Hook v4 (proto=4) and add payload trust boundary (#83) (`235344e`)
+
 ## 0.3.7
 
 ### Patch Changes

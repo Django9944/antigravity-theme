@@ -30,7 +30,7 @@
 
 ### 三步一键启用
 
-1. **下载安装包**：前往 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 下载对应系统的 **`antigravity-theme-v0.3.7-macos.zip`** 或 **`antigravity-theme-v0.3.7-windows.zip`** 并解压。
+1. **下载安装包**：前往 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 下载对应系统的 **`antigravity-theme-v0.3.8-macos.zip`** 或 **`antigravity-theme-v0.3.8-windows.zip`** 并解压。
 2. **双击脚本一键操作**：
 
 | 操作 | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -202,7 +202,7 @@ gh attestation verify antigravity-theme-v<ver>-macos.zip --repo Django9944/antig
 
 ## 当前项目状态与本地开发
 
-- **当前版本**：`v0.3.7`
+- **当前版本**：`v0.3.8`
 - **发布渠道**：[GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 与 [npm（`@django9944/antigravity-theme`）](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **开源协议**：[MIT License](./LICENSE)
 
@@ -232,7 +232,11 @@ pnpm preview          # 在 http://127.0.0.1:4173/preview/ 启动三栏交互仿
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.3.7](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.7) （当前最新版本 / Latest）
+### [v0.3.8](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.8) （当前最新版本 / Latest）
+
+- 自动补丁发版：feat(core): upgrade to Hook v4 (proto=4) and add payload trust boundary (#83) (`235344e`)
+
+### [v0.3.7](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.7)
 
 - 自动补丁发版：test(asar): add negative corruption tests and dual-line test summary (#78) (`058e43b`)
 
