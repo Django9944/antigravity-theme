@@ -26,11 +26,7 @@ import {
     syncManifestHostVersion,
     verifyAsarFile
 } from '../scripts/check-antigravity-upstream.mjs';
-import {
-    bumpPatchVersion,
-    createPatchChangesetContent,
-    isReleasableCommit
-} from '../scripts/prepare-auto-patch-changeset.mjs';
+import { bumpPatchVersion, createPatchChangesetContent, isReleasableCommit } from '../scripts/prepare-auto-patch-changeset.mjs';
 
 const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
@@ -128,7 +124,8 @@ function verifyNeighborIntact(asarPath) {
 
 // INS-01 fixtures: a stock host, a host update that moved the anchor, and a truncated hook that strip cannot remove.
 const INS01_MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-const INS01_STOCK_UTILS = 'function openHub(win, url, skipBootstrapMint) {\n    void loadHubWindowUrl(win, url, { skipBootstrapMint });\n    return win;\n}\n';
+const INS01_STOCK_UTILS =
+    'function openHub(win, url, skipBootstrapMint) {\n    void loadHubWindowUrl(win, url, { skipBootstrapMint });\n    return win;\n}\n';
 const INS01_ANCHORLESS_UTILS = 'function openHub(win, url) {\n    void openHubWindowNext(win, url);\n    return win;\n}\n';
 const INS01_UNSTRIPPABLE_UTILS = INS01_STOCK_UTILS.replace(
     '{ skipBootstrapMint });\n',
@@ -179,8 +176,17 @@ function assertStockBackupMetadata(metaPath, stockBuf, expectedHostVersion) {
 // HEAL-01..04 / WIN-03 fixtures: the stable engine directory, auto-heal agents and the result log.
 const LAUNCH_AGENT_LABEL = 'com.django9944.antigravity-theme.autoheal';
 const LEGACY_LAUNCH_AGENT_LABEL = 'com.django9944.antigravity-custom-themes.autoheal';
-const ENGINE_SHARED_FILES = ['manifest.json', 'core/asar-patcher.js', 'core/hook-body.js', 'core/updater.js', 'core/package.json', 'dist/runtime/current.css', 'dist/runtime/current.js'];
-const AUTOHEAL_RESULT_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}([+-]\d{2}:\d{2})) (OK|HEALED|DEFERRED|ANCHOR_MISSING|PERMISSION_DENIED|ERROR) host=(\S+) hook=(\S+) theme=(\S+)$/;
+const ENGINE_SHARED_FILES = [
+    'manifest.json',
+    'core/asar-patcher.js',
+    'core/hook-body.js',
+    'core/updater.js',
+    'core/package.json',
+    'dist/runtime/current.css',
+    'dist/runtime/current.js'
+];
+const AUTOHEAL_RESULT_RE =
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}([+-]\d{2}:\d{2})) (OK|HEALED|DEFERRED|ANCHOR_MISSING|PERMISSION_DENIED|ERROR) host=(\S+) hook=(\S+) theme=(\S+)$/;
 const INSPECT_ATTEMPT_RE = /inspect [1-3]\/3/g;
 
 function localUtcOffset() {
@@ -195,7 +201,11 @@ function localUtcOffset() {
  */
 function assertAutoHealResults(logPath, expected) {
     const lines = fs.existsSync(logPath)
-        ? fs.readFileSync(logPath, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => /^\d{4}-\d{2}-\d{2}T/.test(l))
+        ? fs
+              .readFileSync(logPath, 'utf8')
+              .replace(/^\uFEFF/, '')
+              .split(/\r?\n/)
+              .filter((l) => /^\d{4}-\d{2}-\d{2}T/.test(l))
         : [];
     const pairs = lines.map((l) => {
         const m = l.match(AUTOHEAL_RESULT_RE);
@@ -213,19 +223,34 @@ function assertAutoHealResults(logPath, expected) {
 
 /** The engine dir holds byte-identical copies of the running bundle and the swap leaves no temp siblings. */
 function assertEngineDir(engineDir, installScript) {
-    const files = installScript === 'install.sh'
-        ? [installScript, 'core/asar_patcher.py', ...ENGINE_SHARED_FILES]
-        : [installScript, ...ENGINE_SHARED_FILES];
+    const files =
+        installScript === 'install.sh'
+            ? [installScript, 'core/asar_patcher.py', ...ENGINE_SHARED_FILES]
+            : [installScript, ...ENGINE_SHARED_FILES];
     for (const rel of files) {
         const copy = path.join(engineDir, ...rel.split('/'));
         assert.ok(fs.existsSync(copy), `engine dir must contain ${rel}`);
-        assert.equal(sha256(fs.readFileSync(copy)), sha256(fs.readFileSync(path.join(ROOT, ...rel.split('/')))), `engine copy of ${rel} must match the bundle`);
+        assert.equal(
+            sha256(fs.readFileSync(copy)),
+            sha256(fs.readFileSync(path.join(ROOT, ...rel.split('/')))),
+            `engine copy of ${rel} must match the bundle`
+        );
     }
-    assert.deepEqual(fs.readdirSync(path.dirname(engineDir)), [path.basename(engineDir)], 'engine sync must not leave temp or backup directories behind');
+    assert.deepEqual(
+        fs.readdirSync(path.dirname(engineDir)),
+        [path.basename(engineDir)],
+        'engine sync must not leave temp or backup directories behind'
+    );
 }
 
 const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
-const xmlUnescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const xmlUnescape = (s) =>
+    s
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;/g, "'")
+        .replace(/&amp;/g, '&');
 
 /** launchctl test double: appends its argv (tab-separated) to a log and answers `print` like launchd. */
 function writeLaunchctlStub(dir) {
@@ -246,9 +271,14 @@ function writeLaunchctlStub(dir) {
         ].join('\n'),
         { mode: 0o755 }
     );
-    const calls = () => (fs.existsSync(logPath)
-        ? fs.readFileSync(logPath, 'utf8').split('\n').filter(Boolean).map((l) => l.replace(/\t$/, '').split('\t'))
-        : []);
+    const calls = () =>
+        fs.existsSync(logPath)
+            ? fs
+                  .readFileSync(logPath, 'utf8')
+                  .split('\n')
+                  .filter(Boolean)
+                  .map((l) => l.replace(/\t$/, '').split('\t'))
+            : [];
     return { stubPath, logPath, calls };
 }
 
@@ -303,7 +333,13 @@ function writeFuseBlockedFramework(appDir) {
     fs.mkdirSync(fwDir, { recursive: true });
     fs.writeFileSync(
         path.join(fwDir, 'Electron Framework'),
-        Buffer.concat([Buffer.from('pad-'), Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii'), Buffer.from([1, 9]), Buffer.from('101110011', 'ascii'), Buffer.from('-end')])
+        Buffer.concat([
+            Buffer.from('pad-'),
+            Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii'),
+            Buffer.from([1, 9]),
+            Buffer.from('101110011', 'ascii'),
+            Buffer.from('-end')
+        ])
     );
 }
 
@@ -340,10 +376,16 @@ try {
         assert.match(manifest.version, /^v\d+\.\d+\.\d+/, 'version must be semver-like vX.Y.Z');
         assert.equal(manifest.repo, 'Django9944/antigravity-theme');
         assert.equal(manifest.payloadDir, 'dist/runtime');
-        assert.match(manifest.hostUpdaterUrl, /^https:\/\/antigravity-hub-auto-updater-/, 'hostUpdaterUrl must point to official Antigravity updater');
+        assert.match(
+            manifest.hostUpdaterUrl,
+            /^https:\/\/antigravity-hub-auto-updater-/,
+            'hostUpdaterUrl must point to official Antigravity updater'
+        );
         assert.match(manifest.verifiedHostVersion, /^\d+\.\d+\.\d+/, 'verifiedHostVersion must be defined');
         assert.ok(Array.isArray(manifest.anchors) && manifest.anchors.length >= 2);
-        assert.ok(Array.isArray(manifest.payloads) && manifest.payloads.includes('current.css') && manifest.payloads.includes('current.js'));
+        assert.ok(
+            Array.isArray(manifest.payloads) && manifest.payloads.includes('current.css') && manifest.payloads.includes('current.js')
+        );
         for (const p of manifest.payloads) {
             assert.ok(fs.existsSync(path.join(ROOT, manifest.payloadDir, p)), `payload ${manifest.payloadDir}/${p} must exist`);
         }
@@ -410,7 +452,11 @@ try {
         fs.writeFileSync(dstExec, '#!/bin/sh\necho old\n', 'utf8');
         updater.atomicCopyFile(srcExec, dstExec, { executableOnUnix: true });
         assert.equal(fs.readFileSync(dstExec, 'utf8'), '#!/bin/sh\necho new\n');
-        assert.equal(fs.readdirSync(atomicDir).some((f) => f.includes('.tmp.')), false, 'atomicCopyFile must leave no temp files');
+        assert.equal(
+            fs.readdirSync(atomicDir).some((f) => f.includes('.tmp.')),
+            false,
+            'atomicCopyFile must leave no temp files'
+        );
         if (process.platform !== 'win32') {
             assert.ok((fs.statSync(dstExec).mode & 0o111) !== 0, 'atomicCopyFile must preserve executable bit for .sh');
         }
@@ -492,7 +538,9 @@ try {
             assert.throws(() => updater.copyDirContents(symStage, blockedDst), /符号链接/);
             assert.equal(fs.existsSync(path.join(blockedDst, 'leak.txt')), false);
 
-            const applyFail = spawnSync(process.execPath, [UPDATER, 'apply', symStage, path.join(tmpDir, 'upd-blocked-repo')], { encoding: 'utf8' });
+            const applyFail = spawnSync(process.execPath, [UPDATER, 'apply', symStage, path.join(tmpDir, 'upd-blocked-repo')], {
+                encoding: 'utf8'
+            });
             assert.notEqual(applyFail.status, 0);
             assert.ok(applyFail.stderr.includes('符号链接'));
         }
@@ -524,7 +572,10 @@ try {
         fs.writeFileSync(badAsar, createSyntheticAsar('void futureLoadWindowUrl(win, url);\n'));
         const badRes = verifyAsarFile(badAsar);
         assert.equal(badRes.compatible, false);
-        assert.ok(badRes.candidateHints.some((l) => l.includes('futureLoadWindowUrl')), 'should extract candidate anchor hints on failure');
+        assert.ok(
+            badRes.candidateHints.some((l) => l.includes('futureLoadWindowUrl')),
+            'should extract candidate anchor hints on failure'
+        );
     });
 
     test('dist/runtime/current.css has balanced braces and theme scoping', () => {
@@ -565,10 +616,11 @@ try {
         if (process.platform === 'darwin' || process.platform === 'linux') {
             const cleanLocaleEnv = { ...process.env };
             for (const k of ['AGT_LANG', 'LC_ALL', 'LC_MESSAGES', 'LANG']) delete cleanLocaleEnv[k];
-            const shHelp = (extraEnv) => spawnSync('bash', [path.join(ROOT, 'install.sh'), '--help'], {
-                encoding: 'utf8',
-                env: { ...cleanLocaleEnv, ...extraEnv }
-            });
+            const shHelp = (extraEnv) =>
+                spawnSync('bash', [path.join(ROOT, 'install.sh'), '--help'], {
+                    encoding: 'utf8',
+                    env: { ...cleanLocaleEnv, ...extraEnv }
+                });
 
             const enExplicit = shHelp({ AGT_LANG: 'en', LANG: 'zh_CN.UTF-8' });
             assert.equal(enExplicit.status, 0);
@@ -598,11 +650,22 @@ try {
 
             const cleanLocaleEnv = { ...process.env, AG_USER_DATA_DIR: userData };
             for (const k of ['AGT_LANG', 'LC_ALL', 'LANG']) delete cleanLocaleEnv[k];
-            const runPsDoc = (extraEnv) => spawnSync(
-                psExe,
-                ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1'), '-Doctor', '-AppPath', fakeApp, '-NonInteractive'],
-                { encoding: 'utf8', env: { ...cleanLocaleEnv, ...extraEnv } }
-            );
+            const runPsDoc = (extraEnv) =>
+                spawnSync(
+                    psExe,
+                    [
+                        '-NoProfile',
+                        '-ExecutionPolicy',
+                        'Bypass',
+                        '-File',
+                        path.join(ROOT, 'install.ps1'),
+                        '-Doctor',
+                        '-AppPath',
+                        fakeApp,
+                        '-NonInteractive'
+                    ],
+                    { encoding: 'utf8', env: { ...cleanLocaleEnv, ...extraEnv } }
+                );
 
             const psEn = runPsDoc({ AGT_LANG: 'en', LANG: 'zh_CN.UTF-8' });
             assert.equal(psEn.status, 0, `${psEn.stdout}\n${psEn.stderr}`);
@@ -624,9 +687,21 @@ try {
         const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
         assert.match(ps1Text, /^\s*Set-StrictMode\s+-Version\s+Latest\b/m, 'install.ps1 must enable Set-StrictMode -Version Latest');
         assert.match(ps1Text, /function\s+Get-CurrentPowerShellExe\b/, 'install.ps1 must define Get-CurrentPowerShellExe');
-        assert.doesNotMatch(ps1Text, /&\s+powershell\.exe\s+@reArgs/, 'self-relaunches must use Get-CurrentPowerShellExe rather than hardcoded powershell.exe');
-        assert.match(shText, /\[\s+-z\s+"\$QUIT_ANS"\s+\]\s*\|\|\s*\[\[\s+"\$QUIT_ANS"\s*=~\s*\^\[Yy\]\s*\]\]/, 'install.sh must default quit prompt to Y');
-        assert.match(ps1Text, /\[string\]::IsNullOrWhiteSpace\(\$ans\)\s*-or\s*\(\$ans\s*-match\s*'\^\[Yy\]'\)/, 'install.ps1 must also default quit prompt to Y');
+        assert.doesNotMatch(
+            ps1Text,
+            /&\s+powershell\.exe\s+@reArgs/,
+            'self-relaunches must use Get-CurrentPowerShellExe rather than hardcoded powershell.exe'
+        );
+        assert.match(
+            shText,
+            /\[\s+-z\s+"\$QUIT_ANS"\s+\]\s*\|\|\s*\[\[\s+"\$QUIT_ANS"\s*=~\s*\^\[Yy\]\s*\]\]/,
+            'install.sh must default quit prompt to Y'
+        );
+        assert.match(
+            ps1Text,
+            /\[string\]::IsNullOrWhiteSpace\(\$ans\)\s*-or\s*\(\$ans\s*-match\s*'\^\[Yy\]'\)/,
+            'install.ps1 must also default quit prompt to Y'
+        );
     });
 
     test('installers preserve platform encodings, auto-heal labels, and legacy cleanup hooks', () => {
@@ -786,7 +861,9 @@ try {
         assert.ok(!v2Text.includes('did-finish-load'), 'hook must not register duplicate did-finish-load');
 
         // Exercise HOOK_BLOCK runtime behavior: deduplicated dom-ready + mtime cache invalidation on Cmd+R (userData only)
-        const hookMatch = v2Text.match(/(\/\* === Antigravity Custom Theme Hook v3 === \*\/[\s\S]*?\/\* === End Antigravity Custom Theme Hook === \*\/)/);
+        const hookMatch = v2Text.match(
+            /(\/\* === Antigravity Custom Theme Hook v3 === \*\/[\s\S]*?\/\* === End Antigravity Custom Theme Hook === \*\/)/
+        );
         assert.ok(hookMatch, 'v3 hook block must be extractable');
         const hookThemeDir = path.join(tmpDir, 'hook-userdata', 'custom-theme');
         fs.mkdirSync(hookThemeDir, { recursive: true });
@@ -803,10 +880,22 @@ try {
             isDestroyed: () => false,
             webContents: {
                 isDestroyed: () => false,
-                on: (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); },
-                insertCSS: (css) => { insertedCss.push(css); return Promise.resolve(`key-${insertedCss.length}`); },
-                removeInsertedCSS: (k) => { removedKeys.push(k); return Promise.resolve(); },
-                executeJavaScript: (js) => { executedJs.push(js); return Promise.resolve(); }
+                on: (ev, fn) => {
+                    if (!listeners[ev]) listeners[ev] = [];
+                    listeners[ev].push(fn);
+                },
+                insertCSS: (css) => {
+                    insertedCss.push(css);
+                    return Promise.resolve(`key-${insertedCss.length}`);
+                },
+                removeInsertedCSS: (k) => {
+                    removedKeys.push(k);
+                    return Promise.resolve();
+                },
+                executeJavaScript: (js) => {
+                    executedJs.push(js);
+                    return Promise.resolve();
+                }
             }
         };
         const fakeElectron = { app: { getPath: () => path.join(tmpDir, 'hook-userdata') } };
@@ -987,7 +1076,8 @@ try {
             '    // === Antigravity custom-theme injection hook (start) ===\n' +
             '    console.log("old");\n' +
             '    // === Antigravity custom-theme injection hook (end) ===\n';
-        const v1Hook = '\n/* === Antigravity Custom Theme Hook v1 === */\nconsole.log("v1");\n/* === End Antigravity Custom Theme Hook === */';
+        const v1Hook =
+            '\n/* === Antigravity Custom Theme Hook v1 === */\nconsole.log("v1");\n/* === End Antigravity Custom Theme Hook === */';
         const hookedNoAnchor = INS01_ANCHORLESS_UTILS.replace(
             'void openHubWindowNext(win, url);\n',
             `void openHubWindowNext(win, url);\n${INS01_MANIFEST.hookStartMarker}\nconsole.log("hook");\n${INS01_MANIFEST.hookEndMarker}\n`
@@ -1000,8 +1090,16 @@ try {
         assert.equal(injected.status, 0, injected.stderr);
 
         const fixtures = [
-            { name: 'clean', file: cleanPath, expected: { status: 'CLEAN', hasCurrentHook: false, hasOutdatedHook: false, hasLegacyHook: false, hasAnchor: true } },
-            { name: 'patched', file: patchedPath, expected: { status: currentStatus, hasCurrentHook: true, hasOutdatedHook: false, hasLegacyHook: false, hasAnchor: true } },
+            {
+                name: 'clean',
+                file: cleanPath,
+                expected: { status: 'CLEAN', hasCurrentHook: false, hasOutdatedHook: false, hasLegacyHook: false, hasAnchor: true }
+            },
+            {
+                name: 'patched',
+                file: patchedPath,
+                expected: { status: currentStatus, hasCurrentHook: true, hasOutdatedHook: false, hasLegacyHook: false, hasAnchor: true }
+            },
             {
                 name: 'legacy-patched',
                 code: INS01_STOCK_UTILS.replace('{ skipBootstrapMint });\n', `{ skipBootstrapMint });\n${legacyHook}`),
@@ -1020,7 +1118,13 @@ try {
             {
                 name: 'anchor-less',
                 code: INS01_ANCHORLESS_UTILS,
-                expected: { status: 'ANCHOR_MISSING', hasCurrentHook: false, hasOutdatedHook: false, hasLegacyHook: false, hasAnchor: false }
+                expected: {
+                    status: 'ANCHOR_MISSING',
+                    hasCurrentHook: false,
+                    hasOutdatedHook: false,
+                    hasLegacyHook: false,
+                    hasAnchor: false
+                }
             },
             {
                 name: 'anchor-less-with-hook',
@@ -1108,7 +1212,16 @@ try {
             fs.writeFileSync(fakeAsar, stockBuf);
 
             const psExe = resolveWindowsPowerShellExe();
-            const psBase = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1'), '-AppPath', fakeApp, '-NonInteractive'];
+            const psBase = [
+                '-NoProfile',
+                '-ExecutionPolicy',
+                'Bypass',
+                '-File',
+                path.join(ROOT, 'install.ps1'),
+                '-AppPath',
+                fakeApp,
+                '-NonInteractive'
+            ];
             const fakeUserData = path.join(tmpDir, 'WinUserData');
             const winEnv = { ...process.env, AG_USER_DATA_DIR: fakeUserData, AG_AUTOHEAL_RETRY_DELAY: '0' };
 
@@ -1163,7 +1276,16 @@ try {
             fs.writeFileSync(fakeAsar, stockBuf);
 
             const psExe = resolveWindowsPowerShellExe();
-            const psBase = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1'), '-AppPath', fakeApp, '-NonInteractive'];
+            const psBase = [
+                '-NoProfile',
+                '-ExecutionPolicy',
+                'Bypass',
+                '-File',
+                path.join(ROOT, 'install.ps1'),
+                '-AppPath',
+                fakeApp,
+                '-NonInteractive'
+            ];
             const fakeUserData = path.join(tmpDir, 'WinUserDataIns01');
             const winEnv = { ...process.env, AG_USER_DATA_DIR: fakeUserData };
             const backup = path.join(fakeUserData, 'custom-theme-backup', 'app.asar.stock');
@@ -1200,7 +1322,11 @@ try {
             const brokenBuf = createSyntheticAsar(INS01_UNSTRIPPABLE_UTILS);
             fs.writeFileSync(fakeAsar, brokenBuf);
             r = spawnSync(psExe, [...psBase, '-Uninstall'], { encoding: 'utf8', env: winEnv });
-            assert.notEqual(r.status, 0, `install.ps1 -Uninstall must fail when strip fails without a same-version backup:\n${r.stdout}\n${r.stderr}`);
+            assert.notEqual(
+                r.status,
+                0,
+                `install.ps1 -Uninstall must fail when strip fails without a same-version backup:\n${r.stdout}\n${r.stderr}`
+            );
             assert.equal(sha256(fs.readFileSync(fakeAsar)), sha256(brokenBuf), 'app.asar must stay untouched');
             assert.ok(fs.existsSync(backup), 'backup must be kept when uninstall refuses');
         });
@@ -1219,7 +1345,13 @@ try {
             const fakeUserData = path.join(tmpDir, 'WinUserDataHeal');
             const engineDir = path.join(tmpDir, 'WinEngineHeal', 'engine');
             const log = path.join(fakeUserData, 'custom-theme-autoheal.log');
-            const winEnv = { ...process.env, AG_USER_DATA_DIR: fakeUserData, AG_ENGINE_DIR: engineDir, AG_AUTOHEAL_RETRY_DELAY: '0', AG_NO_NOTIFY: '1' };
+            const winEnv = {
+                ...process.env,
+                AG_USER_DATA_DIR: fakeUserData,
+                AG_ENGINE_DIR: engineDir,
+                AG_AUTOHEAL_RETRY_DELAY: '0',
+                AG_NO_NOTIFY: '1'
+            };
             const runPs = (args) => spawnSync(psExe, args, { encoding: 'utf8', env: winEnv });
             const winOutput = (res) => `${res.stdout}\n${res.stderr}`;
 
@@ -1239,7 +1371,11 @@ try {
             fs.writeFileSync(fakeAsar, anchorlessBuf);
             r = runPs([...psBase, '-AutoHeal']);
             assert.equal(r.status, 2, `install.ps1 -AutoHeal (anchor-less) must exit 2:\n${winOutput(r)}`);
-            assert.equal((winOutput(r).match(INSPECT_ATTEMPT_RE) || []).length, 3, `a missing anchor must be inspected 3 times:\n${winOutput(r)}`);
+            assert.equal(
+                (winOutput(r).match(INSPECT_ATTEMPT_RE) || []).length,
+                3,
+                `a missing anchor must be inspected 3 times:\n${winOutput(r)}`
+            );
             assert.equal(sha256(fs.readFileSync(fakeAsar)), sha256(anchorlessBuf));
 
             // Doctor keeps its exit code (2 for a missing anchor) and appends the auto-heal status and log tail.
@@ -1259,22 +1395,33 @@ try {
             const region = ps1Text.match(/#region AutoHealTaskTarget\r?\n([\s\S]*?)\r?\n#endregion AutoHealTaskTarget/);
             assert.ok(region, 'install.ps1 must keep the self-contained AutoHealTaskTarget region');
             const enginePs1 = 'C:\\Users\\Example User\\AppData\\Local\\antigravity-theme\\engine\\install.ps1';
-            const taskXml = (args) => [
-                '<?xml version="1.0" encoding="UTF-16"?>',
-                '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-                '  <Actions Context="Author">',
-                '    <Exec>',
-                '      <Command>powershell.exe</Command>',
-                `      <Arguments>${args}</Arguments>`,
-                '    </Exec>',
-                '  </Actions>',
-                '</Task>'
-            ].join('\r\n');
+            const taskXml = (args) =>
+                [
+                    '<?xml version="1.0" encoding="UTF-16"?>',
+                    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+                    '  <Actions Context="Author">',
+                    '    <Exec>',
+                    '      <Command>powershell.exe</Command>',
+                    `      <Arguments>${args}</Arguments>`,
+                    '    </Exec>',
+                    '  </Actions>',
+                    '</Task>'
+                ].join('\r\n');
             const cases = [
                 { xml: taskXml(`-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${enginePs1}" -AutoHeal`), expected: 'True' },
-                { xml: taskXml(`-NoProfile -File &quot;${enginePs1.toUpperCase()}&quot; -AutoHeal -AppPath &quot;C:\\Apps\\Antigravity&quot;`), expected: 'True' },
+                {
+                    xml: taskXml(
+                        `-NoProfile -File &quot;${enginePs1.toUpperCase()}&quot; -AutoHeal -AppPath &quot;C:\\Apps\\Antigravity&quot;`
+                    ),
+                    expected: 'True'
+                },
                 { xml: taskXml(`-NoProfile -File "${enginePs1.replace(/\\/g, '/')}" -AutoHeal`), expected: 'True' },
-                { xml: taskXml('-NoProfile -File "C:\\Users\\Example User\\Downloads\\antigravity-theme-v0.2.5-windows\\install.ps1" -AutoHeal'), expected: 'False' },
+                {
+                    xml: taskXml(
+                        '-NoProfile -File "C:\\Users\\Example User\\Downloads\\antigravity-theme-v0.2.5-windows\\install.ps1" -AutoHeal'
+                    ),
+                    expected: 'False'
+                },
                 { xml: taskXml(`-NoProfile -File "${enginePs1}.bak" -AutoHeal`), expected: 'False' },
                 { xml: taskXml('-NoProfile -Command "Write-Host hi"'), expected: 'False' },
                 { xml: 'ERROR: The system cannot find the file specified.', expected: 'False' },
@@ -1286,7 +1433,7 @@ try {
             fs.writeFileSync(
                 harness,
                 [
-                    '\uFEFF$ErrorActionPreference = \'Stop\'',
+                    "\uFEFF$ErrorActionPreference = 'Stop'",
                     region[1],
                     `$cases = Get-Content -LiteralPath '${casesPath}' -Raw -Encoding UTF8 | ConvertFrom-Json`,
                     'foreach ($c in $cases) { Write-Output ([string](Test-AutoHealTaskTargetsEngine -TaskXml ([string]$c.xml) -EngineScript ([string]$c.engine))) }',
@@ -1296,7 +1443,14 @@ try {
             );
             const h = spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', harness], { encoding: 'utf8' });
             assert.equal(h.status, 0, `task XML harness failed:\n${h.stdout}\n${h.stderr}`);
-            assert.deepEqual(h.stdout.trim().split(/\r?\n/).map((s) => s.trim()), cases.map((c) => c.expected), 'Test-AutoHealTaskTargetsEngine decisions');
+            assert.deepEqual(
+                h.stdout
+                    .trim()
+                    .split(/\r?\n/)
+                    .map((s) => s.trim()),
+                cases.map((c) => c.expected),
+                'Test-AutoHealTaskTargetsEngine decisions'
+            );
 
             r = runPs([...psBase, '-Uninstall']);
             assert.equal(r.status, 0, `install.ps1 -Uninstall failed:\n${winOutput(r)}`);
@@ -1317,7 +1471,16 @@ try {
             fs.writeFileSync(fakeAsar, stockBuf);
 
             const env = { ...process.env, AG_USER_DATA_DIR: userData, AG_ENGINE_DIR: engineDir, AG_AUTOHEAL_RETRY_DELAY: '0' };
-            const psBase = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1'), '-AppPath', fakeApp, '-NonInteractive'];
+            const psBase = [
+                '-NoProfile',
+                '-ExecutionPolicy',
+                'Bypass',
+                '-File',
+                path.join(ROOT, 'install.ps1'),
+                '-AppPath',
+                fakeApp,
+                '-NonInteractive'
+            ];
             assert.equal(spawnSync(psExe, psBase, { encoding: 'utf8', env }).status, 0);
 
             const logPath = path.join(userData, 'custom-theme-autoheal.log');
@@ -1404,7 +1567,10 @@ try {
             assert.ok(region, 'install.ps1 must define self-contained UpdatePermissionHelpers region');
             const checkIdx = ps1Text.indexOf('Test-DirectoryWritable');
             const dlIdx = ps1Text.indexOf("'download'");
-            assert.ok(checkIdx > -1 && dlIdx > -1 && checkIdx < dlIdx, 'install.ps1 must run pre-download write check before updater download');
+            assert.ok(
+                checkIdx > -1 && dlIdx > -1 && checkIdx < dlIdx,
+                'install.ps1 must run pre-download write check before updater download'
+            );
 
             const permBox = path.join(tmpDir, 'WinUpdatePerm');
             fs.mkdirSync(permBox, { recursive: true });
@@ -1434,7 +1600,10 @@ try {
             const appDir = path.join(probeDir, 'FakeApp');
             const resDir = path.join(appDir, 'resources');
             fs.mkdirSync(resDir, { recursive: true });
-            fs.writeFileSync(path.join(resDir, 'app.asar'), createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n'));
+            fs.writeFileSync(
+                path.join(resDir, 'app.asar'),
+                createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n')
+            );
 
             const silentCmd = path.join(probeDir, 'silent-node.cmd');
             fs.writeFileSync(silentCmd, '@echo off\r\nexit /b 0\r\n', 'utf8');
@@ -1504,7 +1673,10 @@ try {
             await new Promise((resolve, reject) => {
                 let out = '';
                 let err = '';
-                const timer = setTimeout(() => reject(new Error(`Timed out waiting for Windows lock on ${targetPath}: out=${out} err=${err}`)), 10000);
+                const timer = setTimeout(
+                    () => reject(new Error(`Timed out waiting for Windows lock on ${targetPath}: out=${out} err=${err}`)),
+                    10000
+                );
                 locker.stdout.on('data', (d) => {
                     out += d.toString('utf8');
                     if (out.includes('LOCKED')) {
@@ -1512,7 +1684,9 @@ try {
                         resolve();
                     }
                 });
-                locker.stderr.on('data', (d) => { err += d.toString('utf8'); });
+                locker.stderr.on('data', (d) => {
+                    err += d.toString('utf8');
+                });
                 locker.on('exit', (code) => {
                     clearTimeout(timer);
                     reject(new Error(`Lock helper exited early (${code}): out=${out} err=${err}`));
@@ -1523,269 +1697,363 @@ try {
             } finally {
                 await new Promise((resolve) => {
                     locker.once('close', resolve);
-                    try { locker.stdin.write('unlock\n'); locker.stdin.end(); } catch { locker.kill(); resolve(); }
-                    setTimeout(() => { try { locker.kill(); } catch {} resolve(); }, 3000);
+                    try {
+                        locker.stdin.write('unlock\n');
+                        locker.stdin.end();
+                    } catch {
+                        locker.kill();
+                        resolve();
+                    }
+                    setTimeout(() => {
+                        try {
+                            locker.kill();
+                        } catch {}
+                        resolve();
+                    }, 3000);
                 });
             }
         };
 
-        await testAsync('Windows install.ps1 writes stock backup atomically, backfills missing metadata, and reports "无需回滚" when locked (INS-05, WIN-02, INS-01)', async () => {
-            const psExe = resolveWindowsPowerShellExe(true);
-            const ps1Path = path.join(ROOT, 'install.ps1');
-            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+        await testAsync(
+            'Windows install.ps1 writes stock backup atomically, backfills missing metadata, and reports "无需回滚" when locked (INS-05, WIN-02, INS-01)',
+            async () => {
+                const psExe = resolveWindowsPowerShellExe(true);
+                const ps1Path = path.join(ROOT, 'install.ps1');
+                const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
 
-            const makeWinSandbox = (name, asarBuf) => {
-                const appDir = path.join(tmpDir, `${name}-App`);
+                const makeWinSandbox = (name, asarBuf) => {
+                    const appDir = path.join(tmpDir, `${name}-App`);
+                    const resDir = path.join(appDir, 'resources');
+                    const userData = path.join(tmpDir, `${name}-UserData`);
+                    fs.mkdirSync(resDir, { recursive: true });
+                    fs.mkdirSync(userData, { recursive: true });
+                    const asarPath = path.join(resDir, 'app.asar');
+                    fs.writeFileSync(asarPath, asarBuf);
+                    const backupPath = path.join(userData, 'custom-theme-backup', 'app.asar.stock');
+                    const env = { ...process.env, AG_USER_DATA_DIR: userData, AG_AUTOHEAL_RETRY_DELAY: '0' };
+                    const baseArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path, '-AppPath', appDir, '-NonInteractive'];
+                    return {
+                        appDir,
+                        resDir,
+                        asarPath,
+                        userData,
+                        backupPath,
+                        backupMeta: `${backupPath}.json`,
+                        run: () => spawnSync(psExe, baseArgs, { encoding: 'utf8', env }),
+                        runAsync: () =>
+                            new Promise((resolve, reject) => {
+                                const child = spawn(psExe, baseArgs, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+                                let stdout = '';
+                                let stderr = '';
+                                child.stdout.on('data', (d) => {
+                                    stdout += d.toString('utf8');
+                                });
+                                child.stderr.on('data', (d) => {
+                                    stderr += d.toString('utf8');
+                                });
+                                child.on('error', reject);
+                                child.on('close', (status) => resolve({ status, stdout, stderr }));
+                            })
+                    };
+                };
+
+                // 1) Metadata backfill for pre-0.2.6 CLEAN app.asar.stock missing app.asar.stock.json.
+                const sbMeta = makeWinSandbox('WinBackfill', stockBuf);
+                let r = sbMeta.run();
+                assert.equal(r.status, 0, `initial Windows install failed:\n${r.stdout}\n${r.stderr}`);
+                fs.rmSync(sbMeta.backupMeta);
+                r = sbMeta.run();
+                assert.equal(r.status, 0, `Windows backfill (PATCHED_V2) failed:\n${r.stdout}\n${r.stderr}`);
+                assertStockBackupMetadata(sbMeta.backupMeta, stockBuf, 'unknown');
+
+                fs.writeFileSync(sbMeta.asarPath, stockBuf);
+                fs.rmSync(sbMeta.backupMeta);
+                r = sbMeta.run();
+                assert.equal(r.status, 0, `Windows backfill (CLEAN same hash) failed:\n${r.stdout}\n${r.stderr}`);
+                assertStockBackupMetadata(sbMeta.backupMeta, stockBuf, 'unknown');
+
+                // 2) Locked app.asar cannot be replaced -> must NOT roll back untouched app.asar and must report "无需回滚".
+                const sbLock = makeWinSandbox('WinAsarLock', stockBuf);
+                r = sbLock.run();
+                assert.equal(r.status, 0, `initial Windows install for lock test failed:\n${r.stdout}\n${r.stderr}`);
+                const patchedSha = sha256(fs.readFileSync(sbLock.asarPath));
+                const cleanBackupSha = sha256(fs.readFileSync(sbLock.backupPath));
+                assert.notEqual(patchedSha, cleanBackupSha);
+
+                const lockRes = await withReadLock(sbLock.asarPath, () => sbLock.runAsync());
+                const lockOut = `${lockRes.stdout}\n${lockRes.stderr}`;
+                assert.notEqual(lockRes.status, 0, `install.ps1 must fail when app.asar is locked:\n${lockOut}`);
+                assert.match(
+                    lockOut,
+                    /(无需回滚|no rollback needed)/i,
+                    `locked app.asar failure must report no rollback needed:\n${lockOut}`
+                );
+                assert.equal(
+                    sha256(fs.readFileSync(sbLock.asarPath)),
+                    patchedSha,
+                    'locked app.asar must remain untouched (not overwritten by backup)'
+                );
+                assert.ok(!fs.readdirSync(sbLock.resDir).some((n) => n.includes('.tmp')), 'failed replace must clean up temp files');
+
+                // 3) Locked app.asar.stock backup write failure leaves existing backup untouched with no leftover .tmp files.
+                const updatedBuf = createSyntheticAsar(`${INS01_STOCK_UTILS}// host 2.38.0\n`);
+                const sbBakLock = makeWinSandbox('WinBackupLock', updatedBuf);
+                fs.mkdirSync(path.dirname(sbBakLock.backupPath), { recursive: true });
+                fs.writeFileSync(sbBakLock.backupPath, stockBuf);
+                const prevBakSha = sha256(stockBuf);
+
+                const bakRes = await withReadLock(sbBakLock.backupPath, () => sbBakLock.runAsync());
+                const bakOut = `${bakRes.stdout}\n${bakRes.stderr}`;
+                assert.notEqual(bakRes.status, 0, `install.ps1 must fail when app.asar.stock is locked:\n${bakOut}`);
+                assert.equal(
+                    sha256(fs.readFileSync(sbBakLock.backupPath)),
+                    prevBakSha,
+                    'existing app.asar.stock must stay untouched when backup write fails'
+                );
+                assert.ok(
+                    !fs.readdirSync(path.dirname(sbBakLock.backupPath)).some((n) => n.includes('.tmp')),
+                    'failed backup must clean up temp files'
+                );
+            }
+        );
+
+        await testAsync(
+            'Windows Task 40: Format-CmdArg empty arg, UseOemEncoding, StrictMode (ps5/ps7), uninstall task-before-dir order under lock, and honest rollback failure reporting',
+            async () => {
+                const psExe = resolveWindowsPowerShellExe(true);
+                const ps1Path = path.join(ROOT, 'install.ps1');
+                const ps1Text = fs.readFileSync(ps1Path, 'utf8');
+                const probeRegion = ps1Text.match(/#region RuntimeProbeHelpers\r?\n([\s\S]*?)\r?\n#endregion RuntimeProbeHelpers/);
+                assert.ok(probeRegion, 'install.ps1 must keep RuntimeProbeHelpers region');
+                const uninstRegion = ps1Text.match(/#region UninstallCleanup\r?\n([\s\S]*?)\r?\n#endregion UninstallCleanup/);
+                assert.ok(uninstRegion, 'install.ps1 must keep UninstallCleanup region');
+
+                const engines = [psExe];
+                const pwshCheck = spawnSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], {
+                    encoding: 'utf8'
+                });
+                if (pwshCheck.status === 0) engines.push('pwsh');
+
+                for (const exe of engines) {
+                    const unitPs1 = path.join(tmpDir, `t40-unit-${engines.indexOf(exe)}.ps1`);
+                    fs.writeFileSync(
+                        unitPs1,
+                        [
+                            '$ErrorActionPreference = "Stop"',
+                            'Set-StrictMode -Version Latest',
+                            probeRegion[1],
+                            'if ((Format-CmdArg "") -cne \'""\') { throw ("Expected empty arg to quote as empty quotes, got: [" + (Format-CmdArg "") + "]") }',
+                            'if ((Format-CmdArg "a b") -cne \'"a b"\') { throw "Unexpected space quoting" }',
+                            'if ((Format-CmdArg "plain") -cne "plain") { throw "Unexpected plain quoting" }',
+                            `$oemRes = Invoke-ProcessCaptured -FilePath '${process.execPath.replace(/'/g, "''")}' -Arguments @('-e', 'console.log("OEM_OK")') -UseOemEncoding`,
+                            'if ($oemRes.ExitCode -ne 0 -or $oemRes.Stdout -cne "OEM_OK") { throw "Invoke-ProcessCaptured -UseOemEncoding failed" }',
+                            '$script:UninstallOrder = @()',
+                            'function Remove-ScheduledTaskIfExists([string]$TaskName) { $script:UninstallOrder += ("task:" + $TaskName); return $true }',
+                            'function Remove-EngineDir { $script:UninstallOrder += "engine"; return $true }',
+                            'function Get-Msg { param([string]$Key, [Parameter(ValueFromRemainingArguments = $true)][object[]]$Values) return ($Key + ":" + (@($Values) -join "|")) }',
+                            'function Ok([string]$m) { $script:UninstallOrder += ("ok:" + $m) }',
+                            'function Warn([string]$m) { $script:UninstallOrder += ("warn:" + $m) }',
+                            '$IsSandbox = $false',
+                            '$EngineOpsAllowed = $true',
+                            '$AutoHealTaskName = "T1"; $AutoHealPeriodicTask = "T2"; $LegacyAutoHealTask = "T3"',
+                            uninstRegion[1],
+                            '$lockedDir = Join-Path $env:TEMP ("t40-locked-" + [guid]::NewGuid().ToString("N"))',
+                            'New-Item -ItemType Directory -Path $lockedDir -Force | Out-Null',
+                            '$lockedFile = Join-Path $lockedDir "locked.js"',
+                            '[System.IO.File]::WriteAllText($lockedFile, "x")',
+                            '$stream = [System.IO.File]::Open($lockedFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)',
+                            'try {',
+                            '    Invoke-UninstallCleanup -LegacyAppDir (Join-Path $lockedDir "missing") -UserThemeDirs @($lockedDir) -AutoHealEngineDir $lockedDir',
+                            '} finally {',
+                            '    $stream.Dispose()',
+                            '    Remove-Item -LiteralPath $lockedDir -Recurse -Force -ErrorAction SilentlyContinue',
+                            '}',
+                            '$firstTaskIdx = $script:UninstallOrder.IndexOf("task:T1")',
+                            '$engineIdx = $script:UninstallOrder.IndexOf("engine")',
+                            '$warnIdx = ($script:UninstallOrder | ForEach-Object -Begin { $i = 0 } -Process { if ($_ -like "warn:warn_delete_dir_failed*") { $i }; $i++ } | Select-Object -First 1)',
+                            'if ($firstTaskIdx -lt 0 -or $engineIdx -le $firstTaskIdx -or $null -eq $warnIdx -or $warnIdx -le $engineIdx) {',
+                            '    throw ("Unexpected uninstall cleanup order: " + ($script:UninstallOrder -join ", "))',
+                            '}',
+                            'Write-Output "TASK40_UNIT_OK"'
+                        ].join('\r\n'),
+                        'utf8'
+                    );
+                    const ur = spawnSync(exe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', unitPs1], { encoding: 'utf8' });
+                    assert.equal(ur.status, 0, `Task 40 unit harness failed under ${exe}:\n${ur.stdout}\n${ur.stderr}`);
+                    assert.ok(ur.stdout.includes('TASK40_UNIT_OK'));
+                }
+
+                // Real-script locked custom-theme dir during -Uninstall: must warn and still remove EngineDir cleanly.
+                const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+                const sbDir = path.join(tmpDir, 'WinT40UninstallLock');
+                const appDir = path.join(sbDir, 'App');
                 const resDir = path.join(appDir, 'resources');
-                const userData = path.join(tmpDir, `${name}-UserData`);
+                const userData = path.join(sbDir, 'UserData');
+                const engineDir = path.join(sbDir, 'Engine');
                 fs.mkdirSync(resDir, { recursive: true });
                 fs.mkdirSync(userData, { recursive: true });
-                const asarPath = path.join(resDir, 'app.asar');
-                fs.writeFileSync(asarPath, asarBuf);
-                const backupPath = path.join(userData, 'custom-theme-backup', 'app.asar.stock');
-                const env = { ...process.env, AG_USER_DATA_DIR: userData, AG_AUTOHEAL_RETRY_DELAY: '0' };
+                fs.writeFileSync(path.join(resDir, 'app.asar'), stockBuf);
+                const sbEnv = { ...process.env, AG_USER_DATA_DIR: userData, AG_ENGINE_DIR: engineDir, AGT_LANG: 'en' };
                 const baseArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path, '-AppPath', appDir, '-NonInteractive'];
-                return {
-                    appDir,
-                    resDir,
-                    asarPath,
-                    userData,
-                    backupPath,
-                    backupMeta: `${backupPath}.json`,
-                    run: () => spawnSync(psExe, baseArgs, { encoding: 'utf8', env }),
-                    runAsync: () => new Promise((resolve, reject) => {
-                        const child = spawn(psExe, baseArgs, { env, stdio: ['ignore', 'pipe', 'pipe'] });
-                        let stdout = '';
-                        let stderr = '';
-                        child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
-                        child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
-                        child.on('error', reject);
-                        child.on('close', (status) => resolve({ status, stdout, stderr }));
-                    })
-                };
-            };
 
-            // 1) Metadata backfill for pre-0.2.6 CLEAN app.asar.stock missing app.asar.stock.json.
-            const sbMeta = makeWinSandbox('WinBackfill', stockBuf);
-            let r = sbMeta.run();
-            assert.equal(r.status, 0, `initial Windows install failed:\n${r.stdout}\n${r.stderr}`);
-            fs.rmSync(sbMeta.backupMeta);
-            r = sbMeta.run();
-            assert.equal(r.status, 0, `Windows backfill (PATCHED_V2) failed:\n${r.stdout}\n${r.stderr}`);
-            assertStockBackupMetadata(sbMeta.backupMeta, stockBuf, 'unknown');
+                let r = spawnSync(psExe, baseArgs, { encoding: 'utf8', env: sbEnv });
+                assert.equal(r.status, 0, `Task 40 initial install failed:\n${r.stdout}\n${r.stderr}`);
+                assert.ok(fs.existsSync(engineDir), 'engine dir must exist after install');
 
-            fs.writeFileSync(sbMeta.asarPath, stockBuf);
-            fs.rmSync(sbMeta.backupMeta);
-            r = sbMeta.run();
-            assert.equal(r.status, 0, `Windows backfill (CLEAN same hash) failed:\n${r.stdout}\n${r.stderr}`);
-            assertStockBackupMetadata(sbMeta.backupMeta, stockBuf, 'unknown');
+                const lockedPayload = path.join(userData, 'custom-theme', 'current.js');
+                const uninstRes = await withReadLock(
+                    lockedPayload,
+                    () =>
+                        new Promise((resolve) => {
+                            const child = spawn(psExe, [...baseArgs, '-Uninstall'], { env: sbEnv });
+                            let out = '';
+                            let err = '';
+                            child.stdout.on('data', (d) => {
+                                out += d;
+                            });
+                            child.stderr.on('data', (d) => {
+                                err += d;
+                            });
+                            child.on('close', (status) => resolve({ status, stdout: out, stderr: err }));
+                        })
+                );
+                assert.equal(
+                    uninstRes.status,
+                    0,
+                    `Task 40 locked -Uninstall must warn cleanly instead of aborting:\n${uninstRes.stdout}\n${uninstRes.stderr}`
+                );
+                assert.ok(!fs.existsSync(engineDir), 'EngineDir must be removed even when custom-theme contains a locked file');
 
-            // 2) Locked app.asar cannot be replaced -> must NOT roll back untouched app.asar and must report "无需回滚".
-            const sbLock = makeWinSandbox('WinAsarLock', stockBuf);
-            r = sbLock.run();
-            assert.equal(r.status, 0, `initial Windows install for lock test failed:\n${r.stdout}\n${r.stderr}`);
-            const patchedSha = sha256(fs.readFileSync(sbLock.asarPath));
-            const cleanBackupSha = sha256(fs.readFileSync(sbLock.backupPath));
-            assert.notEqual(patchedSha, cleanBackupSha);
-
-            const lockRes = await withReadLock(sbLock.asarPath, () => sbLock.runAsync());
-            const lockOut = `${lockRes.stdout}\n${lockRes.stderr}`;
-            assert.notEqual(lockRes.status, 0, `install.ps1 must fail when app.asar is locked:\n${lockOut}`);
-            assert.match(lockOut, /(无需回滚|no rollback needed)/i, `locked app.asar failure must report no rollback needed:\n${lockOut}`);
-            assert.equal(sha256(fs.readFileSync(sbLock.asarPath)), patchedSha, 'locked app.asar must remain untouched (not overwritten by backup)');
-            assert.ok(!fs.readdirSync(sbLock.resDir).some((n) => n.includes('.tmp')), 'failed replace must clean up temp files');
-
-            // 3) Locked app.asar.stock backup write failure leaves existing backup untouched with no leftover .tmp files.
-            const updatedBuf = createSyntheticAsar(`${INS01_STOCK_UTILS}// host 2.38.0\n`);
-            const sbBakLock = makeWinSandbox('WinBackupLock', updatedBuf);
-            fs.mkdirSync(path.dirname(sbBakLock.backupPath), { recursive: true });
-            fs.writeFileSync(sbBakLock.backupPath, stockBuf);
-            const prevBakSha = sha256(stockBuf);
-
-            const bakRes = await withReadLock(sbBakLock.backupPath, () => sbBakLock.runAsync());
-            const bakOut = `${bakRes.stdout}\n${bakRes.stderr}`;
-            assert.notEqual(bakRes.status, 0, `install.ps1 must fail when app.asar.stock is locked:\n${bakOut}`);
-            assert.equal(sha256(fs.readFileSync(sbBakLock.backupPath)), prevBakSha, 'existing app.asar.stock must stay untouched when backup write fails');
-            assert.ok(!fs.readdirSync(path.dirname(sbBakLock.backupPath)).some((n) => n.includes('.tmp')), 'failed backup must clean up temp files');
-        });
-
-        await testAsync('Windows Task 40: Format-CmdArg empty arg, UseOemEncoding, StrictMode (ps5/ps7), uninstall task-before-dir order under lock, and honest rollback failure reporting', async () => {
-            const psExe = resolveWindowsPowerShellExe(true);
-            const ps1Path = path.join(ROOT, 'install.ps1');
-            const ps1Text = fs.readFileSync(ps1Path, 'utf8');
-            const probeRegion = ps1Text.match(/#region RuntimeProbeHelpers\r?\n([\s\S]*?)\r?\n#endregion RuntimeProbeHelpers/);
-            assert.ok(probeRegion, 'install.ps1 must keep RuntimeProbeHelpers region');
-            const uninstRegion = ps1Text.match(/#region UninstallCleanup\r?\n([\s\S]*?)\r?\n#endregion UninstallCleanup/);
-            assert.ok(uninstRegion, 'install.ps1 must keep UninstallCleanup region');
-
-            const engines = [psExe];
-            const pwshCheck = spawnSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], { encoding: 'utf8' });
-            if (pwshCheck.status === 0) engines.push('pwsh');
-
-            for (const exe of engines) {
-                const unitPs1 = path.join(tmpDir, `t40-unit-${engines.indexOf(exe)}.ps1`);
+                // Real-script final-verify rollback failure reporting (live verify-patched fails while read-only target blocks restore).
+                const pkgCopy = path.join(tmpDir, 'WinT40RollbackPkg');
+                fs.mkdirSync(path.join(pkgCopy, 'core'), { recursive: true });
+                fs.mkdirSync(path.join(pkgCopy, 'dist', 'runtime'), { recursive: true });
+                fs.copyFileSync(ps1Path, path.join(pkgCopy, 'install.ps1'));
+                fs.copyFileSync(path.join(ROOT, 'manifest.json'), path.join(pkgCopy, 'manifest.json'));
+                fs.copyFileSync(path.join(ROOT, 'core', 'hook-body.js'), path.join(pkgCopy, 'core', 'hook-body.js'));
+                fs.copyFileSync(path.join(ROOT, 'core', 'updater.js'), path.join(pkgCopy, 'core', 'updater.js'));
+                fs.copyFileSync(path.join(ROOT, 'core', 'package.json'), path.join(pkgCopy, 'core', 'package.json'));
+                fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.css'), path.join(pkgCopy, 'dist', 'runtime', 'current.css'));
+                fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.js'), path.join(pkgCopy, 'dist', 'runtime', 'current.js'));
                 fs.writeFileSync(
-                    unitPs1,
+                    path.join(pkgCopy, 'core', 'asar-patcher.js'),
                     [
-                        '$ErrorActionPreference = "Stop"',
-                        'Set-StrictMode -Version Latest',
-                        probeRegion[1],
-                        'if ((Format-CmdArg "") -cne \'""\') { throw ("Expected empty arg to quote as empty quotes, got: [" + (Format-CmdArg "") + "]") }',
-                        'if ((Format-CmdArg "a b") -cne \'"a b"\') { throw "Unexpected space quoting" }',
-                        'if ((Format-CmdArg "plain") -cne "plain") { throw "Unexpected plain quoting" }',
-                        `$oemRes = Invoke-ProcessCaptured -FilePath '${process.execPath.replace(/'/g, "''")}' -Arguments @('-e', 'console.log("OEM_OK")') -UseOemEncoding`,
-                        'if ($oemRes.ExitCode -ne 0 -or $oemRes.Stdout -cne "OEM_OK") { throw "Invoke-ProcessCaptured -UseOemEncoding failed" }',
-                        '$script:UninstallOrder = @()',
-                        'function Remove-ScheduledTaskIfExists([string]$TaskName) { $script:UninstallOrder += ("task:" + $TaskName); return $true }',
-                        'function Remove-EngineDir { $script:UninstallOrder += "engine"; return $true }',
-                        'function Get-Msg { param([string]$Key, [Parameter(ValueFromRemainingArguments = $true)][object[]]$Values) return ($Key + ":" + (@($Values) -join "|")) }',
-                        'function Ok([string]$m) { $script:UninstallOrder += ("ok:" + $m) }',
-                        'function Warn([string]$m) { $script:UninstallOrder += ("warn:" + $m) }',
-                        '$IsSandbox = $false',
-                        '$EngineOpsAllowed = $true',
-                        '$AutoHealTaskName = "T1"; $AutoHealPeriodicTask = "T2"; $LegacyAutoHealTask = "T3"',
-                        uninstRegion[1],
-                        '$lockedDir = Join-Path $env:TEMP ("t40-locked-" + [guid]::NewGuid().ToString("N"))',
-                        'New-Item -ItemType Directory -Path $lockedDir -Force | Out-Null',
-                        '$lockedFile = Join-Path $lockedDir "locked.js"',
-                        '[System.IO.File]::WriteAllText($lockedFile, "x")',
-                        '$stream = [System.IO.File]::Open($lockedFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)',
-                        'try {',
-                        '    Invoke-UninstallCleanup -LegacyAppDir (Join-Path $lockedDir "missing") -UserThemeDirs @($lockedDir) -AutoHealEngineDir $lockedDir',
-                        '} finally {',
-                        '    $stream.Dispose()',
-                        '    Remove-Item -LiteralPath $lockedDir -Recurse -Force -ErrorAction SilentlyContinue',
+                        '"use strict";',
+                        'const fs = require("node:fs");',
+                        'const { spawnSync } = require("node:child_process");',
+                        'const action = process.argv[2];',
+                        'const target = process.argv[3] || "";',
+                        'if (action === "verify-patched" && !target.includes(".tmp.")) {',
+                        '    const req = process.env.AG_LOCK_REQ_FILE;',
+                        '    const ready = process.env.AG_LOCK_READY_FILE;',
+                        '    if (req && ready) {',
+                        '        fs.writeFileSync(req, "1");',
+                        '        const deadline = Date.now() + 10000;',
+                        '        while (!fs.existsSync(ready) && Date.now() < deadline) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); }',
+                        '        if (!fs.existsSync(ready)) { console.error("LOCK_HELPER_FAILED"); }',
+                        '    }',
+                        '    console.error("SYNTHETIC_FINAL_VERIFY_FAIL");',
+                        '    process.exit(1);',
                         '}',
-                        '$firstTaskIdx = $script:UninstallOrder.IndexOf("task:T1")',
-                        '$engineIdx = $script:UninstallOrder.IndexOf("engine")',
-                        '$warnIdx = ($script:UninstallOrder | ForEach-Object -Begin { $i = 0 } -Process { if ($_ -like "warn:warn_delete_dir_failed*") { $i }; $i++ } | Select-Object -First 1)',
-                        'if ($firstTaskIdx -lt 0 -or $engineIdx -le $firstTaskIdx -or $null -eq $warnIdx -or $warnIdx -le $engineIdx) {',
-                        '    throw ("Unexpected uninstall cleanup order: " + ($script:UninstallOrder -join ", "))',
-                        '}',
-                        'Write-Output "TASK40_UNIT_OK"'
-                    ].join('\r\n'),
+                        `const res = spawnSync(process.execPath, [${JSON.stringify(path.join(ROOT, 'core', 'asar-patcher.js'))}, ...process.argv.slice(2)], { stdio: "inherit", env: process.env });`,
+                        'process.exit(res.status ?? 1);'
+                    ].join('\n'),
                     'utf8'
                 );
-                const ur = spawnSync(exe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', unitPs1], { encoding: 'utf8' });
-                assert.equal(ur.status, 0, `Task 40 unit harness failed under ${exe}:\n${ur.stdout}\n${ur.stderr}`);
-                assert.ok(ur.stdout.includes('TASK40_UNIT_OK'));
-            }
-
-            // Real-script locked custom-theme dir during -Uninstall: must warn and still remove EngineDir cleanly.
-            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
-            const sbDir = path.join(tmpDir, 'WinT40UninstallLock');
-            const appDir = path.join(sbDir, 'App');
-            const resDir = path.join(appDir, 'resources');
-            const userData = path.join(sbDir, 'UserData');
-            const engineDir = path.join(sbDir, 'Engine');
-            fs.mkdirSync(resDir, { recursive: true });
-            fs.mkdirSync(userData, { recursive: true });
-            fs.writeFileSync(path.join(resDir, 'app.asar'), stockBuf);
-            const sbEnv = { ...process.env, AG_USER_DATA_DIR: userData, AG_ENGINE_DIR: engineDir, AGT_LANG: 'en' };
-            const baseArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path, '-AppPath', appDir, '-NonInteractive'];
-
-            let r = spawnSync(psExe, baseArgs, { encoding: 'utf8', env: sbEnv });
-            assert.equal(r.status, 0, `Task 40 initial install failed:\n${r.stdout}\n${r.stderr}`);
-            assert.ok(fs.existsSync(engineDir), 'engine dir must exist after install');
-
-            const lockedPayload = path.join(userData, 'custom-theme', 'current.js');
-            const uninstRes = await withReadLock(lockedPayload, () => new Promise((resolve) => {
-                const child = spawn(psExe, [...baseArgs, '-Uninstall'], { env: sbEnv });
-                let out = '';
-                let err = '';
-                child.stdout.on('data', (d) => { out += d; });
-                child.stderr.on('data', (d) => { err += d; });
-                child.on('close', (status) => resolve({ status, stdout: out, stderr: err }));
-            }));
-            assert.equal(uninstRes.status, 0, `Task 40 locked -Uninstall must warn cleanly instead of aborting:\n${uninstRes.stdout}\n${uninstRes.stderr}`);
-            assert.ok(!fs.existsSync(engineDir), 'EngineDir must be removed even when custom-theme contains a locked file');
-
-            // Real-script final-verify rollback failure reporting (live verify-patched fails while read-only target blocks restore).
-            const pkgCopy = path.join(tmpDir, 'WinT40RollbackPkg');
-            fs.mkdirSync(path.join(pkgCopy, 'core'), { recursive: true });
-            fs.mkdirSync(path.join(pkgCopy, 'dist', 'runtime'), { recursive: true });
-            fs.copyFileSync(ps1Path, path.join(pkgCopy, 'install.ps1'));
-            fs.copyFileSync(path.join(ROOT, 'manifest.json'), path.join(pkgCopy, 'manifest.json'));
-            fs.copyFileSync(path.join(ROOT, 'core', 'hook-body.js'), path.join(pkgCopy, 'core', 'hook-body.js'));
-            fs.copyFileSync(path.join(ROOT, 'core', 'updater.js'), path.join(pkgCopy, 'core', 'updater.js'));
-            fs.copyFileSync(path.join(ROOT, 'core', 'package.json'), path.join(pkgCopy, 'core', 'package.json'));
-            fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.css'), path.join(pkgCopy, 'dist', 'runtime', 'current.css'));
-            fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.js'), path.join(pkgCopy, 'dist', 'runtime', 'current.js'));
-            fs.writeFileSync(
-                path.join(pkgCopy, 'core', 'asar-patcher.js'),
-                [
-                    '"use strict";',
-                    'const fs = require("node:fs");',
-                    'const { spawnSync } = require("node:child_process");',
-                    'const action = process.argv[2];',
-                    'const target = process.argv[3] || "";',
-                    'if (action === "verify-patched" && !target.includes(".tmp.")) {',
-                    '    const req = process.env.AG_LOCK_REQ_FILE;',
-                    '    const ready = process.env.AG_LOCK_READY_FILE;',
-                    '    if (req && ready) {',
-                    '        fs.writeFileSync(req, "1");',
-                    '        const deadline = Date.now() + 10000;',
-                    '        while (!fs.existsSync(ready) && Date.now() < deadline) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); }',
-                    '        if (!fs.existsSync(ready)) { console.error("LOCK_HELPER_FAILED"); }',
-                    '    }',
-                    '    console.error("SYNTHETIC_FINAL_VERIFY_FAIL");',
-                    '    process.exit(1);',
-                    '}',
-                    `const res = spawnSync(process.execPath, [${JSON.stringify(path.join(ROOT, 'core', 'asar-patcher.js'))}, ...process.argv.slice(2)], { stdio: "inherit", env: process.env });`,
-                    'process.exit(res.status ?? 1);'
-                ].join('\n'),
-                'utf8'
-            );
-            for (const [idx, exe] of engines.entries()) {
-                const rbApp = path.join(tmpDir, `WinT40RollbackApp-${idx}`);
-                const rbRes = path.join(rbApp, 'resources');
-                const rbUser = path.join(tmpDir, `WinT40RollbackUser-${idx}`);
-                const rbAsar = path.join(rbRes, 'app.asar');
-                fs.mkdirSync(rbRes, { recursive: true });
-                fs.mkdirSync(rbUser, { recursive: true });
-                fs.writeFileSync(rbAsar, stockBuf);
-                const reqFile = path.join(tmpDir, `rb-req-${idx}.flag`);
-                const readyFile = path.join(tmpDir, `rb-ready-${idx}.flag`);
-                const lockScript = "while (-not (Test-Path -LiteralPath $env:AGT_REQ)) { Start-Sleep -Milliseconds 25 }; $s = [System.IO.File]::Open($env:AGT_TARGET, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read); try { [System.IO.File]::WriteAllText($env:AGT_READY, 'OK'); [void][Console]::In.ReadLine() } finally { $s.Dispose() }";
-                const locker = spawn(psExe, ['-NoProfile', '-Command', lockScript], {
-                    env: { ...process.env, AGT_TARGET: rbAsar, AGT_REQ: reqFile, AGT_READY: readyFile },
-                    stdio: ['pipe', 'pipe', 'pipe']
-                });
-                let lockerErr = '';
-                locker.stderr.on('data', (d) => { lockerErr += d.toString('utf8'); });
-                try {
-                    const rbEnv = {
-                        ...process.env,
-                        AG_USER_DATA_DIR: rbUser,
-                        AG_LOCK_REQ_FILE: reqFile,
-                        AG_LOCK_READY_FILE: readyFile,
-                        AGT_LANG: 'en'
-                    };
-                    const rbRun = await new Promise((resolve, reject) => {
-                        const child = spawn(exe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(pkgCopy, 'install.ps1'), '-AppPath', rbApp, '-NonInteractive'], { env: rbEnv, stdio: ['ignore', 'pipe', 'pipe'] });
-                        let stdout = '';
-                        let stderr = '';
-                        child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
-                        child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
-                        child.on('error', reject);
-                        child.on('close', (status) => resolve({ status, stdout, stderr }));
+                for (const [idx, exe] of engines.entries()) {
+                    const rbApp = path.join(tmpDir, `WinT40RollbackApp-${idx}`);
+                    const rbRes = path.join(rbApp, 'resources');
+                    const rbUser = path.join(tmpDir, `WinT40RollbackUser-${idx}`);
+                    const rbAsar = path.join(rbRes, 'app.asar');
+                    fs.mkdirSync(rbRes, { recursive: true });
+                    fs.mkdirSync(rbUser, { recursive: true });
+                    fs.writeFileSync(rbAsar, stockBuf);
+                    const reqFile = path.join(tmpDir, `rb-req-${idx}.flag`);
+                    const readyFile = path.join(tmpDir, `rb-ready-${idx}.flag`);
+                    const lockScript =
+                        "while (-not (Test-Path -LiteralPath $env:AGT_REQ)) { Start-Sleep -Milliseconds 25 }; $s = [System.IO.File]::Open($env:AGT_TARGET, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read); try { [System.IO.File]::WriteAllText($env:AGT_READY, 'OK'); [void][Console]::In.ReadLine() } finally { $s.Dispose() }";
+                    const locker = spawn(psExe, ['-NoProfile', '-Command', lockScript], {
+                        env: { ...process.env, AGT_TARGET: rbAsar, AGT_REQ: reqFile, AGT_READY: readyFile },
+                        stdio: ['pipe', 'pipe', 'pipe']
                     });
-                    const rbOut = `${rbRun.stdout}\n${rbRun.stderr}`;
-                    assert.notEqual(rbRun.status, 0, `final verify failure must exit non-zero under ${exe}`);
-                    assert.doesNotMatch(rbOut, /LOCK_HELPER_FAILED/, `lock helper failed under ${exe} (${lockerErr}):\n${rbOut}`);
-                    assert.doesNotMatch(rbOut, /rolled back to stock backup/i, `must not claim rollback succeeded when backup restore fails under ${exe}:\n${rbOut}`);
-                    assert.match(rbOut, /auto-rollback failed/i, `must explicitly report auto-rollback failure under ${exe}:\n${rbOut}`);
-                } finally {
-                    await new Promise((resolve) => {
-                        locker.once('close', resolve);
-                        try { locker.stdin.write('unlock\n'); locker.stdin.end(); } catch { locker.kill(); resolve(); }
-                        setTimeout(() => { try { locker.kill(); } catch {} resolve(); }, 3000);
+                    let lockerErr = '';
+                    locker.stderr.on('data', (d) => {
+                        lockerErr += d.toString('utf8');
                     });
-                    try { fs.rmSync(reqFile, { force: true }); } catch {}
-                    try { fs.rmSync(readyFile, { force: true }); } catch {}
+                    try {
+                        const rbEnv = {
+                            ...process.env,
+                            AG_USER_DATA_DIR: rbUser,
+                            AG_LOCK_REQ_FILE: reqFile,
+                            AG_LOCK_READY_FILE: readyFile,
+                            AGT_LANG: 'en'
+                        };
+                        const rbRun = await new Promise((resolve, reject) => {
+                            const child = spawn(
+                                exe,
+                                [
+                                    '-NoProfile',
+                                    '-ExecutionPolicy',
+                                    'Bypass',
+                                    '-File',
+                                    path.join(pkgCopy, 'install.ps1'),
+                                    '-AppPath',
+                                    rbApp,
+                                    '-NonInteractive'
+                                ],
+                                { env: rbEnv, stdio: ['ignore', 'pipe', 'pipe'] }
+                            );
+                            let stdout = '';
+                            let stderr = '';
+                            child.stdout.on('data', (d) => {
+                                stdout += d.toString('utf8');
+                            });
+                            child.stderr.on('data', (d) => {
+                                stderr += d.toString('utf8');
+                            });
+                            child.on('error', reject);
+                            child.on('close', (status) => resolve({ status, stdout, stderr }));
+                        });
+                        const rbOut = `${rbRun.stdout}\n${rbRun.stderr}`;
+                        assert.notEqual(rbRun.status, 0, `final verify failure must exit non-zero under ${exe}`);
+                        assert.doesNotMatch(rbOut, /LOCK_HELPER_FAILED/, `lock helper failed under ${exe} (${lockerErr}):\n${rbOut}`);
+                        assert.doesNotMatch(
+                            rbOut,
+                            /rolled back to stock backup/i,
+                            `must not claim rollback succeeded when backup restore fails under ${exe}:\n${rbOut}`
+                        );
+                        assert.match(
+                            rbOut,
+                            /auto-rollback failed/i,
+                            `must explicitly report auto-rollback failure under ${exe}:\n${rbOut}`
+                        );
+                    } finally {
+                        await new Promise((resolve) => {
+                            locker.once('close', resolve);
+                            try {
+                                locker.stdin.write('unlock\n');
+                                locker.stdin.end();
+                            } catch {
+                                locker.kill();
+                                resolve();
+                            }
+                            setTimeout(() => {
+                                try {
+                                    locker.kill();
+                                } catch {}
+                                resolve();
+                            }, 3000);
+                        });
+                        try {
+                            fs.rmSync(reqFile, { force: true });
+                        } catch {}
+                        try {
+                            fs.rmSync(readyFile, { force: true });
+                        } catch {}
+                    }
                 }
             }
-        });
+        );
     }
 
     if (process.platform === 'darwin' || process.platform === 'linux') {
@@ -1815,7 +2083,10 @@ try {
             fs.mkdirSync(fakeHome, { recursive: true });
             fs.mkdirSync(badNodeDir, { recursive: true });
             fs.mkdirSync(realNodeDir, { recursive: true });
-            fs.writeFileSync(path.join(fakeRes, 'app.asar'), createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n'));
+            fs.writeFileSync(
+                path.join(fakeRes, 'app.asar'),
+                createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n')
+            );
 
             // Fake Antigravity binary ignores ELECTRON_RUN_AS_NODE and sleeps 60s
             const sleepBin = path.join(fakeMac, 'Antigravity');
@@ -1835,11 +2106,11 @@ try {
             };
 
             const t0 = Date.now();
-            const docRes = spawnSync(
-                'bash',
-                [path.join(ROOT, 'install.sh'), '--doctor', '--app-path', fakeApp, '--non-interactive'],
-                { encoding: 'utf8', env: probeEnv, timeout: 15000 }
-            );
+            const docRes = spawnSync('bash', [path.join(ROOT, 'install.sh'), '--doctor', '--app-path', fakeApp, '--non-interactive'], {
+                encoding: 'utf8',
+                env: probeEnv,
+                timeout: 15000
+            });
             const elapsedMs = Date.now() - t0;
             assert.equal(docRes.status, 0, `doctor failed:\n${docRes.stdout}\n${docRes.stderr}`);
             assert.ok(elapsedMs < 8000, `probe must time out quickly instead of sleeping 60s (took ${elapsedMs}ms)`);
@@ -1936,17 +2207,17 @@ try {
                 `#!/bin/sh\nif [ "\${1:-}" != "-e" ] || [ "\${2:-}" != "process.stdout.write('AGT_NODE_OK')" ]; then printf '%s\\n' "$*" >> "${countFile}"; fi\nexec "${process.execPath}" "$@"\n`,
                 { mode: 0o755 }
             );
-            const updRes = spawnSync(
-                'bash',
-                [path.join(updPkg, 'install.sh'), '--update', '--app-path', fakeApp, '--non-interactive'],
-                {
-                    encoding: 'utf8',
-                    env: { ...probeEnv, PATH: `${countDir}:/usr/bin:/bin` }
-                }
-            );
+            const updRes = spawnSync('bash', [path.join(updPkg, 'install.sh'), '--update', '--app-path', fakeApp, '--non-interactive'], {
+                encoding: 'utf8',
+                env: { ...probeEnv, PATH: `${countDir}:/usr/bin:/bin` }
+            });
             assert.equal(updRes.status, 0, `install.sh --update failed:\n${updRes.stdout}\n${updRes.stderr}`);
             const nodeCalls = fs.readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean);
-            assert.equal(nodeCalls.length, 4, `expected exactly 4 runtime calls (check, download, inspect, apply), got ${nodeCalls.length}:\n${nodeCalls.join('\n')}`);
+            assert.equal(
+                nodeCalls.length,
+                4,
+                `expected exactly 4 runtime calls (check, download, inspect, apply), got ${nodeCalls.length}:\n${nodeCalls.join('\n')}`
+            );
         });
 
         test('Unix install.sh --update checks target write permissions before downloading and hot-updates v3 with read-only app bundle (UPD-03, UPD-04)', () => {
@@ -1980,12 +2251,25 @@ try {
 
             fs.copyFileSync(path.join(ROOT, 'install.sh'), path.join(pkgDir, 'install.sh'));
             fs.chmodSync(path.join(pkgDir, 'install.sh'), 0o755);
-            for (const rel of ['core/asar-patcher.js', 'core/asar_patcher.py', 'core/hook-body.js', 'core/package.json', 'dist/runtime/current.css', 'dist/runtime/current.js']) {
+            for (const rel of [
+                'core/asar-patcher.js',
+                'core/asar_patcher.py',
+                'core/hook-body.js',
+                'core/package.json',
+                'dist/runtime/current.css',
+                'dist/runtime/current.js'
+            ]) {
                 fs.copyFileSync(path.join(ROOT, ...rel.split('/')), path.join(pkgDir, ...rel.split('/')));
             }
             const manifestObj = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-            fs.writeFileSync(path.join(pkgDir, 'manifest.json'), JSON.stringify({ ...manifestObj, version: 'v0.3.0', hookVersion: 'v3' }, null, 2));
-            fs.writeFileSync(path.join(stageDir, 'manifest.json'), JSON.stringify({ ...manifestObj, version: 'v0.3.1', hookVersion: 'v3' }, null, 2));
+            fs.writeFileSync(
+                path.join(pkgDir, 'manifest.json'),
+                JSON.stringify({ ...manifestObj, version: 'v0.3.0', hookVersion: 'v3' }, null, 2)
+            );
+            fs.writeFileSync(
+                path.join(stageDir, 'manifest.json'),
+                JSON.stringify({ ...manifestObj, version: 'v0.3.1', hookVersion: 'v3' }, null, 2)
+            );
             fs.copyFileSync(path.join(ROOT, 'install.sh'), path.join(stageDir, 'install.sh'));
             fs.copyFileSync(path.join(ROOT, 'core', 'asar-patcher.js'), path.join(stageCore, 'asar-patcher.js'));
             fs.copyFileSync(path.join(ROOT, 'core', 'asar_patcher.py'), path.join(stageCore, 'asar_patcher.py'));
@@ -2029,10 +2313,14 @@ try {
             // A) Unwritable userThemeDir fails exit 3 BEFORE download runs
             fs.chmodSync(userThemeDir, 0o555);
             try {
-                const blockedRes = spawnSync('bash', [path.join(pkgDir, 'install.sh'), '--update', '--app-path', fakeApp, '--non-interactive'], {
-                    encoding: 'utf8',
-                    env: runEnv
-                });
+                const blockedRes = spawnSync(
+                    'bash',
+                    [path.join(pkgDir, 'install.sh'), '--update', '--app-path', fakeApp, '--non-interactive'],
+                    {
+                        encoding: 'utf8',
+                        env: runEnv
+                    }
+                );
                 assert.equal(blockedRes.status, 3, `unwritable target must exit 3:\n${blockedRes.stdout}\n${blockedRes.stderr}`);
                 assert.equal(fs.existsSync(downloadMarker), false, 'download must not run when target dir is unwritable');
             } finally {
@@ -2042,10 +2330,14 @@ try {
             // B) Read-only app bundle still lets v3 hot-update succeed without touching app.asar
             fs.chmodSync(fakeRes, 0o555);
             try {
-                const hotRes = spawnSync('bash', [path.join(pkgDir, 'install.sh'), '--update', '--app-path', fakeApp, '--non-interactive'], {
-                    encoding: 'utf8',
-                    env: runEnv
-                });
+                const hotRes = spawnSync(
+                    'bash',
+                    [path.join(pkgDir, 'install.sh'), '--update', '--app-path', fakeApp, '--non-interactive'],
+                    {
+                        encoding: 'utf8',
+                        env: runEnv
+                    }
+                );
                 assert.equal(hotRes.status, 0, `v3 hot update with read-only app bundle failed:\n${hotRes.stdout}\n${hotRes.stderr}`);
                 assert.equal(fs.existsSync(downloadMarker), true, 'download should run when writable targets pass precheck');
                 assert.equal(fs.readFileSync(path.join(userThemeDir, 'current.css'), 'utf8'), '/* v0.3.1 css */');
@@ -2137,7 +2429,10 @@ try {
                 assert.equal(pyRes.stdout.trim(), 'CLEAN');
                 pyRes = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inject', pyClean, pyPatched], { encoding: 'utf8' });
                 assert.equal(pyRes.status, 0, pyRes.stderr);
-                assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'verify-patched', pyPatched], { encoding: 'utf8' }).status, 0);
+                assert.equal(
+                    spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'verify-patched', pyPatched], { encoding: 'utf8' }).status,
+                    0
+                );
                 const pyDoc = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'doctor', pyPatched], { encoding: 'utf8' });
                 assert.equal(pyDoc.status, 0, pyDoc.stderr);
                 assert.ok(pyDoc.stdout.includes('Bounds OK      : True'));
@@ -2296,7 +2591,11 @@ try {
             r = sb.run('--uninstall');
             if (process.platform === 'darwin') {
                 assert.equal(r.status, 0, `install.sh --uninstall (same-version backup) failed:\n${output(r)}`);
-                assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), sha256(stockBuf), 'app.asar must be restored byte-identical to the stock backup');
+                assert.equal(
+                    sha256(fs.readFileSync(sb.fakeAsar)),
+                    sha256(stockBuf),
+                    'app.asar must be restored byte-identical to the stock backup'
+                );
                 assert.ok(!fs.existsSync(sb.backup));
                 assert.ok(!fs.existsSync(sb.backupMeta));
             } else {
@@ -2354,7 +2653,11 @@ try {
                 // When running as root (uid 0) chmod 0555 does not block writes; only assert failure on non-root.
                 if (typeof process.getuid === 'function' && process.getuid() !== 0) {
                     assert.notEqual(r.status, 0, `install must fail when backup dir is read-only:\n${output(r)}`);
-                    assert.equal(sha256(fs.readFileSync(sb.backup)), beforeBackupSha, 'existing app.asar.stock must stay untouched on backup failure');
+                    assert.equal(
+                        sha256(fs.readFileSync(sb.backup)),
+                        beforeBackupSha,
+                        'existing app.asar.stock must stay untouched on backup failure'
+                    );
                     assert.ok(!fs.readdirSync(backupDir).some((n) => n.includes('.tmp')), 'failed backup must not leave .tmp files');
                 }
             } finally {
@@ -2364,10 +2667,7 @@ try {
 
         test('install.sh distinguishes EPERM, EACCES, EROFS with exit code 3 and covers full EACCES sandbox path (INS-04)', () => {
             const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
-            assert.ok(
-                !shText.includes('请检查 SIP 或文件系统只读状态'),
-                'install.sh must replace the old generic permission error prompt'
-            );
+            assert.ok(!shText.includes('请检查 SIP 或文件系统只读状态'), 'install.sh must replace the old generic permission error prompt');
             const region = shText.match(/#region WritePermissionHelpers\n([\s\S]*?)\n#endregion WritePermissionHelpers/);
             assert.ok(region, 'install.sh must keep the self-contained WritePermissionHelpers region');
 
@@ -2414,7 +2714,10 @@ try {
                     assert.equal(r.status, 3, `EACCES sandbox install must exit 3 (got ${r.status}):\n${output(r)}`);
                     const txt = output(r);
                     assert.ok(txt.includes('EACCES'), `EACCES sandbox stderr/stdout must mention EACCES:\n${txt}`);
-                    assert.ok(txt.includes('sudo') && /(写权限|directory permissions)/i.test(txt), `EACCES sandbox must explain sudo/permissions:\n${txt}`);
+                    assert.ok(
+                        txt.includes('sudo') && /(写权限|directory permissions)/i.test(txt),
+                        `EACCES sandbox must explain sudo/permissions:\n${txt}`
+                    );
                     assert.equal(sha256(fs.readFileSync(sb.fakeAsar)), stockSha, 'app.asar must remain untouched on EACCES');
                 }
             } finally {
@@ -2450,7 +2753,11 @@ try {
             };
             delete env.SUDO_UID;
             delete env.SUDO_USER;
-            const run = (extraEnv, args) => spawnSync('bash', [path.join(ROOT, 'install.sh'), '--app-path', fakeApp, '--non-interactive', ...args], { encoding: 'utf8', env: { ...env, ...extraEnv } });
+            const run = (extraEnv, args) =>
+                spawnSync('bash', [path.join(ROOT, 'install.sh'), '--app-path', fakeApp, '--non-interactive', ...args], {
+                    encoding: 'utf8',
+                    env: { ...env, ...extraEnv }
+                });
             return {
                 base,
                 fakeApp,
@@ -2474,9 +2781,17 @@ try {
         const assertAgentLoadedViaBootstrap = (calls, sb, label) => {
             const bootout = calls.findIndex((c) => c[0] === 'bootout' && c[1] === `gui/${uid}/${LAUNCH_AGENT_LABEL}`);
             const enable = calls.findIndex((c, i) => i > bootout && c[0] === 'enable' && c[1] === `gui/${uid}/${LAUNCH_AGENT_LABEL}`);
-            const bootstrap = calls.findIndex((c, i) => i > enable && c[0] === 'bootstrap' && c[1] === `gui/${uid}` && c[2] === sb.agentPlist);
-            assert.ok(bootout >= 0 && enable > bootout && bootstrap > enable, `${label}: launchctl must run bootout -> enable -> bootstrap in gui/${uid}:\n${JSON.stringify(calls)}`);
-            assert.ok(!calls.some((c) => c[0] === 'load' || c[0] === 'unload'), `${label}: deprecated launchctl load/unload must not be used`);
+            const bootstrap = calls.findIndex(
+                (c, i) => i > enable && c[0] === 'bootstrap' && c[1] === `gui/${uid}` && c[2] === sb.agentPlist
+            );
+            assert.ok(
+                bootout >= 0 && enable > bootout && bootstrap > enable,
+                `${label}: launchctl must run bootout -> enable -> bootstrap in gui/${uid}:\n${JSON.stringify(calls)}`
+            );
+            assert.ok(
+                !calls.some((c) => c[0] === 'load' || c[0] === 'unload'),
+                `${label}: deprecated launchctl load/unload must not be used`
+            );
         };
 
         test('install.sh --install syncs the engine dir and repoints stale and legacy LaunchAgents at it; uninstall removes both (HEAL-01, HEAL-02, CP-9)', () => {
@@ -2490,7 +2805,11 @@ try {
             let r = sb.run('--install');
             assert.equal(r.status, 0, `install.sh --install failed:\n${output(r)}`);
             assertEngineDir(sb.engineDir, 'install.sh');
-            assert.deepEqual(readPlistValue(sb.agentPlist, 'ProgramArguments'), engineArgs(sb), 'the current-label agent must run the engine copy of install.sh');
+            assert.deepEqual(
+                readPlistValue(sb.agentPlist, 'ProgramArguments'),
+                engineArgs(sb),
+                'the current-label agent must run the engine copy of install.sh'
+            );
             assert.deepEqual(readPlistValue(sb.agentPlist, 'WatchPaths'), [sb.fakeAsar]);
             assert.equal(readPlistValue(sb.agentPlist, 'ThrottleInterval'), 10);
             assert.equal(readPlistValue(sb.agentPlist, 'StandardOutPath'), sb.log);
@@ -2498,7 +2817,10 @@ try {
             assert.ok(!fs.existsSync(sb.legacyPlist), 'the legacy-label agent must be removed');
             const calls = sb.launchctlCalls();
             assertAgentLoadedViaBootstrap(calls, sb, 'migration');
-            assert.ok(calls.some((c) => c[0] === 'bootout' && c[1] === `gui/${uid}/${LEGACY_LAUNCH_AGENT_LABEL}`), 'the legacy agent must be booted out');
+            assert.ok(
+                calls.some((c) => c[0] === 'bootout' && c[1] === `gui/${uid}/${LEGACY_LAUNCH_AGENT_LABEL}`),
+                'the legacy agent must be booted out'
+            );
 
             // An agent that already points at the engine is left alone.
             r = sb.run('--install');
@@ -2512,7 +2834,10 @@ try {
             assert.ok(!fs.existsSync(sb.engineDir), 'uninstall must remove the engine dir');
             assert.ok(!fs.existsSync(sb.agentPlist), 'uninstall must remove the agent plist');
             const uninstallCalls = sb.launchctlCalls().slice(calls.length);
-            assert.ok(uninstallCalls.some((c) => c[0] === 'bootout' && c[1] === `gui/${uid}/${LAUNCH_AGENT_LABEL}`), `uninstall must boot out the agent:\n${JSON.stringify(uninstallCalls)}`);
+            assert.ok(
+                uninstallCalls.some((c) => c[0] === 'bootout' && c[1] === `gui/${uid}/${LAUNCH_AGENT_LABEL}`),
+                `uninstall must boot out the agent:\n${JSON.stringify(uninstallCalls)}`
+            );
             assert.ok(!uninstallCalls.some((c) => c[0] === 'load' || c[0] === 'unload'), 'uninstall must not use launchctl unload');
         });
 
@@ -2525,7 +2850,10 @@ try {
             assert.equal(r.status, 0, `install.sh --enable-auto-heal failed:\n${output(r)}`);
             assertEngineDir(sb.engineDir, 'install.sh');
             const raw = fs.readFileSync(sb.agentPlist, 'utf8');
-            assert.ok(raw.includes('Apps &amp; &lt;Test&gt; Dir') && raw.includes('Support &amp; &lt;Engine&gt; Dir'), `plist values must be XML-escaped:\n${raw}`);
+            assert.ok(
+                raw.includes('Apps &amp; &lt;Test&gt; Dir') && raw.includes('Support &amp; &lt;Engine&gt; Dir'),
+                `plist values must be XML-escaped:\n${raw}`
+            );
             assert.ok(!raw.includes('<Test>') && !raw.includes('<Engine>'), 'raw < must never reach the plist');
             if (process.platform === 'darwin') {
                 const lint = spawnSync('plutil', ['-lint', sb.agentPlist], { encoding: 'utf8' });
@@ -2548,8 +2876,14 @@ try {
             r = sb.runWith({ SUDO_UID: '4242' }, '--enable-auto-heal');
             assert.equal(r.status, 0, `install.sh --enable-auto-heal (SUDO_UID) failed:\n${output(r)}`);
             const sudoCalls = sb.launchctlCalls().slice(callsBeforeSudo);
-            assert.ok(sudoCalls.some((c) => c[0] === 'bootstrap' && c[1] === 'gui/4242' && c[2] === sb.agentPlist), `bootstrap must target gui/$SUDO_UID:\n${JSON.stringify(sudoCalls)}`);
-            assert.ok(!sudoCalls.some((c) => c.some((arg) => arg === `gui/${uid}` || arg.startsWith(`gui/${uid}/`))), 'no launchctl call may target the effective uid under sudo');
+            assert.ok(
+                sudoCalls.some((c) => c[0] === 'bootstrap' && c[1] === 'gui/4242' && c[2] === sb.agentPlist),
+                `bootstrap must target gui/$SUDO_UID:\n${JSON.stringify(sudoCalls)}`
+            );
+            assert.ok(
+                !sudoCalls.some((c) => c.some((arg) => arg === `gui/${uid}` || arg.startsWith(`gui/${uid}/`))),
+                'no launchctl call may target the effective uid under sudo'
+            );
 
             // doctor: agent target + existence, last exit code via `launchctl print`, last 5 log lines; writes nothing.
             fs.mkdirSync(sb.userData, { recursive: true });
@@ -2572,21 +2906,35 @@ try {
             r = sb.run('--doctor');
             assert.equal(r.status, 0, `install.sh --doctor failed:\n${output(r)}`);
             assert.deepEqual(snapshot(), before, 'doctor must not write anything');
-            assert.ok(sb.launchctlCalls().slice(callsBefore).every((c) => c[0] === 'print'), 'doctor may only run launchctl print');
+            assert.ok(
+                sb
+                    .launchctlCalls()
+                    .slice(callsBefore)
+                    .every((c) => c[0] === 'print'),
+                'doctor may only run launchctl print'
+            );
             const scriptLine = r.stdout.match(/Agent Script\s*:\s*(.*) \((exists|missing)\)/);
             assert.ok(scriptLine, `doctor must print the agent script path:\n${r.stdout}`);
             assert.equal(scriptLine[1], path.join(sb.engineDir, 'install.sh'));
             assert.equal(scriptLine[2], 'exists');
             assert.match(r.stdout, /Last Exit Code\s*:\s*126/, 'doctor must parse "last exit code" from launchctl print');
             for (let i = 3; i <= 7; i++) assert.ok(r.stdout.includes(`doctor-tail-line-${i}`), `doctor must print log line ${i}`);
-            for (const i of [1, 2]) assert.doesNotMatch(r.stdout, new RegExp(`doctor-tail-line-${i}(?!\\d)`), `doctor must print only the last 5 log lines (saw line ${i})`);
+            for (const i of [1, 2])
+                assert.doesNotMatch(
+                    r.stdout,
+                    new RegExp(`doctor-tail-line-${i}(?!\\d)`),
+                    `doctor must print only the last 5 log lines (saw line ${i})`
+                );
 
             const callsBeforeDisable = sb.launchctlCalls().length;
             r = sb.run('--disable-auto-heal');
             assert.equal(r.status, 0, `install.sh --disable-auto-heal failed:\n${output(r)}`);
             assert.ok(!fs.existsSync(sb.agentPlist), 'disable must remove the plist');
             const disableCalls = sb.launchctlCalls().slice(callsBeforeDisable);
-            assert.ok(disableCalls.some((c) => c[0] === 'bootout' && c[1] === `gui/${uid}/${LAUNCH_AGENT_LABEL}`), `disable must boot out the agent:\n${JSON.stringify(disableCalls)}`);
+            assert.ok(
+                disableCalls.some((c) => c[0] === 'bootout' && c[1] === `gui/${uid}/${LAUNCH_AGENT_LABEL}`),
+                `disable must boot out the agent:\n${JSON.stringify(disableCalls)}`
+            );
             assert.ok(!disableCalls.some((c) => c[0] === 'load' || c[0] === 'unload'), 'disable must not use launchctl unload');
         });
 
@@ -2597,7 +2945,11 @@ try {
 
             let r = sb.run('--auto-heal');
             assert.equal(r.status, 2, `anchor-less auto-heal must exit 2:\n${output(r)}`);
-            assert.equal((output(r).match(INSPECT_ATTEMPT_RE) || []).length, 3, `a missing anchor must be inspected 3 times:\n${output(r)}`);
+            assert.equal(
+                (output(r).match(INSPECT_ATTEMPT_RE) || []).length,
+                3,
+                `a missing anchor must be inspected 3 times:\n${output(r)}`
+            );
             assertAutoHealResults(sb.log, [pair]);
             assert.equal(fs.readFileSync(sb.state, 'utf8'), `${pair}\n`, 'the first failure must be notified and recorded');
 
@@ -2636,7 +2988,10 @@ try {
             let r = sb.run('--install');
             assert.equal(r.status, 0, `install.sh --install failed:\n${output(r)}`);
             assertEngineDir(sb.engineDir, 'install.sh');
-            assert.ok(!fs.existsSync(sb.agentPlist) && !fs.existsSync(sb.legacyPlist), 'install must not create an agent when none existed');
+            assert.ok(
+                !fs.existsSync(sb.agentPlist) && !fs.existsSync(sb.legacyPlist),
+                'install must not create an agent when none existed'
+            );
             assert.deepEqual(sb.launchctlCalls(), [], 'install must not touch launchd when no agent exists');
 
             r = sb.run('--auto-heal');
@@ -2708,7 +3063,11 @@ try {
             let r = sb.run('--install');
             assert.equal(r.status, 0, `install.sh --install must still install the theme:\n${output(r)}`);
             assert.deepEqual(fs.readdirSync(sb.engineDir), ['unrelated.txt'], 'a foreign directory must never be replaced');
-            assert.equal(readPlistValue(sb.agentPlist, 'ProgramArguments')[1], path.join(sb.base, 'Downloads', 'install.sh'), 'agents must not be pointed at an engine that was not synced');
+            assert.equal(
+                readPlistValue(sb.agentPlist, 'ProgramArguments')[1],
+                path.join(sb.base, 'Downloads', 'install.sh'),
+                'agents must not be pointed at an engine that was not synced'
+            );
             assert.deepEqual(sb.launchctlCalls(), []);
 
             r = sb.run('--uninstall');
@@ -2718,7 +3077,6 @@ try {
     }
 
     test('Host manifest sync & auto-patch changeset helpers work deterministically', () => {
-
         const testManifest = path.join(tmpDir, 'manifest.json');
         fs.copyFileSync(MANIFEST_PATH, testManifest);
         const first = syncManifestHostVersion(testManifest, '2.99.1');
@@ -2743,18 +3101,24 @@ try {
         assert.equal(isReleasableCommit('refactor(src): internal helper only', ['src/runtime/styles/host-surfaces.css']), false);
         assert.equal(isReleasableCommit('chore(scripts): update helper', ['scripts/pack-release.ts']), false);
         assert.equal(isReleasableCommit('docs(preview): tweak preview UI', ['preview/app.js']), false);
-        assert.equal(isReleasableCommit('chore(deps): devDependency only', ['package.json'], {
-            packageJsonDiff: {
-                before: '{"exports":{},"files":["dist"],"dependencies":{},"devDependencies":{"a":"1"}}',
-                after: '{"exports":{},"files":["dist"],"dependencies":{},"devDependencies":{"a":"2"}}'
-            }
-        }), false);
-        assert.equal(isReleasableCommit('feat(pkg): expose new export', ['package.json'], {
-            packageJsonDiff: {
-                before: '{"exports":{},"files":["dist"],"dependencies":{}}',
-                after: '{"exports":{"./x":"./dist/x"},"files":["dist"],"dependencies":{}}'
-            }
-        }), true);
+        assert.equal(
+            isReleasableCommit('chore(deps): devDependency only', ['package.json'], {
+                packageJsonDiff: {
+                    before: '{"exports":{},"files":["dist"],"dependencies":{},"devDependencies":{"a":"1"}}',
+                    after: '{"exports":{},"files":["dist"],"dependencies":{},"devDependencies":{"a":"2"}}'
+                }
+            }),
+            false
+        );
+        assert.equal(
+            isReleasableCommit('feat(pkg): expose new export', ['package.json'], {
+                packageJsonDiff: {
+                    before: '{"exports":{},"files":["dist"],"dependencies":{}}',
+                    after: '{"exports":{"./x":"./dist/x"},"files":["dist"],"dependencies":{}}'
+                }
+            }),
+            true
+        );
         assert.equal(isReleasableCommit('chore(release): release v0.2.1', ['package.json']), false);
         assert.equal(isReleasableCommit('docs: typo fix [skip release]', ['dist/runtime/current.js']), false);
         assert.equal(isReleasableCommit('ci: update workflow schedule', ['.github/workflows/ci.yml']), false);
@@ -2785,7 +3149,8 @@ try {
         if (!python3Available()) {
             console.log('[SKIP] python3 unavailable: Batch 3 Python parity and FuseBlocked checks');
         } else {
-            const stockCode = 'function openHub(win, url) {\n    void loadHubWindowUrl(win, url, { skipBootstrapMint });\n    return win;\n}\n';
+            const stockCode =
+                'function openHub(win, url) {\n    void loadHubWindowUrl(win, url, { skipBootstrapMint });\n    return win;\n}\n';
             const stockBuf = createSyntheticAsar(stockCode);
             const stockPath = path.join(tmpDir, 'b3-stock.asar');
             const jsPatched = path.join(tmpDir, 'b3-js-patched.asar');
@@ -2805,7 +3170,11 @@ try {
                 const u = tree.files.dist.files['utils.js'];
                 return b.toString('utf8', ds + Number(u.offset), ds + Number(u.offset) + Number(u.size));
             };
-            assert.equal(readUtils(pyPatched), readUtils(jsPatched), 'Python fallback HOOK_BLOCK must match core/asar-patcher.js byte-for-byte');
+            assert.equal(
+                readUtils(pyPatched),
+                readUtils(jsPatched),
+                'Python fallback HOOK_BLOCK must match core/asar-patcher.js byte-for-byte'
+            );
 
             const jsonLen = stockBuf.readUInt32LE(12);
             const stockHeaderSha = sha256(stockBuf.subarray(16, 16 + jsonLen));
@@ -2835,7 +3204,11 @@ try {
             assert.equal(pyDoc.status, 2, 'Python fallback doctor must exit 2 when Fuse is enabled');
             assert.ok(pyDoc.stdout.includes('Enabled (BLOCKED)'), pyDoc.stdout);
 
-            const pyRefused = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inject', blockedAsar, path.join(tmpDir, 'b3-refused.asar')], { encoding: 'utf8' });
+            const pyRefused = spawnSync(
+                'python3',
+                [PY_PATCHER, MANIFEST_PATH, 'inject', blockedAsar, path.join(tmpDir, 'b3-refused.asar')],
+                { encoding: 'utf8' }
+            );
             assert.notEqual(pyRefused.status, 0, 'Python fallback inject must refuse when Fuse is enabled');
             assert.ok(pyRefused.stderr.includes('EnableEmbeddedAsarIntegrityValidation'), pyRefused.stderr);
         }
@@ -2889,17 +3262,22 @@ try {
             'utf8'
         );
 
-        const runWithPreload = (args) => spawnSync(process.execPath, ['-r', preloadPath, PATCHER, ...args], {
-            encoding: 'utf8',
-            env: { ...process.env, ELECTRON_NO_ASAR: '1', AGT_FSYNC_LOG: logPath }
-        });
+        const runWithPreload = (args) =>
+            spawnSync(process.execPath, ['-r', preloadPath, PATCHER, ...args], {
+                encoding: 'utf8',
+                env: { ...process.env, ELECTRON_NO_ASAR: '1', AGT_FSYNC_LOG: logPath }
+            });
 
         const inj = runWithPreload(['inject', stockPath, patchedPath]);
         assert.equal(inj.status, 0, `inject with fsync preload failed:\n${inj.stderr}`);
         const str = runWithPreload(['strip', patchedPath, strippedPath]);
         assert.equal(str.status, 0, `strip with fsync preload failed:\n${str.stderr}`);
 
-        const counts = fs.readFileSync(logPath, 'utf8').trim().split(/\r?\n/).map((n) => Number(n));
+        const counts = fs
+            .readFileSync(logPath, 'utf8')
+            .trim()
+            .split(/\r?\n/)
+            .map((n) => Number(n));
         assert.equal(counts.length, 2, 'expected two fsync count entries (inject and strip)');
         assert.ok(counts[0] >= 1, `inject must call fs.fsyncSync before closing output archive (got ${counts[0]})`);
         assert.ok(counts[1] >= 1, `strip must call fs.fsyncSync before closing output archive (got ${counts[1]})`);
@@ -2984,313 +3362,390 @@ try {
         await assert.rejects(() => updater.httpGetBuffer('https://github.com/slow', 5, 50, 1024, timeoutMock), /超时/);
     });
 
-    await testAsync('core/updater.js enforces Ed25519 signature, exact asset names, manifest schema, allowlists, and fail-closed cleanup', async () => {
-        const updater = require(UPDATER);
+    await testAsync(
+        'core/updater.js enforces Ed25519 signature, exact asset names, manifest schema, allowlists, and fail-closed cleanup',
+        async () => {
+            const updater = require(UPDATER);
 
-        const buildStoreZip = (entries) => {
-            const crcTable = (() => {
-                const tbl = new Uint32Array(256);
-                for (let n = 0; n < 256; n++) {
-                    let c = n;
-                    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-                    tbl[n] = c >>> 0;
+            const buildStoreZip = (entries) => {
+                const crcTable = (() => {
+                    const tbl = new Uint32Array(256);
+                    for (let n = 0; n < 256; n++) {
+                        let c = n;
+                        for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+                        tbl[n] = c >>> 0;
+                    }
+                    return tbl;
+                })();
+                const crc32 = (buf) => {
+                    let c = 0xffffffff;
+                    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+                    return (c ^ 0xffffffff) >>> 0;
+                };
+                const localParts = [];
+                const centralParts = [];
+                let offset = 0;
+                for (const entry of entries) {
+                    const nameBuf = Buffer.from(entry.name, 'utf8');
+                    const dataBuf = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data || '', 'utf8');
+                    const crc = crc32(dataBuf);
+                    const extAttr = entry.externalAttributes ?? 0o100644 << 16;
+
+                    const local = Buffer.alloc(30 + nameBuf.length);
+                    local.writeUInt32LE(0x04034b50, 0);
+                    local.writeUInt16LE(20, 4);
+                    local.writeUInt16LE(0x0800, 6);
+                    local.writeUInt16LE(0, 8);
+                    local.writeUInt32LE(crc, 14);
+                    local.writeUInt32LE(dataBuf.length, 18);
+                    local.writeUInt32LE(dataBuf.length, 22);
+                    local.writeUInt16LE(nameBuf.length, 26);
+                    nameBuf.copy(local, 30);
+                    localParts.push(local, dataBuf);
+
+                    const central = Buffer.alloc(46 + nameBuf.length);
+                    central.writeUInt32LE(0x02014b50, 0);
+                    central.writeUInt16LE(0x031e, 4);
+                    central.writeUInt16LE(20, 6);
+                    central.writeUInt16LE(0x0800, 8);
+                    central.writeUInt16LE(0, 10);
+                    central.writeUInt32LE(crc, 16);
+                    central.writeUInt32LE(dataBuf.length, 20);
+                    central.writeUInt32LE(dataBuf.length, 24);
+                    central.writeUInt16LE(nameBuf.length, 28);
+                    central.writeUInt32LE(extAttr >>> 0, 38);
+                    central.writeUInt32LE(offset >>> 0, 42);
+                    nameBuf.copy(central, 46);
+                    centralParts.push(central);
+
+                    offset += local.length + dataBuf.length;
                 }
-                return tbl;
-            })();
-            const crc32 = (buf) => {
-                let c = 0xffffffff;
-                for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-                return (c ^ 0xffffffff) >>> 0;
+                const cdBuf = Buffer.concat(centralParts);
+                const eocd = Buffer.alloc(22);
+                eocd.writeUInt32LE(0x06054b50, 0);
+                eocd.writeUInt16LE(entries.length, 8);
+                eocd.writeUInt16LE(entries.length, 10);
+                eocd.writeUInt32LE(cdBuf.length, 12);
+                eocd.writeUInt32LE(offset >>> 0, 16);
+                return Buffer.concat([...localParts, cdBuf, eocd]);
             };
-            const localParts = [];
-            const centralParts = [];
-            let offset = 0;
-            for (const entry of entries) {
-                const nameBuf = Buffer.from(entry.name, 'utf8');
-                const dataBuf = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data || '', 'utf8');
-                const crc = crc32(dataBuf);
-                const extAttr = entry.externalAttributes ?? (0o100644 << 16);
 
-                const local = Buffer.alloc(30 + nameBuf.length);
-                local.writeUInt32LE(0x04034b50, 0);
-                local.writeUInt16LE(20, 4);
-                local.writeUInt16LE(0x0800, 6);
-                local.writeUInt16LE(0, 8);
-                local.writeUInt32LE(crc, 14);
-                local.writeUInt32LE(dataBuf.length, 18);
-                local.writeUInt32LE(dataBuf.length, 22);
-                local.writeUInt16LE(nameBuf.length, 26);
-                nameBuf.copy(local, 30);
-                localParts.push(local, dataBuf);
-
-                const central = Buffer.alloc(46 + nameBuf.length);
-                central.writeUInt32LE(0x02014b50, 0);
-                central.writeUInt16LE(0x031e, 4);
-                central.writeUInt16LE(20, 6);
-                central.writeUInt16LE(0x0800, 8);
-                central.writeUInt16LE(0, 10);
-                central.writeUInt32LE(crc, 16);
-                central.writeUInt32LE(dataBuf.length, 20);
-                central.writeUInt32LE(dataBuf.length, 24);
-                central.writeUInt16LE(nameBuf.length, 28);
-                central.writeUInt32LE(extAttr >>> 0, 38);
-                central.writeUInt32LE(offset >>> 0, 42);
-                nameBuf.copy(central, 46);
-                centralParts.push(central);
-
-                offset += local.length + dataBuf.length;
-            }
-            const cdBuf = Buffer.concat(centralParts);
-            const eocd = Buffer.alloc(22);
-            eocd.writeUInt32LE(0x06054b50, 0);
-            eocd.writeUInt16LE(entries.length, 8);
-            eocd.writeUInt16LE(entries.length, 10);
-            eocd.writeUInt32LE(cdBuf.length, 12);
-            eocd.writeUInt32LE(offset >>> 0, 16);
-            return Buffer.concat([...localParts, cdBuf, eocd]);
-        };
-
-        const makeMockRequest = (routes) => (targetUrl, _opts, onResponse) => {
-            const req = new EventEmitter();
-            req.destroy = (err) => {
-                if (err) queueMicrotask(() => req.emit('error', err));
-            };
-            queueMicrotask(() => {
-                const handler = routes[targetUrl];
-                if (!handler) {
+            const makeMockRequest = (routes) => (targetUrl, _opts, onResponse) => {
+                const req = new EventEmitter();
+                req.destroy = (err) => {
+                    if (err) queueMicrotask(() => req.emit('error', err));
+                };
+                queueMicrotask(() => {
+                    const handler = routes[targetUrl];
+                    if (!handler) {
+                        const res = new EventEmitter();
+                        res.statusCode = 404;
+                        res.headers = {};
+                        res.resume = () => {};
+                        onResponse(res);
+                        return;
+                    }
                     const res = new EventEmitter();
-                    res.statusCode = 404;
-                    res.headers = {};
+                    res.statusCode = handler.statusCode ?? 200;
+                    res.headers = handler.headers || {};
                     res.resume = () => {};
                     onResponse(res);
-                    return;
-                }
-                const res = new EventEmitter();
-                res.statusCode = handler.statusCode ?? 200;
-                res.headers = handler.headers || {};
-                res.resume = () => {};
-                onResponse(res);
-                if (handler.body !== undefined) {
-                    res.emit('data', Buffer.isBuffer(handler.body) ? handler.body : Buffer.from(handler.body));
-                    res.emit('end');
-                }
-            });
-            return req;
-        };
-
-        const kpPrimary = crypto.generateKeyPairSync('ed25519');
-        const kpBackup = crypto.generateKeyPairSync('ed25519');
-        const kpRogue = crypto.generateKeyPairSync('ed25519');
-        const spkiBase64 = (kp) => kp.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
-        const signBytes = (kp, buf) => `${crypto.sign(null, buf, kp.privateKey).toString('base64')}\n`;
-
-        const localManifest = {
-            repo: 'Django9944/antigravity-theme',
-            version: 'v0.2.7',
-            hookVersion: 'v2',
-            payloadDir: 'dist/runtime',
-            payloads: ['current.css', 'current.js'],
-            releaseSigningKeys: [
-                { id: 'key-1', algorithm: 'ed25519', publicKey: spkiBase64(kpPrimary) },
-                { id: 'key-2', algorithm: 'ed25519', publicKey: spkiBase64(kpBackup) }
-            ]
-        };
-
-        // 1) Exact asset selection: rejects universal/wrong-platform/arbitrary ZIPs
-        assert.equal(
-            updater.selectReleaseAsset(
-                [
-                    { name: 'antigravity-theme-v0.2.8.zip', browser_download_url: 'https://github.com/a.zip' },
-                    { name: 'antigravity-theme-v0.2.8-universal.zip', browser_download_url: 'https://github.com/u.zip' },
-                    { name: 'antigravity-theme-v0.2.8-windows.zip', browser_download_url: 'https://github.com/w.zip' }
-                ],
-                'v0.2.8',
-                'macos'
-            ),
-            null
-        );
-        assert.equal(
-            updater.selectReleaseAsset(
-                [
-                    { name: 'antigravity-theme-v0.2.8-macos.zip', browser_download_url: 'https://github.com/m.zip' },
-                    { name: 'antigravity-theme-v0.2.8-windows.zip', browser_download_url: 'https://github.com/w.zip' }
-                ],
-                'v0.2.8',
-                'macos'
-            )?.name,
-            'antigravity-theme-v0.2.8-macos.zip'
-        );
-
-        const goodZipEntries = (manifestOverride = null) => [
-            {
-                name: 'manifest.json',
-                data: JSON.stringify(
-                    manifestOverride ?? {
-                        version: 'v0.2.8',
-                        hookVersion: 'v2',
-                        payloadDir: 'dist/runtime',
-                        payloads: ['current.css', 'current.js']
+                    if (handler.body !== undefined) {
+                        res.emit('data', Buffer.isBuffer(handler.body) ? handler.body : Buffer.from(handler.body));
+                        res.emit('end');
                     }
-                )
-            },
-            { name: 'dist/runtime/current.css', data: '/* v0.2.8 css */' },
-            { name: 'dist/runtime/current.js', data: '/* v0.2.8 js */' },
-            { name: 'install.sh', data: '#!/usr/bin/env bash\n' }
-        ];
-
-        const makeSignedReleaseRoutes = ({
-            tag = 'v0.2.8',
-            zipName = 'antigravity-theme-v0.2.8-macos.zip',
-            zipBuf = buildStoreZip(goodZipEntries()),
-            sumsBuf = null,
-            sigText = null,
-            includeSig = true,
-            includeSums = true,
-            signingKey = kpPrimary,
-            extraAssets = []
-        } = {}) => {
-            const actualSums = sumsBuf ?? Buffer.from(`${sha256(zipBuf)}  ${zipName}\n`, 'utf8');
-            const actualSig = sigText ?? signBytes(signingKey, actualSums);
-            const zipUrl = `https://github.com/Django9944/antigravity-theme/releases/download/${tag}/${zipName}`;
-            const sumsUrl = `https://github.com/Django9944/antigravity-theme/releases/download/${tag}/SHA256SUMS.txt`;
-            const sigUrl = `https://github.com/Django9944/antigravity-theme/releases/download/${tag}/SHA256SUMS.txt.sig`;
-            const assets = [
-                { name: zipName, browser_download_url: zipUrl },
-                ...extraAssets
-            ];
-            if (includeSums) assets.push({ name: 'SHA256SUMS.txt', browser_download_url: sumsUrl });
-            if (includeSig) assets.push({ name: 'SHA256SUMS.txt.sig', browser_download_url: sigUrl });
-            return {
-                'https://api.github.com/repos/Django9944/antigravity-theme/releases/latest': {
-                    body: JSON.stringify({
-                        tag_name: tag,
-                        published_at: '2026-12-01T00:00:00Z',
-                        html_url: `https://github.com/Django9944/antigravity-theme/releases/tag/${tag}`,
-                        body: 'Release notes',
-                        assets
-                    })
-                },
-                [zipUrl]: { body: zipBuf },
-                [sumsUrl]: { body: actualSums },
-                [sigUrl]: { body: actualSig }
+                });
+                return req;
             };
-        };
 
-        // 2) fetchLatestRelease exported and works with injected requestFn
-        const fetched = await updater.fetchLatestRelease(
-            'Django9944/antigravity-theme',
-            'macos',
-            makeMockRequest(makeSignedReleaseRoutes())
-        );
-        assert.equal(fetched.assetName, 'antigravity-theme-v0.2.8-macos.zip');
-        assert.ok(fetched.signatureUrl && fetched.signatureUrl.endsWith('/SHA256SUMS.txt.sig'));
+            const kpPrimary = crypto.generateKeyPairSync('ed25519');
+            const kpBackup = crypto.generateKeyPairSync('ed25519');
+            const kpRogue = crypto.generateKeyPairSync('ed25519');
+            const spkiBase64 = (kp) => kp.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+            const signBytes = (kp, buf) => `${crypto.sign(null, buf, kp.privateKey).toString('base64')}\n`;
 
-        // 3) Missing signature, tampered SHA256SUMS, bad signature, rogue key, missing local keys -> zero files written
-        const failBeforeWriteCases = [
-            ['missing signature', makeSignedReleaseRoutes({ includeSig: false }), localManifest],
-            ['tampered signature', makeSignedReleaseRoutes({ sigText: `${Buffer.alloc(64, 7).toString('base64')}\n` }), localManifest],
-            ['1-byte tampered SHA256SUMS', (() => {
-                const zipBuf = buildStoreZip(goodZipEntries());
-                const rawSums = Buffer.from(`${sha256(zipBuf)}  antigravity-theme-v0.2.8-macos.zip\n`, 'utf8');
-                const sig = signBytes(kpPrimary, rawSums);
-                const tampered = Buffer.concat([rawSums, Buffer.from(' ')]);
-                return makeSignedReleaseRoutes({ zipBuf, sumsBuf: tampered, sigText: sig });
-            })(), localManifest],
-            ['rogue signing key', makeSignedReleaseRoutes({ signingKey: kpRogue }), localManifest],
-            ['empty local releaseSigningKeys', makeSignedReleaseRoutes(), { ...localManifest, releaseSigningKeys: [] }]
-        ];
-        for (const [label, routes, manifestCfg] of failBeforeWriteCases) {
-            const wd = path.join(tmpDir, `upd-fail-${label.replace(/[^a-z0-9]/gi, '-')}`);
-            fs.mkdirSync(wd, { recursive: true });
-            await assert.rejects(
-                () => updater.downloadRelease({ workDir: wd, manifest: manifestCfg, platform: 'macos', requestFn: makeMockRequest(routes) }),
-                (err) => err && err.exitCode === 4,
-                label
+            const localManifest = {
+                repo: 'Django9944/antigravity-theme',
+                version: 'v0.2.7',
+                hookVersion: 'v2',
+                payloadDir: 'dist/runtime',
+                payloads: ['current.css', 'current.js'],
+                releaseSigningKeys: [
+                    { id: 'key-1', algorithm: 'ed25519', publicKey: spkiBase64(kpPrimary) },
+                    { id: 'key-2', algorithm: 'ed25519', publicKey: spkiBase64(kpBackup) }
+                ]
+            };
+
+            // 1) Exact asset selection: rejects universal/wrong-platform/arbitrary ZIPs
+            assert.equal(
+                updater.selectReleaseAsset(
+                    [
+                        { name: 'antigravity-theme-v0.2.8.zip', browser_download_url: 'https://github.com/a.zip' },
+                        { name: 'antigravity-theme-v0.2.8-universal.zip', browser_download_url: 'https://github.com/u.zip' },
+                        { name: 'antigravity-theme-v0.2.8-windows.zip', browser_download_url: 'https://github.com/w.zip' }
+                    ],
+                    'v0.2.8',
+                    'macos'
+                ),
+                null
             );
-            assert.deepEqual(fs.readdirSync(wd), [], `no files may be written on ${label}`);
-        }
-
-        // 4) Valid signature, mismatched ZIP checksum -> fails closed AND deletes downloaded ZIP
-        {
-            const wd = path.join(tmpDir, 'upd-bad-zip-sha');
-            fs.mkdirSync(wd, { recursive: true });
-            const fakeSums = Buffer.from(`${'0'.repeat(64)}  antigravity-theme-v0.2.8-macos.zip\n`, 'utf8');
-            const routes = makeSignedReleaseRoutes({ sumsBuf: fakeSums, signingKey: kpPrimary });
-            await assert.rejects(
-                () => updater.downloadRelease({ workDir: wd, manifest: localManifest, platform: 'macos', requestFn: makeMockRequest(routes) }),
-                (err) => err && err.exitCode === 4
+            assert.equal(
+                updater.selectReleaseAsset(
+                    [
+                        { name: 'antigravity-theme-v0.2.8-macos.zip', browser_download_url: 'https://github.com/m.zip' },
+                        { name: 'antigravity-theme-v0.2.8-windows.zip', browser_download_url: 'https://github.com/w.zip' }
+                    ],
+                    'v0.2.8',
+                    'macos'
+                )?.name,
+                'antigravity-theme-v0.2.8-macos.zip'
             );
-            assert.deepEqual(fs.readdirSync(wd), [], 'failed download must delete ZIP from workDir');
-        }
 
-        // 5) Missing platform asset (only windows/universal exists) -> fails closed
-        {
-            const wd = path.join(tmpDir, 'upd-wrong-plat');
-            fs.mkdirSync(wd, { recursive: true });
-            const routes = makeSignedReleaseRoutes({ zipName: 'antigravity-theme-v0.2.8-windows.zip' });
-            await assert.rejects(
-                () => updater.downloadRelease({ workDir: wd, manifest: localManifest, platform: 'macos', requestFn: makeMockRequest(routes) }),
-                (err) => err && err.exitCode === 4
+            const goodZipEntries = (manifestOverride = null) => [
+                {
+                    name: 'manifest.json',
+                    data: JSON.stringify(
+                        manifestOverride ?? {
+                            version: 'v0.2.8',
+                            hookVersion: 'v2',
+                            payloadDir: 'dist/runtime',
+                            payloads: ['current.css', 'current.js']
+                        }
+                    )
+                },
+                { name: 'dist/runtime/current.css', data: '/* v0.2.8 css */' },
+                { name: 'dist/runtime/current.js', data: '/* v0.2.8 js */' },
+                { name: 'install.sh', data: '#!/usr/bin/env bash\n' }
+            ];
+
+            const makeSignedReleaseRoutes = ({
+                tag = 'v0.2.8',
+                zipName = 'antigravity-theme-v0.2.8-macos.zip',
+                zipBuf = buildStoreZip(goodZipEntries()),
+                sumsBuf = null,
+                sigText = null,
+                includeSig = true,
+                includeSums = true,
+                signingKey = kpPrimary,
+                extraAssets = []
+            } = {}) => {
+                const actualSums = sumsBuf ?? Buffer.from(`${sha256(zipBuf)}  ${zipName}\n`, 'utf8');
+                const actualSig = sigText ?? signBytes(signingKey, actualSums);
+                const zipUrl = `https://github.com/Django9944/antigravity-theme/releases/download/${tag}/${zipName}`;
+                const sumsUrl = `https://github.com/Django9944/antigravity-theme/releases/download/${tag}/SHA256SUMS.txt`;
+                const sigUrl = `https://github.com/Django9944/antigravity-theme/releases/download/${tag}/SHA256SUMS.txt.sig`;
+                const assets = [{ name: zipName, browser_download_url: zipUrl }, ...extraAssets];
+                if (includeSums) assets.push({ name: 'SHA256SUMS.txt', browser_download_url: sumsUrl });
+                if (includeSig) assets.push({ name: 'SHA256SUMS.txt.sig', browser_download_url: sigUrl });
+                return {
+                    'https://api.github.com/repos/Django9944/antigravity-theme/releases/latest': {
+                        body: JSON.stringify({
+                            tag_name: tag,
+                            published_at: '2026-12-01T00:00:00Z',
+                            html_url: `https://github.com/Django9944/antigravity-theme/releases/tag/${tag}`,
+                            body: 'Release notes',
+                            assets
+                        })
+                    },
+                    [zipUrl]: { body: zipBuf },
+                    [sumsUrl]: { body: actualSums },
+                    [sigUrl]: { body: actualSig }
+                };
+            };
+
+            // 2) fetchLatestRelease exported and works with injected requestFn
+            const fetched = await updater.fetchLatestRelease(
+                'Django9944/antigravity-theme',
+                'macos',
+                makeMockRequest(makeSignedReleaseRoutes())
             );
-            assert.deepEqual(fs.readdirSync(wd), []);
+            assert.equal(fetched.assetName, 'antigravity-theme-v0.2.8-macos.zip');
+            assert.ok(fetched.signatureUrl && fetched.signatureUrl.endsWith('/SHA256SUMS.txt.sig'));
+
+            // 3) Missing signature, tampered SHA256SUMS, bad signature, rogue key, missing local keys -> zero files written
+            const failBeforeWriteCases = [
+                ['missing signature', makeSignedReleaseRoutes({ includeSig: false }), localManifest],
+                ['tampered signature', makeSignedReleaseRoutes({ sigText: `${Buffer.alloc(64, 7).toString('base64')}\n` }), localManifest],
+                [
+                    '1-byte tampered SHA256SUMS',
+                    (() => {
+                        const zipBuf = buildStoreZip(goodZipEntries());
+                        const rawSums = Buffer.from(`${sha256(zipBuf)}  antigravity-theme-v0.2.8-macos.zip\n`, 'utf8');
+                        const sig = signBytes(kpPrimary, rawSums);
+                        const tampered = Buffer.concat([rawSums, Buffer.from(' ')]);
+                        return makeSignedReleaseRoutes({ zipBuf, sumsBuf: tampered, sigText: sig });
+                    })(),
+                    localManifest
+                ],
+                ['rogue signing key', makeSignedReleaseRoutes({ signingKey: kpRogue }), localManifest],
+                ['empty local releaseSigningKeys', makeSignedReleaseRoutes(), { ...localManifest, releaseSigningKeys: [] }]
+            ];
+            for (const [label, routes, manifestCfg] of failBeforeWriteCases) {
+                const wd = path.join(tmpDir, `upd-fail-${label.replace(/[^a-z0-9]/gi, '-')}`);
+                fs.mkdirSync(wd, { recursive: true });
+                await assert.rejects(
+                    () =>
+                        updater.downloadRelease({
+                            workDir: wd,
+                            manifest: manifestCfg,
+                            platform: 'macos',
+                            requestFn: makeMockRequest(routes)
+                        }),
+                    (err) => err && err.exitCode === 4,
+                    label
+                );
+                assert.deepEqual(fs.readdirSync(wd), [], `no files may be written on ${label}`);
+            }
+
+            // 4) Valid signature, mismatched ZIP checksum -> fails closed AND deletes downloaded ZIP
+            {
+                const wd = path.join(tmpDir, 'upd-bad-zip-sha');
+                fs.mkdirSync(wd, { recursive: true });
+                const fakeSums = Buffer.from(`${'0'.repeat(64)}  antigravity-theme-v0.2.8-macos.zip\n`, 'utf8');
+                const routes = makeSignedReleaseRoutes({ sumsBuf: fakeSums, signingKey: kpPrimary });
+                await assert.rejects(
+                    () =>
+                        updater.downloadRelease({
+                            workDir: wd,
+                            manifest: localManifest,
+                            platform: 'macos',
+                            requestFn: makeMockRequest(routes)
+                        }),
+                    (err) => err && err.exitCode === 4
+                );
+                assert.deepEqual(fs.readdirSync(wd), [], 'failed download must delete ZIP from workDir');
+            }
+
+            // 5) Missing platform asset (only windows/universal exists) -> fails closed
+            {
+                const wd = path.join(tmpDir, 'upd-wrong-plat');
+                fs.mkdirSync(wd, { recursive: true });
+                const routes = makeSignedReleaseRoutes({ zipName: 'antigravity-theme-v0.2.8-windows.zip' });
+                await assert.rejects(
+                    () =>
+                        updater.downloadRelease({
+                            workDir: wd,
+                            manifest: localManifest,
+                            platform: 'macos',
+                            requestFn: makeMockRequest(routes)
+                        }),
+                    (err) => err && err.exitCode === 4
+                );
+                assert.deepEqual(fs.readdirSync(wd), []);
+            }
+
+            // 6) Hostile ZIPs (../ traversal & symlink) and hostile manifests / extra files -> reject & clean up
+            const hostileArchiveCases = [
+                ['zip path traversal', buildStoreZip([...goodZipEntries(), { name: '../escape.txt', data: 'pwn' }])],
+                [
+                    'zip symlink entry',
+                    buildStoreZip([...goodZipEntries(), { name: 'leak.txt', data: '/etc/passwd', externalAttributes: 0o120777 << 16 }])
+                ],
+                ['missing manifest', buildStoreZip([{ name: 'dist/runtime/current.css', data: 'x' }])],
+                [
+                    'version type error',
+                    buildStoreZip(
+                        goodZipEntries({ version: 123, hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['current.css'] })
+                    )
+                ],
+                [
+                    'version tag mismatch',
+                    buildStoreZip(
+                        goodZipEntries({ version: 'v9.9.9', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['current.css'] })
+                    )
+                ],
+                [
+                    'invalid hookVersion',
+                    buildStoreZip(
+                        goodZipEntries({ version: 'v0.2.8', hookVersion: 'bad', payloadDir: 'dist/runtime', payloads: ['current.css'] })
+                    )
+                ],
+                [
+                    'evil payloadDir traversal',
+                    buildStoreZip(
+                        goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: '../outside', payloads: ['current.css'] })
+                    )
+                ],
+                [
+                    'evil payloadDir absolute',
+                    buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: '/tmp', payloads: ['current.css'] }))
+                ],
+                [
+                    'evil payloads entry',
+                    buildStoreZip(
+                        goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['../evil.js'] })
+                    )
+                ],
+                [
+                    'unauthorized payload file',
+                    buildStoreZip(
+                        goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['evil.js'] })
+                    )
+                ],
+                [
+                    'non-array payloads',
+                    buildStoreZip(
+                        goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: 'current.css' })
+                    )
+                ],
+                ['file outside platform allowlist', buildStoreZip([...goodZipEntries(), { name: 'extra.sh', data: 'echo rogue' }])]
+            ];
+            for (const [label, zipBuf] of hostileArchiveCases) {
+                const wd = path.join(tmpDir, `upd-hostile-${label.replace(/[^a-z0-9]/gi, '-')}`);
+                fs.mkdirSync(wd, { recursive: true });
+                const routes = makeSignedReleaseRoutes({ zipBuf });
+                await assert.rejects(
+                    () =>
+                        updater.downloadRelease({
+                            workDir: wd,
+                            manifest: localManifest,
+                            platform: 'macos',
+                            requestFn: makeMockRequest(routes)
+                        }),
+                    (err) => err && (err.exitCode === 4 || /unsafe|符号链接|越界|\.\./i.test(err.message)),
+                    label
+                );
+                assert.deepEqual(fs.readdirSync(wd), [], `hostile archive (${label}) must clean up workDir`);
+            }
+
+            // 7) Key rotation & end-to-end downloadRelease + applyUpdate succeeds with 2nd key
+            {
+                const wd = path.join(tmpDir, 'upd-e2e-ok');
+                fs.mkdirSync(wd, { recursive: true });
+                const routes = makeSignedReleaseRoutes({ signingKey: kpBackup });
+                const dl = await updater.downloadRelease({
+                    workDir: wd,
+                    manifest: localManifest,
+                    platform: 'macos',
+                    requestFn: makeMockRequest(routes)
+                });
+                assert.equal(dl.signatureVerified, true);
+                assert.equal(dl.signingKeyId, 'key-2');
+                assert.equal(dl.checksumVerified, true);
+                assert.equal(dl.newVersion, 'v0.2.8');
+
+                const repoDst = path.join(tmpDir, 'upd-e2e-repo');
+                const themeDst = path.join(tmpDir, 'upd-e2e-theme');
+                updater.applyUpdate(dl.stagingDir, repoDst, [themeDst], { platform: 'macos' });
+                assert.equal(fs.readFileSync(path.join(themeDst, 'current.css'), 'utf8'), '/* v0.2.8 css */');
+                assert.equal(fs.readFileSync(path.join(themeDst, 'current.js'), 'utf8'), '/* v0.2.8 js */');
+
+                // Tampering staging with an unlisted file before applyUpdate must fail and not touch target
+                fs.writeFileSync(path.join(dl.stagingDir, 'sneaky.txt'), 'nope');
+                const untouchedTheme = path.join(tmpDir, 'upd-untouched-theme');
+                fs.mkdirSync(untouchedTheme, { recursive: true });
+                fs.writeFileSync(path.join(untouchedTheme, 'current.css'), 'keep-me');
+                assert.throws(
+                    () =>
+                        updater.applyUpdate(dl.stagingDir, path.join(tmpDir, 'upd-untouched-repo'), [untouchedTheme], {
+                            platform: 'macos'
+                        }),
+                    (err) => err && err.exitCode === 4
+                );
+                assert.equal(fs.readFileSync(path.join(untouchedTheme, 'current.css'), 'utf8'), 'keep-me');
+            }
         }
-
-        // 6) Hostile ZIPs (../ traversal & symlink) and hostile manifests / extra files -> reject & clean up
-        const hostileArchiveCases = [
-            ['zip path traversal', buildStoreZip([...goodZipEntries(), { name: '../escape.txt', data: 'pwn' }])],
-            ['zip symlink entry', buildStoreZip([...goodZipEntries(), { name: 'leak.txt', data: '/etc/passwd', externalAttributes: (0o120777 << 16) }])],
-            ['missing manifest', buildStoreZip([{ name: 'dist/runtime/current.css', data: 'x' }])],
-            ['version type error', buildStoreZip(goodZipEntries({ version: 123, hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['current.css'] }))],
-            ['version tag mismatch', buildStoreZip(goodZipEntries({ version: 'v9.9.9', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['current.css'] }))],
-            ['invalid hookVersion', buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'bad', payloadDir: 'dist/runtime', payloads: ['current.css'] }))],
-            ['evil payloadDir traversal', buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: '../outside', payloads: ['current.css'] }))],
-            ['evil payloadDir absolute', buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: '/tmp', payloads: ['current.css'] }))],
-            ['evil payloads entry', buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['../evil.js'] }))],
-            ['unauthorized payload file', buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: ['evil.js'] }))],
-            ['non-array payloads', buildStoreZip(goodZipEntries({ version: 'v0.2.8', hookVersion: 'v2', payloadDir: 'dist/runtime', payloads: 'current.css' }))],
-            ['file outside platform allowlist', buildStoreZip([...goodZipEntries(), { name: 'extra.sh', data: 'echo rogue' }])]
-        ];
-        for (const [label, zipBuf] of hostileArchiveCases) {
-            const wd = path.join(tmpDir, `upd-hostile-${label.replace(/[^a-z0-9]/gi, '-')}`);
-            fs.mkdirSync(wd, { recursive: true });
-            const routes = makeSignedReleaseRoutes({ zipBuf });
-            await assert.rejects(
-                () => updater.downloadRelease({ workDir: wd, manifest: localManifest, platform: 'macos', requestFn: makeMockRequest(routes) }),
-                (err) => err && (err.exitCode === 4 || /unsafe|符号链接|越界|\.\./i.test(err.message)),
-                label
-            );
-            assert.deepEqual(fs.readdirSync(wd), [], `hostile archive (${label}) must clean up workDir`);
-        }
-
-        // 7) Key rotation & end-to-end downloadRelease + applyUpdate succeeds with 2nd key
-        {
-            const wd = path.join(tmpDir, 'upd-e2e-ok');
-            fs.mkdirSync(wd, { recursive: true });
-            const routes = makeSignedReleaseRoutes({ signingKey: kpBackup });
-            const dl = await updater.downloadRelease({ workDir: wd, manifest: localManifest, platform: 'macos', requestFn: makeMockRequest(routes) });
-            assert.equal(dl.signatureVerified, true);
-            assert.equal(dl.signingKeyId, 'key-2');
-            assert.equal(dl.checksumVerified, true);
-            assert.equal(dl.newVersion, 'v0.2.8');
-
-            const repoDst = path.join(tmpDir, 'upd-e2e-repo');
-            const themeDst = path.join(tmpDir, 'upd-e2e-theme');
-            updater.applyUpdate(dl.stagingDir, repoDst, [themeDst], { platform: 'macos' });
-            assert.equal(fs.readFileSync(path.join(themeDst, 'current.css'), 'utf8'), '/* v0.2.8 css */');
-            assert.equal(fs.readFileSync(path.join(themeDst, 'current.js'), 'utf8'), '/* v0.2.8 js */');
-
-            // Tampering staging with an unlisted file before applyUpdate must fail and not touch target
-            fs.writeFileSync(path.join(dl.stagingDir, 'sneaky.txt'), 'nope');
-            const untouchedTheme = path.join(tmpDir, 'upd-untouched-theme');
-            fs.mkdirSync(untouchedTheme, { recursive: true });
-            fs.writeFileSync(path.join(untouchedTheme, 'current.css'), 'keep-me');
-            assert.throws(
-                () => updater.applyUpdate(dl.stagingDir, path.join(tmpDir, 'upd-untouched-repo'), [untouchedTheme], { platform: 'macos' }),
-                (err) => err && err.exitCode === 4
-            );
-            assert.equal(fs.readFileSync(path.join(untouchedTheme, 'current.css'), 'utf8'), 'keep-me');
-        }
-    });
+    );
 
     test('core/updater.js applyUpdate commits manifest.json last and rolls back all modified files on mid-flight failure (UPD-03)', () => {
         const updater = require(UPDATER);
@@ -3298,19 +3753,35 @@ try {
         const repoDir = path.join(txWork, 'repo');
         const userTheme = path.join(txWork, 'user-custom-theme');
         const stageDir = path.join(txWork, 'staging');
-        for (const d of [path.join(repoDir, 'core'), path.join(repoDir, 'dist', 'runtime'), userTheme, path.join(stageDir, 'core'), path.join(stageDir, 'dist', 'runtime')]) {
+        for (const d of [
+            path.join(repoDir, 'core'),
+            path.join(repoDir, 'dist', 'runtime'),
+            userTheme,
+            path.join(stageDir, 'core'),
+            path.join(stageDir, 'dist', 'runtime')
+        ]) {
             fs.mkdirSync(d, { recursive: true });
         }
 
         const oldFiles = {
-            manifest: JSON.stringify({ version: 'v0.3.0', hookVersion: 'v3', payloadDir: 'dist/runtime', payloads: ['current.css', 'current.js'] }),
+            manifest: JSON.stringify({
+                version: 'v0.3.0',
+                hookVersion: 'v3',
+                payloadDir: 'dist/runtime',
+                payloads: ['current.css', 'current.js']
+            }),
             updater: '// updater v0.3.0\n',
             css: '/* old css */',
             js: '/* old js */',
             license: 'MIT old'
         };
         const newFiles = {
-            manifest: JSON.stringify({ version: 'v0.3.1', hookVersion: 'v3', payloadDir: 'dist/runtime', payloads: ['current.css', 'current.js'] }),
+            manifest: JSON.stringify({
+                version: 'v0.3.1',
+                hookVersion: 'v3',
+                payloadDir: 'dist/runtime',
+                payloads: ['current.css', 'current.js']
+            }),
             updater: '// updater v0.3.1\n',
             css: '/* new css */',
             js: '/* new js */',
@@ -3333,12 +3804,13 @@ try {
 
         // 1) Failure right before committing manifest.json must restore all earlier swapped files in repoDir & userTheme
         assert.throws(
-            () => updater.applyUpdate(stageDir, repoDir, [userTheme], {
-                platform: 'macos',
-                onBeforeCommitFile: (op) => {
-                    if (op.relPath === 'manifest.json') throw new Error('simulated disk failure');
-                }
-            }),
+            () =>
+                updater.applyUpdate(stageDir, repoDir, [userTheme], {
+                    platform: 'macos',
+                    onBeforeCommitFile: (op) => {
+                        if (op.relPath === 'manifest.json') throw new Error('simulated disk failure');
+                    }
+                }),
             /simulated disk failure/
         );
         assert.equal(fs.readFileSync(path.join(repoDir, 'manifest.json'), 'utf8'), oldFiles.manifest);
@@ -3348,8 +3820,14 @@ try {
         assert.equal(fs.readFileSync(path.join(userTheme, 'current.css'), 'utf8'), oldFiles.css);
         assert.equal(fs.readFileSync(path.join(userTheme, 'current.js'), 'utf8'), oldFiles.js);
         const listAll = (d) => fs.readdirSync(d, { recursive: true, encoding: 'utf8' });
-        assert.ok(!listAll(repoDir).some((n) => n.includes('.agt-stage-') || n.includes('.agt-bak-')), 'rollback must clean repo temp files');
-        assert.ok(!listAll(userTheme).some((n) => n.includes('.agt-stage-') || n.includes('.agt-bak-')), 'rollback must clean userTheme temp files');
+        assert.ok(
+            !listAll(repoDir).some((n) => n.includes('.agt-stage-') || n.includes('.agt-bak-')),
+            'rollback must clean repo temp files'
+        );
+        assert.ok(
+            !listAll(userTheme).some((n) => n.includes('.agt-stage-') || n.includes('.agt-bak-')),
+            'rollback must clean userTheme temp files'
+        );
 
         // 2) Success path commits manifest.json strictly last and cleans all temp/backup files
         const commitOrder = [];
@@ -3370,16 +3848,63 @@ try {
         const badDir = fs.mkdtempSync(path.join(tmpDir, 'bad-asar-'));
         const badCases = [
             ['truncated-8b', Buffer.alloc(8, 0)],
-            ['bad-magic-u0', (() => { const b = Buffer.alloc(32, 0); b.writeUInt32LE(99, 0); return b; })()],
-            ['oversized-header', (() => { const b = Buffer.alloc(32, 0); b.writeUInt32LE(4, 0); b.writeUInt32LE(99999, 4); b.writeUInt32LE(99995, 8); b.writeUInt32LE(50, 12); return b; })()],
-            ['corrupt-json', (() => { const j = Buffer.from('{bad json'); const b = Buffer.alloc(16 + j.length); b.writeUInt32LE(4, 0); b.writeUInt32LE(8 + j.length, 4); b.writeUInt32LE(4 + j.length, 8); b.writeUInt32LE(j.length, 12); j.copy(b, 16); return b; })()],
-            ['oob-utils-entry', (() => { const j = Buffer.from(JSON.stringify({ files: { dist: { files: { 'utils.js': { size: 9999, offset: '5000' } } } } })); const b = Buffer.alloc(16 + j.length); b.writeUInt32LE(4, 0); b.writeUInt32LE(8 + j.length, 4); b.writeUInt32LE(4 + j.length, 8); b.writeUInt32LE(j.length, 12); j.copy(b, 16); return b; })()]
+            [
+                'bad-magic-u0',
+                (() => {
+                    const b = Buffer.alloc(32, 0);
+                    b.writeUInt32LE(99, 0);
+                    return b;
+                })()
+            ],
+            [
+                'oversized-header',
+                (() => {
+                    const b = Buffer.alloc(32, 0);
+                    b.writeUInt32LE(4, 0);
+                    b.writeUInt32LE(99999, 4);
+                    b.writeUInt32LE(99995, 8);
+                    b.writeUInt32LE(50, 12);
+                    return b;
+                })()
+            ],
+            [
+                'corrupt-json',
+                (() => {
+                    const j = Buffer.from('{bad json');
+                    const b = Buffer.alloc(16 + j.length);
+                    b.writeUInt32LE(4, 0);
+                    b.writeUInt32LE(8 + j.length, 4);
+                    b.writeUInt32LE(4 + j.length, 8);
+                    b.writeUInt32LE(j.length, 12);
+                    j.copy(b, 16);
+                    return b;
+                })()
+            ],
+            [
+                'oob-utils-entry',
+                (() => {
+                    const j = Buffer.from(JSON.stringify({ files: { dist: { files: { 'utils.js': { size: 9999, offset: '5000' } } } } }));
+                    const b = Buffer.alloc(16 + j.length);
+                    b.writeUInt32LE(4, 0);
+                    b.writeUInt32LE(8 + j.length, 4);
+                    b.writeUInt32LE(4 + j.length, 8);
+                    b.writeUInt32LE(j.length, 12);
+                    j.copy(b, 16);
+                    return b;
+                })()
+            ]
         ];
         for (const [label, buf] of badCases) {
             const p = path.join(badDir, `${label}.asar`);
             fs.writeFileSync(p, buf);
             const before = sha256(buf);
-            for (const args of [['inspect', p], ['inspect', p, '--json'], ['doctor', p, '--json'], ['inject', p, path.join(badDir, `${label}.out`)], ['strip', p, path.join(badDir, `${label}.strip`)]]) {
+            for (const args of [
+                ['inspect', p],
+                ['inspect', p, '--json'],
+                ['doctor', p, '--json'],
+                ['inject', p, path.join(badDir, `${label}.out`)],
+                ['strip', p, path.join(badDir, `${label}.strip`)]
+            ]) {
                 const res = runPatcher(args);
                 assert.notEqual(res.status, 0, `${label} ${args[0]} must exit non-zero`);
             }
@@ -3400,7 +3925,21 @@ try {
         assert.ok(shText.includes('xcode-select -p'), 'install.sh must check xcode-select -p before using /usr/bin/python3 on macOS');
 
         const patcher = require(PATCHER);
-        for (const fn of ['loadManifest', 'loadHookBody', 'buildHookBlock', 'getEngineConfig', 'findAnchor', 'stripHooksFromText', 'parseAsar', 'verifyNodeIntegrity', 'verifyAllBounds', 'writeRebuiltAsar', 'inspectHostFuses', 'runCli', 'main']) {
+        for (const fn of [
+            'loadManifest',
+            'loadHookBody',
+            'buildHookBlock',
+            'getEngineConfig',
+            'findAnchor',
+            'stripHooksFromText',
+            'parseAsar',
+            'verifyNodeIntegrity',
+            'verifyAllBounds',
+            'writeRebuiltAsar',
+            'inspectHostFuses',
+            'runCli',
+            'main'
+        ]) {
             assert.equal(typeof patcher[fn], 'function', `core/asar-patcher.js must export ${fn}`);
         }
 
@@ -3428,7 +3967,10 @@ try {
                 isDestroyed: () => false,
                 webContents: {
                     isDestroyed: () => false,
-                    on: (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); },
+                    on: (ev, fn) => {
+                        if (!listeners[ev]) listeners[ev] = [];
+                        listeners[ev].push(fn);
+                    },
                     insertCSS: () => Promise.resolve('css-1'),
                     removeInsertedCSS: () => Promise.resolve(),
                     executeJavaScript: () => Promise.resolve()
@@ -3439,7 +3981,9 @@ try {
                     probedFiles.push(p);
                     throw new Error('ENOENT');
                 },
-                readFileSync: () => { throw new Error('ENOENT'); }
+                readFileSync: () => {
+                    throw new Error('ENOENT');
+                }
             };
             const mockElectron = {
                 app: {
@@ -3451,7 +3995,14 @@ try {
                 }
             };
             const sandbox = {
-                require: (mod) => (mod === 'path' ? pathImpl : mod === 'fs' ? mockFs : (() => { throw new Error(`unexpected require: ${mod}`); })()),
+                require: (mod) =>
+                    mod === 'path'
+                        ? pathImpl
+                        : mod === 'fs'
+                          ? mockFs
+                          : (() => {
+                                throw new Error(`unexpected require: ${mod}`);
+                            })(),
                 process: { platform: platformName, resourcesPath, env },
                 win: mockWin,
                 electron_1: mockElectron
@@ -3572,9 +4123,15 @@ try {
             const v2Asar = path.join(work, 'v2.asar');
             const pyUp = path.join(work, 'py-v3.asar');
             const pyStr = path.join(work, 'py-str.asar');
-            assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inspect', v2Asar], { encoding: 'utf8' }).stdout.trim(), 'PATCHED_LEGACY');
+            assert.equal(
+                spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inspect', v2Asar], { encoding: 'utf8' }).stdout.trim(),
+                'PATCHED_LEGACY'
+            );
             assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inject', v2Asar, pyUp], { encoding: 'utf8' }).status, 0);
-            assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inspect', pyUp], { encoding: 'utf8' }).stdout.trim(), 'PATCHED_V3');
+            assert.equal(
+                spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'inspect', pyUp], { encoding: 'utf8' }).stdout.trim(),
+                'PATCHED_V3'
+            );
             assert.equal(spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, 'strip', v2Asar, pyStr], { encoding: 'utf8' }).status, 0);
             assert.equal(sha256(fs.readFileSync(pyStr)), stockHash);
         }
@@ -3592,27 +4149,101 @@ try {
         const corruptDir = fs.mkdtempSync(path.join(tmpDir, 'parity-corrupt-'));
         const corruptCases = [
             ['truncated-8b', Buffer.alloc(8, 0)],
-            ['bad-magic-u0', (() => { const b = Buffer.alloc(32, 0); b.writeUInt32LE(99, 0); return b; })()],
-            ['zero-json-len', (() => { const b = Buffer.alloc(32, 0); b.writeUInt32LE(4, 0); return b; })()],
-            ['oversized-header', (() => { const b = Buffer.alloc(32, 0); b.writeUInt32LE(4, 0); b.writeUInt32LE(99999, 4); b.writeUInt32LE(99995, 8); b.writeUInt32LE(50, 12); return b; })()],
-            ['corrupt-json', (() => { const j = Buffer.from('{bad json'); const b = Buffer.alloc(16 + j.length); b.writeUInt32LE(4, 0); b.writeUInt32LE(8 + j.length, 4); b.writeUInt32LE(4 + j.length, 8); b.writeUInt32LE(j.length, 12); j.copy(b, 16); return b; })()],
-            ['missing-utils', (() => { const j = Buffer.from(JSON.stringify({ files: { 'package.json': { size: 2, offset: '0' } } })); const b = Buffer.alloc(16 + j.length + 2); b.writeUInt32LE(4, 0); b.writeUInt32LE(8 + j.length, 4); b.writeUInt32LE(4 + j.length, 8); b.writeUInt32LE(j.length, 12); j.copy(b, 16); Buffer.from('{}').copy(b, 16 + j.length); return b; })()],
-            ['oob-utils', (() => { const j = Buffer.from(JSON.stringify({ files: { dist: { files: { 'utils.js': { size: 9999, offset: '5000' } } } } })); const b = Buffer.alloc(16 + j.length); b.writeUInt32LE(4, 0); b.writeUInt32LE(8 + j.length, 4); b.writeUInt32LE(4 + j.length, 8); b.writeUInt32LE(j.length, 12); j.copy(b, 16); return b; })()]
+            [
+                'bad-magic-u0',
+                (() => {
+                    const b = Buffer.alloc(32, 0);
+                    b.writeUInt32LE(99, 0);
+                    return b;
+                })()
+            ],
+            [
+                'zero-json-len',
+                (() => {
+                    const b = Buffer.alloc(32, 0);
+                    b.writeUInt32LE(4, 0);
+                    return b;
+                })()
+            ],
+            [
+                'oversized-header',
+                (() => {
+                    const b = Buffer.alloc(32, 0);
+                    b.writeUInt32LE(4, 0);
+                    b.writeUInt32LE(99999, 4);
+                    b.writeUInt32LE(99995, 8);
+                    b.writeUInt32LE(50, 12);
+                    return b;
+                })()
+            ],
+            [
+                'corrupt-json',
+                (() => {
+                    const j = Buffer.from('{bad json');
+                    const b = Buffer.alloc(16 + j.length);
+                    b.writeUInt32LE(4, 0);
+                    b.writeUInt32LE(8 + j.length, 4);
+                    b.writeUInt32LE(4 + j.length, 8);
+                    b.writeUInt32LE(j.length, 12);
+                    j.copy(b, 16);
+                    return b;
+                })()
+            ],
+            [
+                'missing-utils',
+                (() => {
+                    const j = Buffer.from(JSON.stringify({ files: { 'package.json': { size: 2, offset: '0' } } }));
+                    const b = Buffer.alloc(16 + j.length + 2);
+                    b.writeUInt32LE(4, 0);
+                    b.writeUInt32LE(8 + j.length, 4);
+                    b.writeUInt32LE(4 + j.length, 8);
+                    b.writeUInt32LE(j.length, 12);
+                    j.copy(b, 16);
+                    Buffer.from('{}').copy(b, 16 + j.length);
+                    return b;
+                })()
+            ],
+            [
+                'oob-utils',
+                (() => {
+                    const j = Buffer.from(JSON.stringify({ files: { dist: { files: { 'utils.js': { size: 9999, offset: '5000' } } } } }));
+                    const b = Buffer.alloc(16 + j.length);
+                    b.writeUInt32LE(4, 0);
+                    b.writeUInt32LE(8 + j.length, 4);
+                    b.writeUInt32LE(4 + j.length, 8);
+                    b.writeUInt32LE(j.length, 12);
+                    j.copy(b, 16);
+                    return b;
+                })()
+            ]
         ];
         for (const [label, buf] of corruptCases) {
             const target = path.join(corruptDir, `${label}.asar`);
             fs.writeFileSync(target, buf);
-            for (const sub of [['inspect'], ['inspect', '--json'], ['verify-patched'], ['verify-clean'], ['inject', path.join(corruptDir, `${label}.js.inj`)], ['strip', path.join(corruptDir, `${label}.js.str`)]]) {
+            for (const sub of [
+                ['inspect'],
+                ['inspect', '--json'],
+                ['verify-patched'],
+                ['verify-clean'],
+                ['inject', path.join(corruptDir, `${label}.js.inj`)],
+                ['strip', path.join(corruptDir, `${label}.js.str`)]
+            ]) {
                 const jsArgs = sub;
-                const pyArgs = sub.length === 2 && !sub[1].startsWith('--')
-                    ? [sub[0], target, `${sub[1]}.py`]
-                    : sub.length === 2
-                        ? [sub[0], target, sub[1]]
-                        : [sub[0], target];
-                const jsFixed = sub.length === 2 && !sub[1].startsWith('--') ? [sub[0], target, sub[1]] : [sub[0], target, ...(sub[1] ? [sub[1]] : [])];
+                const pyArgs =
+                    sub.length === 2 && !sub[1].startsWith('--')
+                        ? [sub[0], target, `${sub[1]}.py`]
+                        : sub.length === 2
+                          ? [sub[0], target, sub[1]]
+                          : [sub[0], target];
+                const jsFixed =
+                    sub.length === 2 && !sub[1].startsWith('--') ? [sub[0], target, sub[1]] : [sub[0], target, ...(sub[1] ? [sub[1]] : [])];
                 const jsRes = runPatcher(jsFixed);
                 const pyRes = spawnSync('python3', [PY_PATCHER, MANIFEST_PATH, ...pyArgs], { encoding: 'utf8' });
-                assert.equal(pyRes.status, jsRes.status, `${label} ${jsArgs.join(' ')}: exit mismatch js=${jsRes.status} py=${pyRes.status}`);
+                assert.equal(
+                    pyRes.status,
+                    jsRes.status,
+                    `${label} ${jsArgs.join(' ')}: exit mismatch js=${jsRes.status} py=${pyRes.status}`
+                );
                 assert.notEqual(jsRes.status, 0, `${label} ${jsArgs.join(' ')} must exit non-zero`);
                 assert.equal(normalizeEol(pyRes.stdout), jsRes.stdout, `${label} ${jsArgs.join(' ')}: stdout mismatch`);
             }
@@ -3663,8 +4294,12 @@ try {
             let out = '';
             let err = '';
             const io = {
-                log: (m = '') => { out += `${String(m)}\n`; },
-                error: (m = '') => { err += `${String(m)}\n`; }
+                log: (m = '') => {
+                    out += `${String(m)}\n`;
+                },
+                error: (m = '') => {
+                    err += `${String(m)}\n`;
+                }
             };
             const code = patcher.runCli(args, io);
             return { status: code, stdout: out, stderr: err };
@@ -3722,7 +4357,10 @@ try {
             ].join('\n'),
             'utf8'
         );
-        const pyBatch = spawnSync('python3', [pyDriver, PY_PATCHER, batchInput, MANIFEST_PATH], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+        const pyBatch = spawnSync('python3', [pyDriver, PY_PATCHER, batchInput, MANIFEST_PATH], {
+            encoding: 'utf8',
+            maxBuffer: 32 * 1024 * 1024
+        });
         assert.equal(pyBatch.status, 0, `Python 200-case parity driver failed:\n${pyBatch.stderr}`);
         const pyResults = JSON.parse(pyBatch.stdout);
         assert.equal(pyResults.length, 200);
@@ -3734,7 +4372,11 @@ try {
                 if (j[stepName] === null || p[stepName] === null) {
                     assert.equal(p[stepName], j[stepName], `case ${i} ${stepName}: existence mismatch`);
                 } else {
-                    assert.equal(p[stepName].status, j[stepName].status, `case ${i} ${stepName}: exit code mismatch (js=${j[stepName].status}, py=${p[stepName].status}, jsErr=${j[stepName].stderr}, pyErr=${p[stepName].stderr})`);
+                    assert.equal(
+                        p[stepName].status,
+                        j[stepName].status,
+                        `case ${i} ${stepName}: exit code mismatch (js=${j[stepName].status}, py=${p[stepName].status}, jsErr=${j[stepName].stderr}, pyErr=${p[stepName].stderr})`
+                    );
                     assert.equal(normalizeEol(p[stepName].stdout), j[stepName].stdout, `case ${i} ${stepName}: stdout mismatch`);
                 }
             }
@@ -3743,7 +4385,8 @@ try {
         }
     });
 
-    const UPSTREAM_ZIP_URL = 'https://storage.googleapis.com/antigravity-public/antigravity-hub/2.36.0-5596661662220288/darwin-arm/Antigravity.zip';
+    const UPSTREAM_ZIP_URL =
+        'https://storage.googleapis.com/antigravity-public/antigravity-hub/2.36.0-5596661662220288/darwin-arm/Antigravity.zip';
     const upstreamYaml = (overrides = {}) => {
         const o = {
             version: '2.36.0',
@@ -3752,7 +4395,15 @@ try {
             size: '215731561',
             ...overrides
         };
-        return [`version: ${o.version}`, 'files:', `  - url: ${o.url}`, `    sha512: ${o.sha512}`, `    size: ${o.size}`, 'path: Antigravity.zip', `sha512: ${o.sha512}`].join('\n');
+        return [
+            `version: ${o.version}`,
+            'files:',
+            `  - url: ${o.url}`,
+            `    sha512: ${o.sha512}`,
+            `    size: ${o.size}`,
+            'path: Antigravity.zip',
+            `sha512: ${o.sha512}`
+        ].join('\n');
     };
 
     test('upstream watch: parseUpstreamChannel accepts the real manifest shape and rejects bad or hostile manifests', () => {
@@ -3768,9 +4419,21 @@ try {
             ['HTML after a YAML-ish prefix', `version: 2.36.0\n<html>oops</html>`, /HTML/],
             ['file URL', upstreamYaml({ url: 'file:///etc/passwd' }), /non-https/],
             ['http URL', upstreamYaml({ url: UPSTREAM_ZIP_URL.replace('https:', 'http:') }), /non-https/],
-            ['host outside allowlist', upstreamYaml({ url: 'https://storage.googleapis.com.evil.example/antigravity-public/antigravity-hub/2.36.0-1/x.zip' }), /allowlist/],
-            ['credentials in URL', upstreamYaml({ url: 'https://user:pw@storage.googleapis.com/antigravity-public/antigravity-hub/2.36.0-1/x.zip' }), /credentials/],
-            ['path outside the hub prefix', upstreamYaml({ url: 'https://storage.googleapis.com/other-bucket/antigravity-hub/2.36.0-1/x.zip' }), /outside/],
+            [
+                'host outside allowlist',
+                upstreamYaml({ url: 'https://storage.googleapis.com.evil.example/antigravity-public/antigravity-hub/2.36.0-1/x.zip' }),
+                /allowlist/
+            ],
+            [
+                'credentials in URL',
+                upstreamYaml({ url: 'https://user:pw@storage.googleapis.com/antigravity-public/antigravity-hub/2.36.0-1/x.zip' }),
+                /credentials/
+            ],
+            [
+                'path outside the hub prefix',
+                upstreamYaml({ url: 'https://storage.googleapis.com/other-bucket/antigravity-hub/2.36.0-1/x.zip' }),
+                /outside/
+            ],
             ['non-SemVer version', upstreamYaml({ version: 'latest' }), /invalid version/],
             ['two-part version', upstreamYaml({ version: '2.36' }), /invalid version/],
             ['build id for another version', upstreamYaml({ version: '2.37.0' }), /build id/],
@@ -3825,40 +4488,66 @@ try {
         return req;
     };
 
-    await testAsync('upstream watch: downloadVerified checks size and sha512, stays on allowlisted https hosts, and deletes failed downloads', async () => {
-        const payload = Buffer.from('fake Antigravity.zip payload');
-        const expected = { size: payload.length, sha512: crypto.createHash('sha512').update(payload).digest('base64') };
-        const dl = (name) => path.join(tmpDir, `upstream-${name}.zip`);
-        const opts = (routes) => ({ requestFn: upstreamMock(routes), timeoutMs: 5000 });
+    await testAsync(
+        'upstream watch: downloadVerified checks size and sha512, stays on allowlisted https hosts, and deletes failed downloads',
+        async () => {
+            const payload = Buffer.from('fake Antigravity.zip payload');
+            const expected = { size: payload.length, sha512: crypto.createHash('sha512').update(payload).digest('base64') };
+            const dl = (name) => path.join(tmpDir, `upstream-${name}.zip`);
+            const opts = (routes) => ({ requestFn: upstreamMock(routes), timeoutMs: 5000 });
 
-        await downloadVerified(UPSTREAM_ZIP_URL, dl('ok'), expected, opts({ [UPSTREAM_ZIP_URL]: { statusCode: 200, chunks: [payload.subarray(0, 5), payload.subarray(5)] } }));
-        assert.deepEqual(fs.readFileSync(dl('ok')), payload);
+            await downloadVerified(
+                UPSTREAM_ZIP_URL,
+                dl('ok'),
+                expected,
+                opts({ [UPSTREAM_ZIP_URL]: { statusCode: 200, chunks: [payload.subarray(0, 5), payload.subarray(5)] } })
+            );
+            assert.deepEqual(fs.readFileSync(dl('ok')), payload);
 
-        const failures = [
-            ['short body', { [UPSTREAM_ZIP_URL]: { statusCode: 200, chunks: [payload.subarray(1)] } }, /expected/],
-            ['oversized body', { [UPSTREAM_ZIP_URL]: { statusCode: 200, chunks: [payload, 'x'] } }, /declared size/],
-            ['sha512 mismatch', { [UPSTREAM_ZIP_URL]: { statusCode: 200, chunks: [Buffer.from(payload).fill(0x41)] } }, /sha512/],
-            ['non-2xx', { [UPSTREAM_ZIP_URL]: { statusCode: 403, chunks: [] } }, /HTTP 403/],
-            ['redirect to another host', { [UPSTREAM_ZIP_URL]: { statusCode: 302, headers: { location: 'https://evil.example.com/a.zip' } } }, /allowlist/],
-            ['redirect to http', { [UPSTREAM_ZIP_URL]: { statusCode: 302, headers: { location: UPSTREAM_ZIP_URL.replace('https:', 'http:') } } }, /non-https/],
-            ['redirect loop', { [UPSTREAM_ZIP_URL]: { statusCode: 302, headers: { location: UPSTREAM_ZIP_URL } } }, /Too many redirects/]
-        ];
-        for (const [label, routes, pattern] of failures) {
-            const target = dl(label.replace(/\W+/g, '-'));
-            await assert.rejects(() => downloadVerified(UPSTREAM_ZIP_URL, target, expected, opts(routes)), pattern, label);
-            assert.equal(fs.existsSync(target), false, `${label}: failed download must be deleted`);
+            const failures = [
+                ['short body', { [UPSTREAM_ZIP_URL]: { statusCode: 200, chunks: [payload.subarray(1)] } }, /expected/],
+                ['oversized body', { [UPSTREAM_ZIP_URL]: { statusCode: 200, chunks: [payload, 'x'] } }, /declared size/],
+                ['sha512 mismatch', { [UPSTREAM_ZIP_URL]: { statusCode: 200, chunks: [Buffer.from(payload).fill(0x41)] } }, /sha512/],
+                ['non-2xx', { [UPSTREAM_ZIP_URL]: { statusCode: 403, chunks: [] } }, /HTTP 403/],
+                [
+                    'redirect to another host',
+                    { [UPSTREAM_ZIP_URL]: { statusCode: 302, headers: { location: 'https://evil.example.com/a.zip' } } },
+                    /allowlist/
+                ],
+                [
+                    'redirect to http',
+                    { [UPSTREAM_ZIP_URL]: { statusCode: 302, headers: { location: UPSTREAM_ZIP_URL.replace('https:', 'http:') } } },
+                    /non-https/
+                ],
+                [
+                    'redirect loop',
+                    { [UPSTREAM_ZIP_URL]: { statusCode: 302, headers: { location: UPSTREAM_ZIP_URL } } },
+                    /Too many redirects/
+                ]
+            ];
+            for (const [label, routes, pattern] of failures) {
+                const target = dl(label.replace(/\W+/g, '-'));
+                await assert.rejects(() => downloadVerified(UPSTREAM_ZIP_URL, target, expected, opts(routes)), pattern, label);
+                assert.equal(fs.existsSync(target), false, `${label}: failed download must be deleted`);
+            }
+
+            const yamlUrl = 'https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml';
+            const yamlHost = ['antigravity-hub-auto-updater-974169037036.us-central1.run.app'];
+            const big = { [yamlUrl]: { statusCode: 200, chunks: ['x'.repeat(600), 'y'.repeat(600)] } };
+            await assert.rejects(
+                () => fetchBuffer(yamlUrl, { allowedHosts: yamlHost, maxBytes: 1024, requestFn: upstreamMock(big) }),
+                /limit/
+            );
+            const declared = { [yamlUrl]: { statusCode: 200, headers: { 'content-length': '4096' }, chunks: [] } };
+            await assert.rejects(
+                () => fetchBuffer(yamlUrl, { allowedHosts: yamlHost, maxBytes: 1024, requestFn: upstreamMock(declared) }),
+                /declares/
+            );
+            const okYaml = { [yamlUrl]: { statusCode: 200, chunks: [upstreamYaml()] } };
+            const buf = await fetchBuffer(yamlUrl, { allowedHosts: yamlHost, maxBytes: 1024, requestFn: upstreamMock(okYaml) });
+            assert.equal(parseUpstreamChannel(buf.toString('utf8'), 'mac_arm64').version, '2.36.0');
         }
-
-        const yamlUrl = 'https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml';
-        const yamlHost = ['antigravity-hub-auto-updater-974169037036.us-central1.run.app'];
-        const big = { [yamlUrl]: { statusCode: 200, chunks: ['x'.repeat(600), 'y'.repeat(600)] } };
-        await assert.rejects(() => fetchBuffer(yamlUrl, { allowedHosts: yamlHost, maxBytes: 1024, requestFn: upstreamMock(big) }), /limit/);
-        const declared = { [yamlUrl]: { statusCode: 200, headers: { 'content-length': '4096' }, chunks: [] } };
-        await assert.rejects(() => fetchBuffer(yamlUrl, { allowedHosts: yamlHost, maxBytes: 1024, requestFn: upstreamMock(declared) }), /declares/);
-        const okYaml = { [yamlUrl]: { statusCode: 200, chunks: [upstreamYaml()] } };
-        const buf = await fetchBuffer(yamlUrl, { allowedHosts: yamlHost, maxBytes: 1024, requestFn: upstreamMock(okYaml) });
-        assert.equal(parseUpstreamChannel(buf.toString('utf8'), 'mac_arm64').version, '2.36.0');
-    });
+    );
 
     const zipAvailable = !spawnSync('zip', ['-v'], { stdio: 'ignore' }).error && !spawnSync('unzip', ['-v'], { stdio: 'ignore' }).error;
     if (!zipAvailable || process.platform === 'win32') {
@@ -3903,15 +4592,22 @@ try {
         const hostile = '```\n@everyone [click](javascript:alert(1)) <img src=x onerror=alert(1)>';
         assert.equal(markdownCode('@x`y'), '`` @x`y ``');
         assert.equal(markdownCode('a\nb'), '`a b`');
-        const body = renderTrackingIssueBody({
-            buildId: '2.36.0-5596661662220288',
-            latestHostVersion: '2.36.0',
-            verifiedHostVersion: '2.35.2',
-            themeVersion: 'v0.2.6',
-            hostVersionStatus: 'new',
-            platforms: { mac_arm64: { url: UPSTREAM_ZIP_URL } },
-            asarVerification: { compatible: false, doctor: { matchedAnchor: hostile, asarSha256: 'abc', asarSize: 1 }, candidateHints: [hostile, 'L2: ok'] }
-        }, 'https://github.com/Django9944/antigravity-theme/pull/99');
+        const body = renderTrackingIssueBody(
+            {
+                buildId: '2.36.0-5596661662220288',
+                latestHostVersion: '2.36.0',
+                verifiedHostVersion: '2.35.2',
+                themeVersion: 'v0.2.6',
+                hostVersionStatus: 'new',
+                platforms: { mac_arm64: { url: UPSTREAM_ZIP_URL } },
+                asarVerification: {
+                    compatible: false,
+                    doctor: { matchedAnchor: hostile, asarSha256: 'abc', asarSize: 1 },
+                    candidateHints: [hostile, 'L2: ok']
+                }
+            },
+            'https://github.com/Django9944/antigravity-theme/pull/99'
+        );
         assert.ok(body.startsWith('<!-- antigravity-build:2.36.0-5596661662220288 -->\n'));
         // The hints block uses a fence longer than any backtick run in the hints, so it cannot be closed early.
         assert.ok(body.includes('\n````text\n```\n@everyone'), body);

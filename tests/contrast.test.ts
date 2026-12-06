@@ -3,11 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { blendOver } from '../src/core/color.js';
-import {
-  apcaContrast,
-  wcagContrast,
-  worstCaseGlassContrast,
-} from '../src/core/contrast.js';
+import { apcaContrast, wcagContrast, worstCaseGlassContrast } from '../src/core/contrast.js';
 import { VARIANTS } from '../src/variants.js';
 import { parseCssVariableBlocks } from './schema.test.js';
 
@@ -51,22 +47,13 @@ function val(group: Record<string, TokenNode>, key: string): string {
   return token.$value;
 }
 
-function assertSignedApca(
-  fgHex: string,
-  bgHex: string,
-  minAbsLc: number,
-  isDark: boolean,
-  label: string,
-): number {
+function assertSignedApca(fgHex: string, bgHex: string, minAbsLc: number, isDark: boolean, label: string): number {
   const signed = apcaContrast(fgHex, bgHex);
   const abs = Math.abs(signed);
   if (isDark) {
     expect(signed, `${label} expected light-on-dark (<0), got ${signed.toFixed(1)}`).toBeLessThan(0);
   } else {
-    expect(
-      signed,
-      `${label} expected dark-on-light (>0), got ${signed.toFixed(1)}`,
-    ).toBeGreaterThan(0);
+    expect(signed, `${label} expected dark-on-light (>0), got ${signed.toFixed(1)}`).toBeGreaterThan(0);
   }
   expect(abs, `${label} |APCA|=${abs.toFixed(1)} < ${minAbsLc}`).toBeGreaterThanOrEqual(minAbsLc);
   return abs;
@@ -76,9 +63,7 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
   for (const variant of VARIANTS) {
     const isDark = variant.mode === 'dark' || variant.mode === 'hc-dark';
     const variantDir = resolve(DIST_DIR, variant.id);
-    const theme = JSON.parse(
-      readFileSync(resolve(variantDir, 'theme.json'), 'utf8'),
-    ) as CompiledThemeJson;
+    const theme = JSON.parse(readFileSync(resolve(variantDir, 'theme.json'), 'utf8')) as CompiledThemeJson;
     const css = readFileSync(resolve(variantDir, 'variables.css'), 'utf8');
     const { baseVars, reducedVars } = parseCssVariableBlocks(css, variant.id);
     const mermaid = JSON.parse(readFileSync(resolve(variantDir, 'mermaid.json'), 'utf8')) as {
@@ -116,9 +101,7 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
 
         for (const [name, bg] of solidBackdrops) {
           assertSignedApca(fgPrimary, bg, 75, isDark, `fg.primary@${name}`);
-          expect(wcagContrast(fgPrimary, bg), `WCAG fg.primary@${name}`).toBeGreaterThanOrEqual(
-            4.5,
-          );
+          expect(wcagContrast(fgPrimary, bg), `WCAG fg.primary@${name}`).toBeGreaterThanOrEqual(4.5);
         }
 
         // Secondary prose on canvas and shell
@@ -153,13 +136,7 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
           expect(res.minWcag, `${name} worst-case WCAG`).toBeGreaterThanOrEqual(4.5);
 
           const balancedComposite = blendOver(glassBg, balancedBackdrop);
-          assertSignedApca(
-            fgPrimary,
-            balancedComposite,
-            78,
-            isDark,
-            `balanced-${name}@${balancedBackdrop}`,
-          );
+          assertSignedApca(fgPrimary, balancedComposite, 78, isDark, `balanced-${name}@${balancedBackdrop}`);
         }
       });
 
@@ -208,13 +185,7 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
           isDark,
           'mermaid.primaryText',
         );
-        assertSignedApca(
-          mermaid.themeVariables['lineColor']!,
-          canvas,
-          30,
-          isDark,
-          'mermaid.lineColor',
-        );
+        assertSignedApca(mermaid.themeVariables['lineColor']!, canvas, 30, isDark, 'mermaid.lineColor');
         assertSignedApca(
           mermaid.themeVariables['noteTextColor']!,
           mermaid.themeVariables['noteBkgColor']!,
@@ -248,9 +219,7 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
           isDark,
           'thinkingFg@thinkingBg',
         );
-        expect(wcagContrast(val(theme.agent, 'thinkingFg'), compositedThinkingBg)).toBeGreaterThanOrEqual(
-          3.0,
-        );
+        expect(wcagContrast(val(theme.agent, 'thinkingFg'), compositedThinkingBg)).toBeGreaterThanOrEqual(3.0);
         expect(
           primaryApca - thinkingApca,
           'Thinking block must remain visually subordinate to primary prose',
@@ -277,28 +246,18 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
 
         // Approve CTA & Needs Approval banner
         expect(
-          Math.abs(
-            apcaContrast(val(theme.agent, 'approveBtnFg'), val(theme.agent, 'approveBtnBg')),
-          ),
+          Math.abs(apcaContrast(val(theme.agent, 'approveBtnFg'), val(theme.agent, 'approveBtnBg'))),
         ).toBeGreaterThanOrEqual(58);
-        expect(
-          wcagContrast(val(theme.agent, 'approveBtnFg'), val(theme.agent, 'approveBtnBg')),
-        ).toBeGreaterThanOrEqual(4.5);
-
-        const compositedApproval = blendOver(val(theme.agent, 'approvalBg'), canvas);
-        assertSignedApca(val(theme.agent, 'approvalFg'), compositedApproval, 58, isDark, 'approval');
-        expect(wcagContrast(val(theme.agent, 'approvalFg'), compositedApproval)).toBeGreaterThanOrEqual(
+        expect(wcagContrast(val(theme.agent, 'approveBtnFg'), val(theme.agent, 'approveBtnBg'))).toBeGreaterThanOrEqual(
           4.5,
         );
 
+        const compositedApproval = blendOver(val(theme.agent, 'approvalBg'), canvas);
+        assertSignedApca(val(theme.agent, 'approvalFg'), compositedApproval, 58, isDark, 'approval');
+        expect(wcagContrast(val(theme.agent, 'approvalFg'), compositedApproval)).toBeGreaterThanOrEqual(4.5);
+
         // Agent & Subagent badges
-        for (const key of [
-          'runningAccent',
-          'doneAccent',
-          'errorAccent',
-          'subagentWorking',
-          'subagentDone',
-        ]) {
+        for (const key of ['runningAccent', 'doneAccent', 'errorAccent', 'subagentWorking', 'subagentDone']) {
           assertSignedApca(val(theme.agent, key), card, 58, isDark, `agent.${key}@card`);
         }
         const importantAlert = theme.artifact.alerts['important']!;
@@ -315,13 +274,7 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
         for (const alertName of ['note', 'tip', 'important', 'warning', 'caution'] as const) {
           const alert = theme.artifact.alerts[alertName]!;
           const compositedAlertBg = blendOver(val(alert, 'bg'), canvas);
-          assertSignedApca(
-            val(alert, 'fg'),
-            compositedAlertBg,
-            60,
-            isDark,
-            `alert.${alertName}.fg`,
-          );
+          assertSignedApca(val(alert, 'fg'), compositedAlertBg, 60, isDark, `alert.${alertName}.fg`);
           expect(wcagContrast(val(alert, 'fg'), compositedAlertBg)).toBeGreaterThanOrEqual(4.5);
           assertSignedApca(fgPrimary, compositedAlertBg, 75, isDark, `alert.${alertName}.body`);
         }

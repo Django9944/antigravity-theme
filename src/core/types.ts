@@ -16,14 +16,7 @@ export interface OklchColor {
 
 export type ThemeMode = 'dark' | 'light' | 'hc-dark' | 'hc-light';
 
-export type ThemeFamilyId =
-  | 'orbital'
-  | 'prism'
-  | 'zenith'
-  | 'lagoon'
-  | 'solar'
-  | 'nova'
-  | 'nebula';
+export type ThemeFamilyId = 'orbital' | 'prism' | 'zenith' | 'lagoon' | 'solar' | 'nova' | 'nebula';
 
 export interface AuroraRadialGlow {
   readonly x: string;

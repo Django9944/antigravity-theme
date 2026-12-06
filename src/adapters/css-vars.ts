@@ -233,10 +233,7 @@ export function collectCssVariableGroups(ir: SemanticIR): CssVariableGroups {
  * - Zero-specificity :where(:root:not([data-antigravity-theme])) under @media (prefers-color-scheme)
  * - Mandatory @media (prefers-reduced-transparency: reduce) opaque + backdrop-filter: none fallbacks
  */
-export function emitCssVariables(
-  ir: SemanticIR,
-  packageName = '@django9944/antigravity-theme',
-): string {
+export function emitCssVariables(ir: SemanticIR, packageName = '@django9944/antigravity-theme'): string {
   const colorScheme = ir.meta.mode === 'light' || ir.meta.mode === 'hc-light' ? 'light' : 'dark';
   const isHighContrast = ir.meta.mode === 'hc-dark' || ir.meta.mode === 'hc-light';
   const { hostVars, glassVars, agentVars, reducedTransparencyVars } = collectCssVariableGroups(ir);

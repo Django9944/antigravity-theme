@@ -17,11 +17,7 @@ export interface ThemeFamilySummary {
  * Canonical registry of compiled theme variants (7 families × Dark/Light = 14 variants).
  * Flagship Orbital keeps `antigravity-dark` / `antigravity-light` for backward compatibility.
  */
-export const VARIANTS: readonly VariantDefinition[] = [
-  darkVariant,
-  lightVariant,
-  ...AURORA_VARIANTS,
-];
+export const VARIANTS: readonly VariantDefinition[] = [darkVariant, lightVariant, ...AURORA_VARIANTS];
 
 export const THEME_FAMILIES: readonly ThemeFamilySummary[] = (() => {
   const byFamily = new Map<ThemeFamilyId, { dark?: VariantDefinition; light?: VariantDefinition }>();
@@ -31,15 +27,7 @@ export const THEME_FAMILIES: readonly ThemeFamilySummary[] = (() => {
     else entry.light = v;
     byFamily.set(v.family, entry);
   }
-  const order: readonly ThemeFamilyId[] = [
-    'orbital',
-    'prism',
-    'zenith',
-    'lagoon',
-    'solar',
-    'nova',
-    'nebula',
-  ];
+  const order: readonly ThemeFamilyId[] = ['orbital', 'prism', 'zenith', 'lagoon', 'solar', 'nova', 'nebula'];
   return order.map((family) => {
     const entry = byFamily.get(family);
     if (!entry?.dark || !entry.light) {

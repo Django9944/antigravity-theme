@@ -53,9 +53,7 @@ function buildHookPatterns(manifest) {
     const verEsc = escapeRegExp(manifest.hookVersion);
     const endEsc = escapeRegExp(manifest.hookEndMarker);
     const legacyEsc = escapeRegExp(manifest.legacyMarker);
-    const startAnyVer = verEsc && startEsc.includes(verEsc)
-        ? startEsc.replace(verEsc, 'v\\d+')
-        : startEsc;
+    const startAnyVer = verEsc && startEsc.includes(verEsc) ? startEsc.replace(verEsc, 'v\\d+') : startEsc;
     return {
         outdatedHookRe: new RegExp(startAnyVer),
         blockLeadingNewlineRe: new RegExp(`\\r?\\n${startAnyVer}[\\s\\S]*?${endEsc}`, 'g'),
@@ -335,7 +333,8 @@ function writeRebuiltAsar(parsed, newUtilsStr, outputAsar) {
     const blocks = [];
     for (let i = 0; i < newUtilsBuf.length; i += bs) {
         blocks.push(
-            crypto.createHash('sha256')
+            crypto
+                .createHash('sha256')
                 .update(newUtilsBuf.subarray(i, Math.min(i + bs, newUtilsBuf.length)))
                 .digest('hex')
         );
@@ -394,16 +393,22 @@ function writeRebuiltAsar(parsed, newUtilsStr, outputAsar) {
         }
     } catch (err) {
         if (outFd !== -1) {
-            try { fs.closeSync(outFd); } catch {}
+            try {
+                fs.closeSync(outFd);
+            } catch {}
             outFd = -1;
         }
         if ((sameTarget && !renamed) || (!sameTarget && path.resolve(writeTarget) !== path.resolve(filePath))) {
-            try { fs.rmSync(writeTarget, { force: true }); } catch {}
+            try {
+                fs.rmSync(writeTarget, { force: true });
+            } catch {}
         }
         throw err;
     } finally {
         if (outFd !== -1) {
-            try { fs.closeSync(outFd); } catch {}
+            try {
+                fs.closeSync(outFd);
+            } catch {}
         }
         fs.closeSync(inFd);
     }
@@ -464,11 +469,7 @@ function inspectHostFuses(targetAsar, parsed) {
               path.join(parentDir, 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'),
               path.join(parentDir, 'Frameworks', 'Electron Framework.framework', 'Electron Framework')
           ]
-        : [
-              path.join(parentDir, 'Antigravity.exe'),
-              path.join(parentDir, 'antigravity'),
-              path.join(parentDir, 'Electron')
-          ];
+        : [path.join(parentDir, 'Antigravity.exe'), path.join(parentDir, 'antigravity'), path.join(parentDir, 'Electron')];
 
     let binaryPath = null;
     let wire = null;
@@ -561,10 +562,10 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
         const status = !hasAnchor
             ? 'ANCHOR_MISSING'
             : hasCurrentHook
-                ? cfg.currentPatchStatus
-                : (hasOutdatedHook || hasLegacyHook)
-                    ? 'PATCHED_LEGACY'
-                    : 'CLEAN';
+              ? cfg.currentPatchStatus
+              : hasOutdatedHook || hasLegacyHook
+                ? 'PATCHED_LEGACY'
+                : 'CLEAN';
 
         if (action === 'inspect') {
             if (outputAsar === '--json') {
@@ -614,23 +615,14 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
                 io.log(JSON.stringify(report, null, 2));
             } else {
                 const runAsNodeLabel =
-                    fuses.runAsNodeEnabled === true
-                        ? 'Enabled'
-                        : fuses.runAsNodeEnabled === false
-                            ? 'Disabled'
-                            : 'Unavailable';
+                    fuses.runAsNodeEnabled === true ? 'Enabled' : fuses.runAsNodeEnabled === false ? 'Disabled' : 'Unavailable';
                 const fuseLabel =
                     fuses.asarIntegrityValidationEnabled === true
                         ? 'Enabled (BLOCKED)'
                         : fuses.asarIntegrityValidationEnabled === false
-                            ? 'Disabled (safe)'
-                            : 'Unavailable';
-                const plistLabel =
-                    fuses.plistHeaderMatch === true
-                        ? 'Match'
-                        : fuses.plistHeaderMatch === false
-                            ? 'Mismatch'
-                            : 'N/A';
+                          ? 'Disabled (safe)'
+                          : 'Unavailable';
+                const plistLabel = fuses.plistHeaderMatch === true ? 'Match' : fuses.plistHeaderMatch === false ? 'Mismatch' : 'N/A';
                 io.log('--- Antigravity Theme Doctor ---');
                 io.log(`Theme Version  : ${report.manifestVersion} (${report.repo})`);
                 io.log(`Platform       : ${report.platform}/${report.arch} (Node ${report.nodeVersion})`);
@@ -687,10 +679,7 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
             }
             writeRebuiltAsar(parsed, cleanUtils, outputAsar);
             const check = parseAsar(outputAsar, cfg);
-            if (
-                !verifyNodeIntegrity(check, check.utilsNode) ||
-                !verifyAllBounds(check, check.tree)
-            ) {
+            if (!verifyNodeIntegrity(check, check.utilsNode) || !verifyAllBounds(check, check.tree)) {
                 throw new Error('剥离后的 ASAR 完整性校验未通过');
             }
             io.log('STRIP_OK');

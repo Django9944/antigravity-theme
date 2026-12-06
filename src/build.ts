@@ -41,9 +41,7 @@ function readVerifiedHostVersion(rootManifestPath: string): string {
       verifiedHostVersion?: unknown;
     };
   } catch (err) {
-    throw new Error(
-      `Unreadable or invalid root manifest.json (${rootManifestPath}): ${(err as Error).message}`,
-    );
+    throw new Error(`Unreadable or invalid root manifest.json (${rootManifestPath}): ${(err as Error).message}`);
   }
   if (typeof parsed.verifiedHostVersion !== 'string' || !parsed.verifiedHostVersion.trim()) {
     throw new Error(`Missing or invalid verifiedHostVersion in root manifest.json (${rootManifestPath})`);
@@ -99,16 +97,8 @@ export function buildAllThemes(options: BuildThemesOptions = {}): void {
 
       writeFileSync(resolve(variantDir, 'theme.json'), serializeDeterministicJson(dtcgDoc), 'utf8');
       writeFileSync(resolve(variantDir, 'variables.css'), cssDoc, 'utf8');
-      writeFileSync(
-        resolve(variantDir, 'code-theme.json'),
-        serializeDeterministicJson(codeThemeDoc),
-        'utf8',
-      );
-      writeFileSync(
-        resolve(variantDir, 'mermaid.json'),
-        serializeDeterministicJson(mermaidDoc),
-        'utf8',
-      );
+      writeFileSync(resolve(variantDir, 'code-theme.json'), serializeDeterministicJson(codeThemeDoc), 'utf8');
+      writeFileSync(resolve(variantDir, 'mermaid.json'), serializeDeterministicJson(mermaidDoc), 'utf8');
 
       manifestVariants.push({
         id: variant.id,
@@ -165,12 +155,8 @@ export function buildAllThemes(options: BuildThemesOptions = {}): void {
       hookStartMarker: HOOK_START_MARKER,
       hookEndMarker: HOOK_END_MARKER,
       legacyMarker: LEGACY_MARKER,
-      anchors: [
-        'void loadHubWindowUrl(win, url, { skipBootstrapMint });',
-        'void win.loadURL(url);',
-      ],
-      anchorFallbackRegex:
-        'void\\s+(?:loadHubWindowUrl\\s*\\(\\s*win\\s*,[^;]*|win\\.loadURL\\s*\\([^;]*)\\)\\s*;',
+      anchors: ['void loadHubWindowUrl(win, url, { skipBootstrapMint });', 'void win.loadURL(url);'],
+      anchorFallbackRegex: 'void\\s+(?:loadHubWindowUrl\\s*\\(\\s*win\\s*,[^;]*|win\\.loadURL\\s*\\([^;]*)\\)\\s*;',
       payloadDir: 'dist/runtime',
       payloads: ['current.css', 'current.js'],
       releaseSigningKeys: RELEASE_SIGNING_KEYS,
@@ -197,9 +183,7 @@ export function buildAllThemes(options: BuildThemesOptions = {}): void {
     throw err;
   }
 
-  console.log(
-    `Built ${VARIANTS.length} Antigravity theme variants + desktop runtime into dist/ (v${version})`,
-  );
+  console.log(`Built ${VARIANTS.length} Antigravity theme variants + desktop runtime into dist/ (v${version})`);
 }
 
 function isExecutedDirectly(): boolean {

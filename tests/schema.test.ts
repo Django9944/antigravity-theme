@@ -317,6 +317,7 @@ function assertDtcgTokens(node: unknown, path = 'root'): number {
   return count;
 }
 
+// biome-ignore lint/suspicious/noExportsInTest: shared CSS variable block parser imported by contrast.test.ts
 export function parseCssVariableBlocks(
   css: string,
   variantId: string,
@@ -334,21 +335,18 @@ export function parseCssVariableBlocks(
   const baseSection = stripped.slice(0, reducedIdx);
   const reducedSection = stripped.slice(reducedIdx);
 
-  const baseBlockMatch = new RegExp(
-    `\\[data-antigravity-theme="${escapedId}"\\]\\s*\\{([^}]*)\\}`,
-  ).exec(baseSection);
+  const baseBlockMatch = new RegExp(`\\[data-antigravity-theme="${escapedId}"\\]\\s*\\{([^}]*)\\}`).exec(baseSection);
   expect(baseBlockMatch, `Missing base selector block for ${variantId}`).not.toBeNull();
 
-  const reducedBlockMatch = new RegExp(
-    `\\[data-antigravity-theme="${escapedId}"\\]\\s*\\{([^}]*)\\}`,
-  ).exec(reducedSection);
+  const reducedBlockMatch = new RegExp(`\\[data-antigravity-theme="${escapedId}"\\]\\s*\\{([^}]*)\\}`).exec(
+    reducedSection,
+  );
   expect(reducedBlockMatch, `Missing reduced-transparency selector block for ${variantId}`).not.toBeNull();
 
   const extractVars = (blockBody: string): Map<string, string> => {
     const map = new Map<string, string>();
     const declRe = /^\s*(--[a-z0-9-]+)\s*:\s*([^;\n]+?)\s*;/gm;
-    let m: RegExpExecArray | null;
-    while ((m = declRe.exec(blockBody)) !== null) {
+    for (const m of blockBody.matchAll(declRe)) {
       if (m[1] && m[2]) {
         map.set(m[1], m[2]);
       }
@@ -416,9 +414,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     for (const v of manifest.variants) {
       expect(PKG_JSON.exports[`./${v.id}/*`]).toBe(`./dist/${v.id}/*`);
       for (const relPath of Object.values(v.files)) {
-        expect(existsSync(resolve(DIST_DIR, relPath)), `Missing manifest file ${relPath}`).toBe(
-          true,
-        );
+        expect(existsSync(resolve(DIST_DIR, relPath)), `Missing manifest file ${relPath}`).toBe(true);
       }
     }
 
@@ -464,9 +460,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     expect(runtimeCss).toContain('html[data-ag-custom-theme]');
     expect(runtimeCss).toContain('html[data-ag-custom-theme] ::selection');
     expect(runtimeCss).toContain('html[data-ag-custom-theme] :is(.xterm, .monaco-editor) ::selection');
-    expect(runtimeCss).not.toContain(
-      ':not(.xterm):not(.xterm *):not(.monaco-editor):not(.monaco-editor *)::selection',
-    );
+    expect(runtimeCss).not.toContain(':not(.xterm):not(.xterm *):not(.monaco-editor):not(.monaco-editor *)::selection');
 
     const runtimeJs = readFileSync(resolve(DIST_DIR, 'runtime/current.js'), 'utf8');
     expect(() => new vm.Script(runtimeJs, { filename: 'dist/runtime/current.js' })).not.toThrow();
@@ -535,15 +529,13 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
         expect(modalSurface, `${theme.id} missing --ag-surface-modal`).toMatch(/^rgba\(/);
         const alphaMatch = /^rgba\(\d+,\s*\d+,\s*\d+,\s*([0-9.]+)\)$/.exec(modalSurface!);
         expect(alphaMatch, `Invalid rgba format for --ag-surface-modal: ${modalSurface}`).not.toBeNull();
-        expect(Number(alphaMatch![1])).toBeGreaterThanOrEqual(0.90);
+        expect(Number(alphaMatch![1])).toBeGreaterThanOrEqual(0.9);
         expect(tokenSet['--ag-surface-popover-opaque']).toMatch(/^#[0-9a-f]{6}$/);
         expect(tokenSet['--ag-popover-backdrop']).toMatch(/^blur\(/);
         for (const bridgeKey of requiredPopoverBridgeVars) {
           expect(tokenSet[bridgeKey], `${theme.id} missing ${bridgeKey}`).toContain('rgba(');
         }
-        expect(tokenSet['--shell'], `${theme.id} missing --shell`).toMatch(
-          /^#[0-9a-f]{6}\s*!important$/i,
-        );
+        expect(tokenSet['--shell'], `${theme.id} missing --shell`).toMatch(/^#[0-9a-f]{6}\s*!important$/i);
         for (const shadowKey of requiredShadowVars) {
           const val = tokenSet[shadowKey];
           expect(val, `${theme.id} missing ${shadowKey}`).toBeTruthy();
@@ -566,22 +558,18 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       ['host-dark-overrides.css', darkCss],
     ] as const) {
       const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
-      expect((clean.match(/\{/g) || []).length, `${label} unbalanced braces`).toBe(
-        (clean.match(/\}/g) || []).length,
-      );
+      expect((clean.match(/\{/g) || []).length, `${label} unbalanced braces`).toBe((clean.match(/\}/g) || []).length);
       expect(css, `${label} must apply --ag-popover-backdrop`).toContain('var(--ag-popover-backdrop)');
       expect(css, `${label} must style [role="alertdialog"]`).toContain('[role="alertdialog"]');
       expect(css, `${label} must style [data-alert-dialog-popup]`).toContain('[data-alert-dialog-popup]');
       expect(css, `${label} must style [aria-modal="true"]`).toContain('[aria-modal="true"]');
       expect(css, `${label} must apply --ag-surface-modal`).toContain('var(--ag-surface-modal)');
-      expect(
-        css,
-        `${label} must not use accent RGB in large floating box-shadows`,
-      ).not.toMatch(/box-shadow:\s*0\s+(?:8|10|12|14)px\b[^;]*var\(--ag-accent-rgb\)/);
-      expect(
-        css,
-        `${label} must not use accent RGB in --voice-*-shadow elevation tokens`,
-      ).not.toMatch(/--voice-(?:pill|chip|panel|card)-shadow:\s*[^;]*var\(--ag-accent-rgb\)/);
+      expect(css, `${label} must not use accent RGB in large floating box-shadows`).not.toMatch(
+        /box-shadow:\s*0\s+(?:8|10|12|14)px\b[^;]*var\(--ag-accent-rgb\)/,
+      );
+      expect(css, `${label} must not use accent RGB in --voice-*-shadow elevation tokens`).not.toMatch(
+        /--voice-(?:pill|chip|panel|card)-shadow:\s*[^;]*var\(--ag-accent-rgb\)/,
+      );
       expect(
         css,
         `${label} must not lock overview-panel-host or popup menus at opacity: 1 !important during exit transitions`,
@@ -592,9 +580,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     expect(companionCss).toContain(':not([aria-modal="true"])');
     expect(companionCss).toContain(':not([data-alert-dialog-popup])');
     expect(companionCss).toContain(':not([class*="fixed"][class*="inset-0"] *)');
-    expect(baseCss).toContain(
-      '[data-testid^="overview-panel-host-"]:is([data-starting-style], [data-ending-style])',
-    );
+    expect(baseCss).toContain('[data-testid^="overview-panel-host-"]:is([data-starting-style], [data-ending-style])');
     expect(baseCss).toContain('will-change: transform, opacity;');
   });
 
@@ -759,9 +745,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
           '--agy-glass-bg-card',
           '--agy-glass-bg-popover',
         ]) {
-          expect(reducedVars.get(bgVar), `Reduced fallback ${bgVar} must be opaque hex`).toMatch(
-            /^#[0-9a-f]{6}$/,
-          );
+          expect(reducedVars.get(bgVar), `Reduced fallback ${bgVar} must be opaque hex`).toMatch(/^#[0-9a-f]{6}$/);
         }
         for (const blurVar of [
           '--agy-glass-blur-sm',
@@ -788,9 +772,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       });
 
       it('emits valid Shiki code-theme.json and opaque-note mermaid.json', () => {
-        const codeTheme = JSON.parse(
-          readFileSync(resolve(variantDir, 'code-theme.json'), 'utf8'),
-        ) as {
+        const codeTheme = JSON.parse(readFileSync(resolve(variantDir, 'code-theme.json'), 'utf8')) as {
           name: string;
           type: string;
           fg: string;
@@ -812,17 +794,16 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
         expect(codeTheme.tokenColors.length).toBeGreaterThan(20);
         for (const rule of codeTheme.tokenColors) {
           expect(rule.name.length).toBeGreaterThan(0);
-          expect(
-            typeof rule.scope === 'string' ? rule.scope.length : rule.scope.length,
-          ).toBeGreaterThan(0);
+          expect(typeof rule.scope === 'string' ? rule.scope.length : rule.scope.length).toBeGreaterThan(0);
           if (rule.settings.foreground !== undefined) {
             expect(rule.settings.foreground).toMatch(/^#[0-9a-f]{6}$/);
           }
         }
 
-        const mermaid = JSON.parse(
-          readFileSync(resolve(variantDir, 'mermaid.json'), 'utf8'),
-        ) as Record<string, unknown> & {
+        const mermaid = JSON.parse(readFileSync(resolve(variantDir, 'mermaid.json'), 'utf8')) as Record<
+          string,
+          unknown
+        > & {
           theme: string;
           themeVariables: Record<string, unknown>;
         };
@@ -843,16 +824,14 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     const previewApp = readFileSync(resolve(ROOT_DIR, 'preview/app.js'), 'utf8');
     const previewCss = readFileSync(resolve(ROOT_DIR, 'preview/styles.css'), 'utf8');
 
-    const linkedVariants = [
-      ...previewHtml.matchAll(/href="\.\.\/dist\/([a-z0-9-]+)\/variables\.css"/g),
-    ].map((m) => m[1]!);
+    const linkedVariants = [...previewHtml.matchAll(/href="\.\.\/dist\/([a-z0-9-]+)\/variables\.css"/g)].map(
+      (m) => m[1]!,
+    );
     expect(linkedVariants.sort()).toEqual(VARIANTS.map((v) => v.id).sort());
 
     const selectMatch = /<select id="family-select"[^>]*>([\s\S]*?)<\/select>/.exec(previewHtml);
     expect(selectMatch).not.toBeNull();
-    const selectFamilies = [...selectMatch![1]!.matchAll(/<option value="([a-z0-9-]+)"/g)].map(
-      (m) => m[1]!,
-    );
+    const selectFamilies = [...selectMatch![1]!.matchAll(/<option value="([a-z0-9-]+)"/g)].map((m) => m[1]!);
     const expectedFamilies = [...THEME_FAMILIES.map((f) => f.family), 'stock'];
     expect(selectFamilies).toEqual(expectedFamilies);
 
@@ -908,8 +887,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       const raw = readFileSync(resolve(ROOT_DIR, rel), 'utf8');
       const text = rel.endsWith('.css') ? raw.replace(/\/\*[\s\S]*?\*\//g, '') : raw;
       const declRe = /(?:^|[;{\s])((?:-webkit-)?backdrop-filter)\s*:\s*([^;\n}]+)/gi;
-      let m: RegExpExecArray | null;
-      while ((m = declRe.exec(text)) !== null) {
+      for (const m of text.matchAll(declRe)) {
         const prop = m[1]!;
         const val = m[2]!.replace(/\s*!important\s*$/i, '').trim();
         if (val === 'none') continue;
@@ -990,8 +968,8 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     }
 
     const bundleTs = readFileSync(resolve(ROOT_DIR, 'src/adapters/runtime-bundle.ts'), 'utf8');
-    expect(bundleTs).toContain('const popoverGlassBg = `rgba(${popoverRgb.join(\', \')}, 1)`;');
-    expect(bundleTs).toContain('const modalGlassBg = `rgba(${popoverRgb.join(\', \')}, 1)`;');
+    expect(bundleTs).toContain("const popoverGlassBg = `rgba(${popoverRgb.join(', ')}, 1)`;");
+    expect(bundleTs).toContain("const modalGlassBg = `rgba(${popoverRgb.join(', ')}, 1)`;");
 
     const currentJs = readFileSync(resolve(ROOT_DIR, 'dist/runtime/current.js'), 'utf8');
     const tokenKeysMatch = /const TOKEN_KEYS = (\[[^\n]+\]);/.exec(currentJs);
@@ -1020,7 +998,9 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     }
 
     const engineTemplate = readFileSync(resolve(ROOT_DIR, 'src/runtime/engine-template.js'), 'utf8');
-    expect(engineTemplate).toContain("const fallbackBg = isDarkTheme ? 'rgba(18, 24, 34, 1)' : 'rgba(248, 251, 255, 1)';");
+    expect(engineTemplate).toContain(
+      "const fallbackBg = isDarkTheme ? 'rgba(18, 24, 34, 1)' : 'rgba(248, 251, 255, 1)';",
+    );
     expect(engineTemplate).toContain("dropdown.style.background = 'rgba(24, 24, 27, 1)';");
     expect(engineTemplate).toContain("dropdown.style.background = 'rgba(255, 255, 255, 1)';");
     expect(engineTemplate).toContain('background: rgba(255, 255, 255, 1);');
@@ -1198,10 +1178,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
           ).toEqual([]);
         }
         for (const id of mustStayOpaqueIds) {
-          expect(
-            (matchedBy.get(id) ?? []).length,
-            `${rel} must keep popup surface #${id} opaque`,
-          ).toBeGreaterThan(0);
+          expect((matchedBy.get(id) ?? []).length, `${rel} must keep popup surface #${id} opaque`).toBeGreaterThan(0);
         }
       }
 

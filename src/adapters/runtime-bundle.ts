@@ -9,26 +9,14 @@ const RUNTIME_SRC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../run
 const STOCK_ICON_SVG =
   '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="ag-svg-stock" x1="2" y1="2" x2="14" y2="14" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#3B82F6"/><stop offset="100%" stop-color="#64748B"/></linearGradient></defs><path d="M13.5 6.5C13 4.2 11 2.5 8.5 2.5C5.5 2.5 3 4.8 2.6 7.8M13.5 3V6.5H10" stroke="url(#ag-svg-stock)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.5 9.5C3 11.8 5 13.5 7.5 13.5C10.5 13.5 13 11.2 13.4 8.2M2.5 13V9.5H6" stroke="url(#ag-svg-stock)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-const FAMILY_ORDER: readonly ThemeFamilyId[] = [
-  'orbital',
-  'prism',
-  'zenith',
-  'lagoon',
-  'solar',
-  'nova',
-  'nebula',
-];
+const FAMILY_ORDER: readonly ThemeFamilyId[] = ['orbital', 'prism', 'zenith', 'lagoon', 'solar', 'nova', 'nebula'];
 
 function parseHex6(hex: string): readonly [number, number, number] {
   const clean = hex.trim().replace(/^#/, '').slice(0, 6);
   if (!/^[0-9a-fA-F]{6}$/.test(clean)) {
     throw new Error(`Expected 6-digit hex color for popover mixing, got: ${hex}`);
   }
-  return [
-    parseInt(clean.slice(0, 2), 16),
-    parseInt(clean.slice(2, 4), 16),
-    parseInt(clean.slice(4, 6), 16),
-  ];
+  return [parseInt(clean.slice(0, 2), 16), parseInt(clean.slice(2, 4), 16), parseInt(clean.slice(4, 6), 16)];
 }
 
 function mixRgb(
@@ -60,17 +48,14 @@ function collectReferencedPrefixedVars(sources: readonly string[]): Set<string> 
   return used;
 }
 
-function buildRuntimeTokenMap(
-  ir: SemanticIR,
-  referencedPrefixedVars: ReadonlySet<string>,
-): Record<string, string> {
+function buildRuntimeTokenMap(ir: SemanticIR, referencedPrefixedVars: ReadonlySet<string>): Record<string, string> {
   const isDark = ir.meta.mode === 'dark' || ir.meta.mode === 'hc-dark';
   const { hostVars, glassVars, agentVars } = collectCssVariableGroups(ir);
   const borderHairline = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.35)';
 
   const popoverRgb = isDark
     ? mixRgb(parseHex6(ir.runtime.titlebarColor), parseHex6(ir.runtime.userBubbleSolid), 0.45)
-    : mixRgb(parseHex6(ir.surface.elevated), parseHex6(ir.runtime.titlebarColor), 0.10);
+    : mixRgb(parseHex6(ir.surface.elevated), parseHex6(ir.runtime.titlebarColor), 0.1);
   const popoverOpaqueHex = rgbToHex(popoverRgb);
   const popoverGlassBg = `rgba(${popoverRgb.join(', ')}, 1)`;
   const modalGlassBg = `rgba(${popoverRgb.join(', ')}, 1)`;
@@ -227,9 +212,7 @@ function compactEmbeddedCss(css: string): string {
   for (const rawLine of withoutComments.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
-    const compact = line
-      .replace(/\s*([{};,])\s*/g, '$1')
-      .replace(/^([^:"']+):\s+/, '$1:');
+    const compact = line.replace(/\s*([{};,])\s*/g, '$1').replace(/^([^:"']+):\s+/, '$1:');
     out += out && !/[{},;:{]$/.test(out) ? ` ${compact}` : compact;
   }
   return out.replace(/;}/g, '}');
@@ -246,15 +229,9 @@ export function emitDesktopRuntimeBundle(
 ): CompiledRuntimeBundle {
   const normalizeLf = (s: string): string => s.replace(/\r\n/g, '\n');
 
-  const companionCss = normalizeLf(
-    readFileSync(resolve(RUNTIME_SRC_DIR, 'styles/companion.css'), 'utf8'),
-  );
-  const hostSurfacesCss = normalizeLf(
-    readFileSync(resolve(RUNTIME_SRC_DIR, 'styles/host-surfaces.css'), 'utf8'),
-  );
-  const hostDarkCss = normalizeLf(
-    readFileSync(resolve(RUNTIME_SRC_DIR, 'styles/host-dark-overrides.css'), 'utf8'),
-  );
+  const companionCss = normalizeLf(readFileSync(resolve(RUNTIME_SRC_DIR, 'styles/companion.css'), 'utf8'));
+  const hostSurfacesCss = normalizeLf(readFileSync(resolve(RUNTIME_SRC_DIR, 'styles/host-surfaces.css'), 'utf8'));
+  const hostDarkCss = normalizeLf(readFileSync(resolve(RUNTIME_SRC_DIR, 'styles/host-dark-overrides.css'), 'utf8'));
   const templateJs = normalizeLf(readFileSync(resolve(RUNTIME_SRC_DIR, 'engine-template.js'), 'utf8'));
   const referencedPrefixedVars = collectReferencedPrefixedVars([
     companionCss,
@@ -323,22 +300,20 @@ export function emitDesktopRuntimeBundle(
     dark: sharedDark,
   };
 
-  const runtimeThemes: Array<Record<string, unknown>> = rawPairs.map(
-    ({ family, light, dark, tokens, tokensDark }) => ({
-      id: family,
-      variantIdLight: light.meta.id,
-      variantIdDark: dark.meta.id,
-      name: light.meta.nameZh,
-      nameDark: dark.meta.nameZh,
-      titlebarColor: light.runtime.titlebarColor,
-      titlebarColorDark: dark.runtime.titlebarColor,
-      symbolColor: light.runtime.titlebarSymbolColor,
-      symbolColorDark: dark.runtime.titlebarSymbolColor,
-      icon: light.meta.iconSvg,
-      t: tokenKeys.map((k) => (Object.prototype.hasOwnProperty.call(sharedLight, k) ? '' : (tokens[k] ?? ''))),
-      td: tokenKeys.map((k) => (Object.prototype.hasOwnProperty.call(sharedDark, k) ? '' : (tokensDark[k] ?? ''))),
-    }),
-  );
+  const runtimeThemes: Array<Record<string, unknown>> = rawPairs.map(({ family, light, dark, tokens, tokensDark }) => ({
+    id: family,
+    variantIdLight: light.meta.id,
+    variantIdDark: dark.meta.id,
+    name: light.meta.nameZh,
+    nameDark: dark.meta.nameZh,
+    titlebarColor: light.runtime.titlebarColor,
+    titlebarColorDark: dark.runtime.titlebarColor,
+    symbolColor: light.runtime.titlebarSymbolColor,
+    symbolColorDark: dark.runtime.titlebarSymbolColor,
+    icon: light.meta.iconSvg,
+    t: tokenKeys.map((k) => (Object.prototype.hasOwnProperty.call(sharedLight, k) ? '' : (tokens[k] ?? ''))),
+    td: tokenKeys.map((k) => (Object.prototype.hasOwnProperty.call(sharedDark, k) ? '' : (tokensDark[k] ?? ''))),
+  }));
 
   runtimeThemes.push({
     id: 'stock',

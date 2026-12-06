@@ -349,11 +349,7 @@ export function packRelease(
 
   const archives = [standardEntry, macEntry, winEntry] as const;
   const checksumsPath = resolve(releaseDir, 'SHA256SUMS.txt');
-  writeFileSync(
-    checksumsPath,
-    archives.map((entry) => `${entry.checksum}  ${entry.name}`).join('\n') + '\n',
-    'utf8',
-  );
+  writeFileSync(checksumsPath, archives.map((entry) => `${entry.checksum}  ${entry.name}`).join('\n') + '\n', 'utf8');
 
   for (const entry of archives) {
     console.log(`Packed ${entry.name} (${entry.checksum})`);

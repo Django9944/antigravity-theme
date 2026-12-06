@@ -117,12 +117,16 @@ export function checkDocClaims(rootDir = resolve(fileURLToPath(import.meta.url),
         if (containsTerm(para, entry.term)) {
           const hasContext = entry.requiredContext.some((kw) => containsTerm(para, kw));
           if (!hasContext) {
-            errors.push(`${relPath}: disallowed term "${entry.term}" lacks requiredContext in paragraph: ${para.slice(0, 100)}`);
+            errors.push(
+              `${relPath}: disallowed term "${entry.term}" lacks requiredContext in paragraph: ${para.slice(0, 100)}`,
+            );
           }
         }
       }
       if (/\bTCC\b/.test(para) && TCC_PERSIST_RE.test(para) && !containsTerm(para, 'designated requirement')) {
-        errors.push(`${relPath}: TCC persistence claim must mention "designated requirement" in same paragraph: ${para.slice(0, 100)}`);
+        errors.push(
+          `${relPath}: TCC persistence claim must mention "designated requirement" in same paragraph: ${para.slice(0, 100)}`,
+        );
       }
     }
   }
@@ -135,7 +139,8 @@ export function checkDocClaims(rootDir = resolve(fileURLToPath(import.meta.url),
       const desc = typeof pkg.description === 'string' ? pkg.description : '';
       for (const entry of configuredTerms) {
         if (entry?.term && containsTerm(desc, entry.term)) {
-          const hasContext = Array.isArray(entry.requiredContext) && entry.requiredContext.some((kw) => containsTerm(desc, kw));
+          const hasContext =
+            Array.isArray(entry.requiredContext) && entry.requiredContext.some((kw) => containsTerm(desc, kw));
           if (!hasContext) {
             errors.push(`package.json description contains disallowed term "${entry.term}"`);
           }
@@ -156,7 +161,9 @@ export function checkDocClaims(rootDir = resolve(fileURLToPath(import.meta.url),
         errors.push('SECURITY.md "## Code signature impact" must include codesign --verify command');
       }
       if (!security.includes('sealed resource is missing or invalid')) {
-        errors.push('SECURITY.md "## Code signature impact" must include expected "sealed resource is missing or invalid" output');
+        errors.push(
+          'SECURITY.md "## Code signature impact" must include expected "sealed resource is missing or invalid" output',
+        );
       }
     }
     if (!/^## Trust boundary\s*$/m.test(security)) {
@@ -179,7 +186,13 @@ export function checkDocClaims(rootDir = resolve(fileURLToPath(import.meta.url),
   // 5. Check README.md & README.zh-CN.md affected scenarios (AC-01.4) & Known-Good Version Matrix (AC-10.3)
   const readmeEn = readUtf8('README.md');
   if (readmeEn) {
-    for (const needle of ['MDM', 'EDR', 'notarization', '### Known-Good Version Matrix', '| Host Version | Theme Version | Minimum Direct-Upgrade Version | Verified Date | Source |']) {
+    for (const needle of [
+      'MDM',
+      'EDR',
+      'notarization',
+      '### Known-Good Version Matrix',
+      '| Host Version | Theme Version | Minimum Direct-Upgrade Version | Verified Date | Source |',
+    ]) {
       if (!readmeEn.includes(needle)) {
         errors.push(`README.md missing required section/phrase: ${needle}`);
       }
@@ -187,7 +200,13 @@ export function checkDocClaims(rootDir = resolve(fileURLToPath(import.meta.url),
   }
   const readmeZh = readUtf8('README.zh-CN.md');
   if (readmeZh) {
-    for (const needle of ['MDM', '安全软件', '公证', '### 已知可用版本矩阵', '| 宿主版本 | 主题版本 | 最低可直升版本 | 验证日期 | 来源 |']) {
+    for (const needle of [
+      'MDM',
+      '安全软件',
+      '公证',
+      '### 已知可用版本矩阵',
+      '| 宿主版本 | 主题版本 | 最低可直升版本 | 验证日期 | 来源 |',
+    ]) {
       if (!readmeZh.includes(needle)) {
         errors.push(`README.zh-CN.md missing required section/phrase: ${needle}`);
       }
@@ -210,7 +229,12 @@ export function checkDocClaims(rootDir = resolve(fileURLToPath(import.meta.url),
     if (!/^## v1\.0\.0 Maturity Gates\s*$/m.test(vision)) {
       errors.push('VISION.md missing "## v1.0.0 Maturity Gates"');
     }
-    for (const pattern of [/two .*host major versions/i, /stable public apis/i, /second .*maintainer/i, /zero open p0/i]) {
+    for (const pattern of [
+      /two .*host major versions/i,
+      /stable public apis/i,
+      /second .*maintainer/i,
+      /zero open p0/i,
+    ]) {
       if (!pattern.test(vision)) {
         errors.push(`VISION.md v1.0.0 maturity gates missing criterion matching ${pattern}`);
       }

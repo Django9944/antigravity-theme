@@ -125,18 +125,12 @@ export function emitDtcgThemeJson(ir: SemanticIR): DtcgThemeDocument {
       canvasBg: colorToken(ir.glass.canvasHexAlpha, 'High-opacity matte glass canvas fill'),
       cardBg: colorToken(ir.glass.cardHexAlpha, 'Matte frosted card surface fill'),
       popoverBg: colorToken(ir.glass.popoverHexAlpha, 'Floating popover frosted fill'),
-      opaqueFallbackShell: colorToken(
-        ir.glass.opaqueFallback.shell,
-        'Reduced-transparency opaque fallback for shell',
-      ),
+      opaqueFallbackShell: colorToken(ir.glass.opaqueFallback.shell, 'Reduced-transparency opaque fallback for shell'),
       opaqueFallbackCanvas: colorToken(
         ir.glass.opaqueFallback.canvas,
         'Reduced-transparency opaque fallback for canvas',
       ),
-      opaqueFallbackCard: colorToken(
-        ir.glass.opaqueFallback.card,
-        'Reduced-transparency opaque fallback for cards',
-      ),
+      opaqueFallbackCard: colorToken(ir.glass.opaqueFallback.card, 'Reduced-transparency opaque fallback for cards'),
       opaqueFallbackPopover: colorToken(
         ir.glass.opaqueFallback.popover,
         'Reduced-transparency opaque fallback for popovers',
@@ -145,10 +139,7 @@ export function emitDtcgThemeJson(ir: SemanticIR): DtcgThemeDocument {
       blurMd: dimensionToken(ir.glass.blurMd, 'Medium backdrop blur radius'),
       blurShell: dimensionToken(ir.glass.blurShell, 'Shell backdrop blur radius'),
       blurLg: dimensionToken(ir.glass.blurLg, 'Large backdrop blur radius'),
-      saturateShell: numberToken(
-        Number.parseFloat(ir.glass.saturateShell),
-        'Backdrop saturation percentage for shell',
-      ),
+      saturateShell: numberToken(Number.parseFloat(ir.glass.saturateShell), 'Backdrop saturation percentage for shell'),
       saturateCanvas: numberToken(
         Number.parseFloat(ir.glass.saturateCanvas),
         'Backdrop saturation percentage for canvas',
@@ -230,10 +221,7 @@ export function emitDtcgThemeJson(ir: SemanticIR): DtcgThemeDocument {
           bg: colorToken(ir.artifact.alertImportant.bg, 'IMPORTANT alert background wash'),
           border: colorToken(ir.artifact.alertImportant.border, 'IMPORTANT alert outline'),
           fg: colorToken(ir.artifact.alertImportant.fg, 'IMPORTANT alert heading color'),
-          accentBar: colorToken(
-            ir.artifact.alertImportant.accentBar,
-            'IMPORTANT alert 3px left bar',
-          ),
+          accentBar: colorToken(ir.artifact.alertImportant.accentBar, 'IMPORTANT alert 3px left bar'),
         },
         warning: {
           bg: colorToken(ir.artifact.alertWarning.bg, 'WARNING alert background wash'),
@@ -293,15 +281,9 @@ export function emitDtcgThemeJson(ir: SemanticIR): DtcgThemeDocument {
       background: colorToken(ir.terminal.background, 'Integrated terminal backdrop'),
       foreground: colorToken(ir.terminal.foreground, 'Integrated terminal default text'),
       cursor: colorToken(ir.terminal.cursor, 'Integrated terminal cursor'),
-      selectionBackground: colorToken(
-        ir.terminal.selectionBackground,
-        'Integrated terminal text selection highlight',
-      ),
+      selectionBackground: colorToken(ir.terminal.selectionBackground, 'Integrated terminal text selection highlight'),
       ansi: Object.fromEntries(
-        Object.entries(ir.terminal.ansi).map(([slot, hex]) => [
-          slot,
-          colorToken(hex, `Terminal ANSI ${slot}`),
-        ]),
+        Object.entries(ir.terminal.ansi).map(([slot, hex]) => [slot, colorToken(hex, `Terminal ANSI ${slot}`)]),
       ),
     },
   };

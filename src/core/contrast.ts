@@ -73,10 +73,7 @@ export interface WorstCaseGlassResult {
  * Evaluates worst-case wallpaper compositing for a frosted glass surface against pure white (#ffffff)
  * and pure black (#000000) desktop backdrops, guarding against intermediate-gray zero-crossings.
  */
-export function worstCaseGlassContrast(
-  fgHex: string,
-  glassHexWithAlpha: string,
-): WorstCaseGlassResult {
+export function worstCaseGlassContrast(fgHex: string, glassHexWithAlpha: string): WorstCaseGlassResult {
   const overWhiteBg = blendOver(glassHexWithAlpha, '#ffffff');
   const overBlackBg = blendOver(glassHexWithAlpha, '#000000');
 
@@ -86,9 +83,7 @@ export function worstCaseGlassContrast(
   const overBlackWcag = wcagContrast(fgHex, overBlackBg);
 
   const polarityCrossesZero =
-    overWhiteApca !== 0 &&
-    overBlackApca !== 0 &&
-    Math.sign(overWhiteApca) !== Math.sign(overBlackApca);
+    overWhiteApca !== 0 && overBlackApca !== 0 && Math.sign(overWhiteApca) !== Math.sign(overBlackApca);
 
   return {
     overWhiteBg,
@@ -96,9 +91,7 @@ export function worstCaseGlassContrast(
     overWhiteApca,
     overBlackApca,
     polarityCrossesZero,
-    minAbsApca: polarityCrossesZero
-      ? 0
-      : Math.min(Math.abs(overWhiteApca), Math.abs(overBlackApca)),
+    minAbsApca: polarityCrossesZero ? 0 : Math.min(Math.abs(overWhiteApca), Math.abs(overBlackApca)),
     overWhiteWcag,
     overBlackWcag,
     minWcag: polarityCrossesZero ? 1.0 : Math.min(overWhiteWcag, overBlackWcag),

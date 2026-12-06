@@ -54,17 +54,20 @@ try {
                 if (_oldKey && typeof win.webContents.removeInsertedCSS === 'function') {
                     win.webContents.removeInsertedCSS(_oldKey).catch(() => {});
                 }
-                win.webContents.insertCSS(_css).then((k) => {
-                    if (_ctNavSeq === _nav) _ctCssKey = k;
-                }).catch(() => {});
+                win.webContents
+                    .insertCSS(_css)
+                    .then((k) => {
+                        if (_ctNavSeq === _nav) _ctCssKey = k;
+                    })
+                    .catch(() => {});
             }
             const _js = _ctRead('current.js');
             if (_js && _js.trim()) win.webContents.executeJavaScript(_js, true).catch(() => {});
         } catch (e) {}
     };
     win.webContents.on('did-start-navigation', (ev, _u, inPlace, isMain) => {
-        const _isMain = (ev && typeof ev === 'object' && 'isMainFrame' in ev) ? ev.isMainFrame : isMain;
-        const _isInPlace = (ev && typeof ev === 'object' && 'isInPlace' in ev) ? ev.isInPlace : inPlace;
+        const _isMain = ev && typeof ev === 'object' && 'isMainFrame' in ev ? ev.isMainFrame : isMain;
+        const _isInPlace = ev && typeof ev === 'object' && 'isInPlace' in ev ? ev.isInPlace : inPlace;
         if (_isMain !== false && !_isInPlace) {
             _ctNavSeq++;
             _ctInjectedNav = 0;

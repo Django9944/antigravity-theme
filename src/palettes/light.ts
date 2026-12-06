@@ -20,106 +20,97 @@ export const lightVariant: VariantDefinition = {
   iconSvg: ORBITAL_ICON_SVG,
   aurora: {
     titlebarTint: oklch(0.955, 0.008, 245),
-    titlebarSymbol: oklch(0.240, 0.018, 252),
+    titlebarSymbol: oklch(0.24, 0.018, 252),
     topCapBlend: true,
     linearAngle: '135deg',
     linearStops: [
       { color: oklch(0.985, 0.005, 245), pos: '0%' },
       { color: oklch(0.968, 0.008, 245), pos: '52%' },
-      { color: oklch(0.948, 0.010, 245), pos: '100%' },
+      { color: oklch(0.948, 0.01, 245), pos: '100%' },
     ],
     glows: [
       { x: '18%', y: '18%', radius: '48%', color: oklch(0.68, 0.14, 250, 0.16) },
       { x: '82%', y: '18%', radius: '45%', color: oklch(0.72, 0.11, 205, 0.12) },
       { x: '84%', y: '82%', radius: '50%', color: oklch(0.68, 0.13, 290, 0.12) },
     ],
-    sidebarTint: oklch(0.955, 0.010, 245, 0.35),
-    scrollbarStops: [
-      oklch(0.550, 0.140, 250, 0.88),
-      oklch(0.560, 0.110, 205, 0.88),
-      oklch(0.560, 0.135, 290, 0.88),
-    ],
-    spinnerDots: [
-      oklch(0.520, 0.145, 250),
-      oklch(0.520, 0.115, 205),
-      oklch(0.520, 0.140, 290),
-      oklch(0.510, 0.135, 152),
-    ],
-    mediaModalBg: oklch(0.900, 0.010, 245),
+    sidebarTint: oklch(0.955, 0.01, 245, 0.35),
+    scrollbarStops: [oklch(0.55, 0.14, 250, 0.88), oklch(0.56, 0.11, 205, 0.88), oklch(0.56, 0.135, 290, 0.88)],
+    spinnerDots: [oklch(0.52, 0.145, 250), oklch(0.52, 0.115, 205), oklch(0.52, 0.14, 290), oklch(0.51, 0.135, 152)],
+    mediaModalBg: oklch(0.9, 0.01, 245),
     userBubbleSolid: oklch(0.996, 0.003, 245),
   },
   palette: {
     neutral: {
-      bgDeep: oklch(0.922, 0.010, 245),
+      bgDeep: oklch(0.922, 0.01, 245),
       bgShell: oklch(0.955, 0.008, 245), // Elevation 0: L_canvas - 0.025
-      bgCanvas: oklch(0.980, 0.006, 245), // Elevation 1: ADR-006 light anchor (0.975-0.985)
+      bgCanvas: oklch(0.98, 0.006, 245), // Elevation 1: ADR-006 light anchor (0.975-0.985)
       bgSurface: oklch(0.962, 0.007, 245), // Elevation 2: L_canvas - 0.018 card surface
       bgElevated: oklch(0.992, 0.004, 245), // Elevation 3: crisp matte white popover
       bgOverlay: oklch(0.996, 0.003, 245),
-      bgHover: oklch(0.930, 0.011, 245),
+      bgHover: oklch(0.93, 0.011, 245),
       borderSubtle: oklch(0.812, 0.012, 245), // L5 hairline divider >= 20 APCA on canvas
-      borderStrong: oklch(0.700, 0.014, 245), // L5 control border >= 30 APCA on canvas
+      borderStrong: oklch(0.7, 0.014, 245), // L5 control border >= 30 APCA on canvas
       fgMuted: oklch(0.495, 0.014, 248), // L3 Thinking / metadata (APCA >= 50, WCAG >= 3.0)
       fgSecondary: oklch(0.365, 0.016, 250),
-      fgPrimary: oklch(0.240, 0.018, 252), // L1 charcoal-slate
+      fgPrimary: oklch(0.24, 0.018, 252), // L1 charcoal-slate
       fgInverse: oklch(0.988, 0.003, 245),
     },
     chromatic: {
       // Weightless Cobalt (tightened chroma <= 0.145 for light paper clarity)
       blue: {
-        default: oklch(0.448, 0.140, 250),
+        default: oklch(0.448, 0.14, 250),
         bright: oklch(0.398, 0.142, 250),
-        tint: oklch(0.690, 0.102, 250),
+        tint: oklch(0.69, 0.102, 250),
       },
       // Deep studio teal/cyan
       cyan: {
         default: oklch(0.442, 0.105, 205),
         bright: oklch(0.392, 0.105, 205),
-        tint: oklch(0.700, 0.085, 205),
+        tint: oklch(0.7, 0.085, 205),
       },
       // Atmospheric deep violet
       violet: {
-        default: oklch(0.445, 0.140, 290),
+        default: oklch(0.445, 0.14, 290),
         bright: oklch(0.395, 0.142, 290),
-        tint: oklch(0.700, 0.102, 290),
+        tint: oklch(0.7, 0.102, 290),
       },
       // Deep forest emerald
       green: {
         default: oklch(0.438, 0.128, 152),
-        bright: oklch(0.385, 0.130, 152),
-        tint: oklch(0.720, 0.102, 152),
+        bright: oklch(0.385, 0.13, 152),
+        tint: oklch(0.72, 0.102, 152),
       },
       // Rich bronze amber (high contrast on light backgrounds)
       amber: {
-        default: oklch(0.452, 0.120, 68),
+        default: oklch(0.452, 0.12, 68),
         bright: oklch(0.402, 0.122, 68),
-        tint: oklch(0.760, 0.112, 76),
+        tint: oklch(0.76, 0.112, 76),
       },
       // Terracotta orange
       orange: {
         default: oklch(0.458, 0.135, 45),
         bright: oklch(0.408, 0.135, 45),
-        tint: oklch(0.730, 0.112, 48),
+        tint: oklch(0.73, 0.112, 48),
       },
       // Studio crimson
       red: {
         default: oklch(0.455, 0.142, 24),
         bright: oklch(0.402, 0.144, 24),
-        tint: oklch(0.730, 0.115, 24),
+        tint: oklch(0.73, 0.115, 24),
       },
       // Plum magenta
       magenta: {
         default: oklch(0.448, 0.138, 335),
-        bright: oklch(0.398, 0.140, 335),
-        tint: oklch(0.710, 0.108, 335),
+        bright: oklch(0.398, 0.14, 335),
+        tint: oklch(0.71, 0.108, 335),
       },
     },
     solidColors: {
       approveBtnBg: oklch(0.448, 0.142, 250),
       approveBtnFg: oklch(0.988, 0.003, 245),
-      infoSolid: oklch(0.448, 0.140, 250),
+      infoSolid: oklch(0.448, 0.14, 250),
       successSolid: oklch(0.438, 0.128, 152),
-      warningSolid: oklch(0.452, 0.120, 68),
+      warningSolid: oklch(0.452, 0.12, 68),
       dangerSolid: oklch(0.455, 0.142, 24),
       onSolid: oklch(0.988, 0.003, 245),
     },
@@ -136,20 +127,20 @@ export const lightVariant: VariantDefinition = {
       saturateCanvas: '120%',
       saturatePopover: '145%',
       rimTop: oklch(1.0, 0.0, 245, 0.78),
-      rimBorder: oklch(0.200, 0.025, 255, 0.085),
+      rimBorder: oklch(0.2, 0.025, 255, 0.085),
       shadowCard: {
         offsetX: '0px',
         offsetY: '3px',
         blur: '14px',
         spread: '0px',
-        color: oklch(0.180, 0.025, 255, 0.06),
+        color: oklch(0.18, 0.025, 255, 0.06),
       },
       shadowPopover: {
         offsetX: '0px',
         offsetY: '14px',
         blur: '38px',
         spread: '0px',
-        color: oklch(0.180, 0.025, 255, 0.12),
+        color: oklch(0.18, 0.025, 255, 0.12),
       },
     },
     alphas: {
@@ -158,9 +149,9 @@ export const lightVariant: VariantDefinition = {
       tintBg: 0.13,
       alertBg: 0.12,
       alertBorder: 0.24,
-      statusBorder: 0.30,
+      statusBorder: 0.3,
       statusRing: 0.88,
-      thinkingBg: 0.90,
+      thinkingBg: 0.9,
       approvalBg: 0.11,
       approvalBorder: 0.36,
       blockquoteBg: 0.55,

@@ -1,10 +1,4 @@
-import {
-  oklchToCssRgba,
-  oklchToHex,
-  oklchToRgbTuple,
-  resolveShadow,
-  withAlpha,
-} from '../core/color.js';
+import { oklchToCssRgba, oklchToHex, oklchToRgbTuple, resolveShadow, withAlpha } from '../core/color.js';
 import type {
   AlertTokenSet,
   AuroraMeshSpec,
@@ -33,11 +27,7 @@ function buildStatusSet(
   };
 }
 
-function buildAlertSet(
-  grade: ChromaticGrade,
-  tintAlpha: number,
-  borderAlpha: number,
-): AlertTokenSet {
+function buildAlertSet(grade: ChromaticGrade, tintAlpha: number, borderAlpha: number): AlertTokenSet {
   return {
     bg: oklchToHex(withAlpha(grade.tint, tintAlpha)),
     border: oklchToHex(withAlpha(grade.default, borderAlpha)),
@@ -58,9 +48,7 @@ function compileAuroraMesh(spec: AuroraMeshSpec): string {
       `radial-gradient(circle at ${glow.x} ${glow.y}, ${oklchToCssRgba(glow.color)} 0%, transparent ${glow.radius})`,
     );
   }
-  const linearStops = spec.linearStops
-    .map((stop) => `${oklchToHex(stop.color)} ${stop.pos}`)
-    .join(', ');
+  const linearStops = spec.linearStops.map((stop) => `${oklchToHex(stop.color)} ${stop.pos}`).join(', ');
   layers.push(`linear-gradient(${spec.linearAngle}, ${linearStops})`);
   return layers.join(', ');
 }
@@ -69,10 +57,7 @@ function compileAuroraMesh(spec: AuroraMeshSpec): string {
  * Deterministically compiles a Layer 1 PrimitivePalette into the Layer 2 SemanticIR.
  * Handles dark, light, hc-dark, and hc-light modes via palette-driven parameters.
  */
-export function resolveSemanticIR(
-  variant: VariantDefinition,
-  version: string,
-): SemanticIR {
+export function resolveSemanticIR(variant: VariantDefinition, version: string): SemanticIR {
   const { palette, mode, aurora } = variant;
   const { neutral, chromatic, solidColors, glass, alphas } = palette;
   const isDark = mode === 'dark' || mode === 'hc-dark';
@@ -117,17 +102,8 @@ export function resolveSemanticIR(
   const sidebarTintRgba = oklchToCssRgba(aurora.sidebarTint);
   const sidebarUnifiedBg = `linear-gradient(0deg, ${sidebarTintRgba}, ${sidebarTintRgba}), var(--ag-mesh)`;
   const accentRgb = oklchToRgbTuple(primaryAccentGrade.default);
-  const [sb0, sb1, sb2] = aurora.scrollbarStops.map((c) => oklchToCssRgba(c)) as [
-    string,
-    string,
-    string,
-  ];
-  const spinnerDots = aurora.spinnerDots.map((c) => oklchToHex(c)) as [
-    string,
-    string,
-    string,
-    string,
-  ];
+  const [sb0, sb1, sb2] = aurora.scrollbarStops.map((c) => oklchToCssRgba(c)) as [string, string, string];
+  const spinnerDots = aurora.spinnerDots.map((c) => oklchToHex(c)) as [string, string, string, string];
 
   return {
     meta: {
@@ -175,15 +151,9 @@ export function resolveSemanticIR(
       saturateShell: glass.saturateShell,
       saturateCanvas: glass.saturateCanvas,
       saturatePopover: glass.saturatePopover,
-      backdropShell: isHighContrast
-        ? 'none'
-        : `blur(${glass.blurShell}) saturate(${glass.saturateShell})`,
-      backdropCanvas: isHighContrast
-        ? 'none'
-        : `blur(${glass.blurMd}) saturate(${glass.saturateCanvas})`,
-      backdropPopover: isHighContrast
-        ? 'none'
-        : `blur(${glass.blurLg}) saturate(${glass.saturatePopover})`,
+      backdropShell: isHighContrast ? 'none' : `blur(${glass.blurShell}) saturate(${glass.saturateShell})`,
+      backdropCanvas: isHighContrast ? 'none' : `blur(${glass.blurMd}) saturate(${glass.saturateCanvas})`,
+      backdropPopover: isHighContrast ? 'none' : `blur(${glass.blurLg}) saturate(${glass.saturatePopover})`,
       rimTop: oklchToCssRgba(glass.rimTop),
       rimBorder: oklchToCssRgba(glass.rimBorder),
       rimTopHexAlpha: oklchToHex(glass.rimTop),
@@ -333,9 +303,7 @@ export function resolveSemanticIR(
       background: oklchToHex(neutral.bgDeep),
       foreground: oklchToHex(neutral.fgPrimary),
       cursor: oklchToHex(primaryAccentGrade.default),
-      selectionBackground: oklchToHex(
-        withAlpha(primaryAccentGrade.tint, alphas.terminalSelection),
-      ),
+      selectionBackground: oklchToHex(withAlpha(primaryAccentGrade.tint, alphas.terminalSelection)),
       ansi: {
         black: oklchToHex(isDark ? neutral.bgSurface : neutral.fgPrimary),
         red: oklchToHex(chromatic.red.default),
@@ -369,8 +337,8 @@ export function resolveSemanticIR(
       mediaModalBg: oklchToHex(aurora.mediaModalBg),
       mediaCapsuleBg: isDark
         ? oklchToCssRgba(withAlpha(neutral.bgShell, 0.84))
-        : oklchToCssRgba(withAlpha(neutral.bgElevated, 0.90)),
-      mediaCapsuleBorder: oklchToCssRgba(withAlpha(primaryAccentGrade.default, isDark ? 0.30 : 0.28)),
+        : oklchToCssRgba(withAlpha(neutral.bgElevated, 0.9)),
+      mediaCapsuleBorder: oklchToCssRgba(withAlpha(primaryAccentGrade.default, isDark ? 0.3 : 0.28)),
       mediaCapsuleHover: oklchToCssRgba(withAlpha(primaryAccentGrade.default, isDark ? 0.22 : 0.14)),
       mediaCapsuleFg: oklchToHex(neutral.fgPrimary),
       inlineCodeBorder: oklchToCssRgba(withAlpha(inlineCodeGrade.default, isDark ? 0.28 : 0.24)),
