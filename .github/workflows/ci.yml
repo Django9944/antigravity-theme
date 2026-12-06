@@ -85,16 +85,26 @@ jobs:
       - name: Audit host CSS selectors (drift & negative backdrop guard)
         run: pnpm audit:css
 
+      - name: Cache CI lint binaries (shellcheck, actionlint, zizmor)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/agt-ci-tools
+          key: ci-tools-${{ runner.os }}-sc0.11.0-al1.7.12-zm1.33.1
+
       - name: Lint Unix shell scripts (shellcheck v0.11.0)
         run: |
           SC_VERSION="v0.11.0"
           SC_SHA256="8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
-          SC_TAR="${RUNNER_TEMP}/shellcheck-${SC_VERSION}.linux.x86_64.tar.xz"
-          curl --proto '=https' --proto-redir '=https' -fsSL \
-            "https://github.com/koalaman/shellcheck/releases/download/${SC_VERSION}/shellcheck-${SC_VERSION}.linux.x86_64.tar.xz" \
-            -o "$SC_TAR"
-          echo "${SC_SHA256}  ${SC_TAR}" | sha256sum -c -
-          tar -xf "$SC_TAR" -C "$RUNNER_TEMP"
+          SC_DIR="${HOME}/.cache/agt-ci-tools/shellcheck-${SC_VERSION}"
+          if [ ! -x "${SC_DIR}/shellcheck" ]; then
+            SC_TAR="${RUNNER_TEMP}/shellcheck-${SC_VERSION}.linux.x86_64.tar.xz"
+            curl --proto '=https' --proto-redir '=https' -fsSL \
+              "https://github.com/koalaman/shellcheck/releases/download/${SC_VERSION}/shellcheck-${SC_VERSION}.linux.x86_64.tar.xz" \
+              -o "$SC_TAR"
+            echo "${SC_SHA256}  ${SC_TAR}" | sha256sum -c -
+            mkdir -p "${HOME}/.cache/agt-ci-tools"
+            tar -xf "$SC_TAR" -C "${HOME}/.cache/agt-ci-tools"
+          fi
           if grep -rnE "#[[:space:]]*shellcheck[[:space:]]+disable=" install.sh lib/*.sh i18n/*.sh; then
             echo "::error::Inline shellcheck disable directives are forbidden"
             exit 1
@@ -116,7 +126,7 @@ jobs:
             }
           ')
           SHELL_FILES+=(".github/scripts/apply-bot-change.sh")
-          "${RUNNER_TEMP}/shellcheck-${SC_VERSION}/shellcheck" -s bash -x -e SC1091 "${SHELL_FILES[@]}"
+          "${SC_DIR}/shellcheck" -s bash -x -e SC1091 "${SHELL_FILES[@]}"
 
       - name: Lint GitHub workflows (actionlint v1.7.12 & zizmor v1.33.1)
         env:
@@ -124,25 +134,32 @@ jobs:
         run: |
           AL_VERSION="1.7.12"
           AL_SHA256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
-          AL_TAR="${RUNNER_TEMP}/actionlint_${AL_VERSION}_linux_amd64.tar.gz"
-          curl --proto '=https' --proto-redir '=https' -fsSL \
-            "https://github.com/rhysd/actionlint/releases/download/v${AL_VERSION}/actionlint_${AL_VERSION}_linux_amd64.tar.gz" \
-            -o "$AL_TAR"
-          echo "${AL_SHA256}  ${AL_TAR}" | sha256sum -c -
-          mkdir -p "${RUNNER_TEMP}/actionlint"
-          tar -xzf "$AL_TAR" -C "${RUNNER_TEMP}/actionlint"
-          PATH="${RUNNER_TEMP}/shellcheck-v0.11.0:${PATH}" "${RUNNER_TEMP}/actionlint/actionlint"
+          AL_DIR="${HOME}/.cache/agt-ci-tools/actionlint-${AL_VERSION}"
+          if [ ! -x "${AL_DIR}/actionlint" ]; then
+            AL_TAR="${RUNNER_TEMP}/actionlint_${AL_VERSION}_linux_amd64.tar.gz"
+            curl --proto '=https' --proto-redir '=https' -fsSL \
+              "https://github.com/rhysd/actionlint/releases/download/v${AL_VERSION}/actionlint_${AL_VERSION}_linux_amd64.tar.gz" \
+              -o "$AL_TAR"
+            echo "${AL_SHA256}  ${AL_TAR}" | sha256sum -c -
+            mkdir -p "$AL_DIR"
+            tar -xzf "$AL_TAR" -C "$AL_DIR"
+          fi
+          PATH="${HOME}/.cache/agt-ci-tools/shellcheck-v0.11.0:${PATH}" "${AL_DIR}/actionlint"
 
           ZIZMOR_VERSION="v1.33.1"
           ZIZMOR_SHA256="3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43"
-          ZIZMOR_TAR="${RUNNER_TEMP}/zizmor-${ZIZMOR_VERSION}.tar.gz"
-          curl --proto '=https' --proto-redir '=https' -fsSL \
-            "https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" \
-            -o "$ZIZMOR_TAR"
-          echo "${ZIZMOR_SHA256}  ${ZIZMOR_TAR}" | sha256sum -c -
-          mkdir -p "${RUNNER_TEMP}/zizmor"
-          tar -xzf "$ZIZMOR_TAR" -C "${RUNNER_TEMP}/zizmor"
-          ZIZMOR_BIN="$(find "${RUNNER_TEMP}/zizmor" -type f -name zizmor | head -n 1)"
+          ZIZMOR_DIR="${HOME}/.cache/agt-ci-tools/zizmor-${ZIZMOR_VERSION}"
+          ZIZMOR_BIN="$(find "$ZIZMOR_DIR" -type f -name zizmor 2>/dev/null | head -n 1 || true)"
+          if [ -z "$ZIZMOR_BIN" ] || [ ! -x "$ZIZMOR_BIN" ]; then
+            ZIZMOR_TAR="${RUNNER_TEMP}/zizmor-${ZIZMOR_VERSION}.tar.gz"
+            curl --proto '=https' --proto-redir '=https' -fsSL \
+              "https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" \
+              -o "$ZIZMOR_TAR"
+            echo "${ZIZMOR_SHA256}  ${ZIZMOR_TAR}" | sha256sum -c -
+            mkdir -p "$ZIZMOR_DIR"
+            tar -xzf "$ZIZMOR_TAR" -C "$ZIZMOR_DIR"
+            ZIZMOR_BIN="$(find "$ZIZMOR_DIR" -type f -name zizmor | head -n 1)"
+          fi
           "$ZIZMOR_BIN" --format plain .github/workflows
 
       - name: Smoke check upstream monitor, README release sync & release packager
@@ -187,12 +204,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+
+      - name: Cache PSScriptAnalyzer module
+        if: runner.os == 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Documents/PowerShell/Modules/PSScriptAnalyzer
+          key: psscriptanalyzer-${{ runner.os }}-1.24.0
 
       - name: Verify Unix shell script syntax
         if: runner.os != 'Windows'
@@ -285,13 +308,12 @@ jobs:
           Write-Host "PSScriptAnalyzer 1.24.0 passed across $($psFiles.Count) file(s) with 0 warnings/errors."
 
       - name: Run ASAR Engine, Updater & Sandbox Installer Tests
+        if: runner.os != 'Windows'
         run: |
           node tests/test-asar-patcher.mjs
           node tests/asar/negative.test.mjs
           node tests/asar/parity.test.mjs
 
-      - name: Run ASAR & Installer Sandbox Tests (PowerShell 7)
+      - name: Run ASAR Engine, Updater & Sandbox Installer Tests (PS 5.1 + PS 7 parallel)
         if: runner.os == 'Windows'
-        env:
-          AGT_POWERSHELL_BIN: pwsh
-        run: node tests/test-asar-patcher.mjs
+        run: node scripts/run-win-asar-tests.mjs
