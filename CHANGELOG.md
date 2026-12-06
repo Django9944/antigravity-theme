@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.3.11
+
+### Patch Changes
+
+- Automated patch release: feat(installer): modularize install scripts and derive manifests from engine-files.json (#89) (`3545b3e`)
+
 ## 0.3.10
 
 ### Patch Changes
