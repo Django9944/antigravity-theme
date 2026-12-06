@@ -177,6 +177,112 @@ function buildRuntimeTokenMap(ir: SemanticIR, referencedPrefixedVars: ReadonlySe
     ['--ag-danger', ir.status.danger.solid],
     ['--ag-danger-hover', ir.agent.errorAccent],
     ['--ag-mermaid-viewport-bg', ir.surface.canvas],
+    ['--ag-mermaid-viewport-shadow', isDark ? '0 12px 36px rgba(0, 0, 0, 0.45)' : '0 12px 36px rgba(0, 0, 0, 0.16)'],
+    // Token-First host bridge tokens (shared across Light + Dark without selector duplication)
+    ['--ag-sidebar-border-r', isDark ? borderHairline : 'rgba(255, 255, 255, 0.32)'],
+    ['--ag-sidebar-panel-bg', isDark ? ir.runtime.titlebarColor : ir.runtime.baseFallbackBg],
+    ['--ag-sidebar-sticky-bg', isDark ? popoverOpaqueHex : ir.runtime.baseFallbackBg],
+    ['--ag-divider-bg', isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.22)'],
+    ['--ag-sidebar-cta-bg', isDark ? 'rgba(var(--ag-accent-rgb), 0.14)' : 'rgba(255, 255, 255, 0.42)'],
+    ['--ag-sidebar-cta-border', isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.72)'],
+    ['--ag-sidebar-cta-shadow', isDark ? '0 2px 8px rgba(0, 0, 0, 0.25)' : '0 1px 4px rgba(0, 0, 0, 0.06)'],
+    ['--ag-sidebar-hover-bg', isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.30)'],
+    ['--ag-sidebar-icon', isDark ? ir.fg.accent : ir.fg.secondary],
+    ['--ag-sidebar-icon-opacity', isDark ? '0.88' : '1'],
+    ['--ag-row-hover-bg', isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.55)'],
+    ['--ag-row-selected-bg', isDark ? 'rgba(var(--ag-accent-rgb), 0.20)' : 'rgba(255, 255, 255, 0.66)'],
+    ['--ag-row-action-hover-bg', isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(10, 10, 12, 0.06)'],
+    ['--ag-titlebar-border-b', isDark ? borderHairline : 'rgba(255, 255, 255, 0.30)'],
+    ['--ag-hover-chip-bg', isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(255, 255, 255, 0.55)'],
+    ['--ag-toolbar-pill-bg', isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.72)'],
+    ['--ag-toolbar-pill-hover-bg', isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.92)'],
+    ['--ag-toolbar-pill-border', isDark ? borderHairline : 'rgba(255, 255, 255, 0.92)'],
+    ['--ag-toolbar-pill-shadow', isDark ? 'none' : '0 1px 3px rgba(0, 0, 0, 0.04)'],
+    ['--ag-toolbar-pill-hover-shadow', isDark ? 'none' : '0 2px 6px rgba(0, 0, 0, 0.08)'],
+    ['--ag-tabs-bg-shadow', isDark ? '0 1px 3px rgba(0, 0, 0, 0.20)' : '0 1px 3px rgba(0, 0, 0, 0.04)'],
+    ['--ag-tabs-active-bg', isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.95)'],
+    ['--ag-tabs-active-border', isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.92)'],
+    ['--ag-tabs-active-shadow', isDark ? '0 1px 3px rgba(0, 0, 0, 0.25)' : '0 1px 3px rgba(0, 0, 0, 0.08)'],
+    ['--ag-tabs-inactive-hover-bg', isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.45)'],
+    ['--ag-composer-bg', isDark ? 'rgba(15, 23, 42, 0.74)' : 'rgba(255, 255, 255, 0.78)'],
+    ['--ag-composer-border', isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.85)'],
+    [
+      '--ag-composer-shadow',
+      isDark
+        ? '0 8px 28px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+        : '0 8px 28px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95)',
+    ],
+    ['--ag-search-bg', isDark ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.82)'],
+    ['--ag-search-border', isDark ? borderHairline : 'rgba(255, 255, 255, 0.92)'],
+    ['--ag-search-shadow', isDark ? '0 1px 4px rgba(0, 0, 0, 0.28)' : '0 1px 4px rgba(0, 0, 0, 0.06)'],
+    ['--ag-search-focus-bg', isDark ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.95)'],
+    [
+      '--ag-user-bubble-shadow',
+      isDark
+        ? '0 3px 14px rgba(0, 0, 0, 0.30), inset 0 0 0 1px rgba(var(--ag-accent-rgb), 0.25)'
+        : '0 3px 14px rgba(0, 0, 0, 0.06), inset 0 0 0 1px rgba(var(--ag-accent-rgb), 0.16)',
+    ],
+    ['--ag-send-disabled-bg', isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.45)'],
+    ['--ag-send-disabled-border', isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.60)'],
+    ['--ag-send-disabled-opacity', isDark ? '1' : '0.55'],
+    ['--ag-send-border', isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.90)'],
+    ['--ag-send-shadow', isDark ? '0 4px 12px rgba(0, 0, 0, 0.35)' : '0 4px 12px rgba(var(--ag-accent-rgb), 0.35)'],
+    ['--ag-send-hover-bg', isDark ? ir.agent.approveBtnBg : ir.runtime.accentDeep],
+    ['--ag-send-hover-filter', isDark ? 'brightness(1.08)' : 'none'],
+    [
+      '--ag-send-hover-shadow',
+      isDark ? '0 6px 16px rgba(0, 0, 0, 0.42)' : '0 6px 16px rgba(var(--ag-accent-rgb), 0.38)',
+    ],
+    ['--ag-record-bg', isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(255, 255, 255, 0.42)'],
+    ['--ag-record-border', isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.55)'],
+    ['--ag-record-hover-bg', isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.72)'],
+    ['--ag-record-hover-border', isDark ? 'rgba(var(--ag-accent-rgb), 0.40)' : 'rgba(var(--ag-accent-rgb), 0.32)'],
+    [
+      '--ag-record-hover-shadow',
+      isDark ? '0 2px 8px rgba(0, 0, 0, 0.36)' : '0 2px 8px rgba(var(--ag-accent-rgb), 0.18)',
+    ],
+    ['--ag-record-disabled-bg', isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(255, 255, 255, 0.32)'],
+    ['--ag-record-disabled-opacity', isDark ? '0.45' : '0.55'],
+    [
+      '--ag-record-active-shadow',
+      isDark
+        ? '0 0 0 3px rgba(239, 68, 68, 0.18), 0 2px 10px rgba(239, 68, 68, 0.40)'
+        : '0 0 0 3px rgba(239, 68, 68, 0.16), 0 2px 10px rgba(239, 68, 68, 0.35)',
+    ],
+    ['--ag-accent-hover-bg', isDark ? 'rgba(var(--ag-accent-rgb), 0.16)' : 'rgba(var(--ag-accent-rgb), 0.15)'],
+    ['--ag-overview-hover', isDark ? 'rgba(var(--ag-accent-rgb), 0.18)' : 'rgba(var(--ag-accent-rgb), 0.15)'],
+    ['--ag-context-track', isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(0, 0, 0, 0.08)'],
+    ['--ag-security-pill-bg', isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(var(--ag-accent-rgb), 0.12)'],
+    ['--ag-security-pill-hover-bg', isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(var(--ag-accent-rgb), 0.22)'],
+    ['--ag-scroll-btn-hover-bg', isDark ? popoverGlassBg : '#FFFFFF'],
+    ['--ag-scroll-btn-hover-shadow', isDark ? '0 8px 22px rgba(0, 0, 0, 0.65)' : '0 6px 18px rgba(0, 0, 0, 0.16)'],
+    ['--ag-scrollbar-idle', isDark ? 'rgba(var(--ag-accent-rgb), 0.42)' : 'rgba(var(--ag-accent-rgb), 0.40)'],
+    [
+      '--ag-scrollbar-glow',
+      isDark ? '0 0 6px rgba(var(--ag-accent-rgb), 0.35)' : '0 0 6px rgba(var(--ag-accent-rgb), 0.30)',
+    ],
+    ['--ag-aux-tab-active-bg', isDark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(255, 255, 255, 0.55)'],
+    ['--ag-aux-tab-active-border', isDark ? '1px solid rgba(255, 255, 255, 0.10)' : 'none'],
+    ['--ag-aux-tab-active-shadow', isDark ? '0 2px 8px rgba(0, 0, 0, 0.35)' : 'none'],
+    ['--ag-aux-tab-hover-bg', isDark ? 'rgba(0, 0, 0, 0.28)' : 'rgba(255, 255, 255, 0.35)'],
+    [
+      '--ag-aux-tab-actions-fade',
+      isDark
+        ? 'linear-gradient(to right, transparent 0%, rgba(255, 255, 255, 0.08) 32%, rgba(255, 255, 255, 0.18) 100%)'
+        : 'linear-gradient(to right, transparent 0%, rgba(255, 255, 255, 0.86) 32%, rgba(255, 255, 255, 0.95) 100%)',
+    ],
+    ['--ag-aux-tab-btn-hover-bg', isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.65)'],
+    ['--ag-aux-tab-btn-hover-fg', isDark ? '#FFFFFF' : ir.fg.primary],
+    ['--ag-aux-tab-btn-hover-shadow', isDark ? 'none' : '0 1px 3px rgba(0, 0, 0, 0.08)'],
+    ['--ag-aux-max-border-b', isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(0, 0, 0, 0.08)'],
+    ['--ag-sticky-card-bg', isDark ? popoverGlassBg : 'rgba(255, 255, 255, 0.88)'],
+    ['--ag-terminal-frame-border', isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.74)'],
+    [
+      '--ag-terminal-frame-shadow',
+      isDark
+        ? '0 4px 18px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+        : '0 4px 18px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.85)',
+    ],
   ];
 
   const prunedEntries = rawEntries.filter(([name]) => {
