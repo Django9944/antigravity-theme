@@ -1819,3 +1819,98 @@ describe('Documentation Support Scope & Exit Codes (OPT-04 / OPT-08 / TS-28)', (
     }
   });
 });
+
+describe('Host CSS Selector Bidirectional Audit (OPT-12)', () => {
+  it('passes real host CSS files against sanitized fixtures and transparent backdrop guards', async () => {
+    const mod = (await import(pathToFileURL(resolve(ROOT_DIR, 'scripts/audit-css-selectors.mjs')).href)) as {
+      auditCssSelectors: (opts?: Record<string, unknown>) => {
+        ok: boolean;
+        summary: {
+          totalRules: number;
+          hostTargetedRules: number;
+          matchedHostRules: number;
+          hitRatePercent: number;
+          criticalMatched: number;
+          criticalTotal: number;
+          styledTargetsMatched: number;
+          styledTargetsTotal: number;
+          opaqueRulesChecked: number;
+          negativeViolationCount: number;
+          unparseableOpaqueCount: number;
+          positiveOpaqueMissingCount: number;
+        };
+        negativeViolations: Array<{ file: string; selector: string; targetId: string }>;
+        positiveOpaqueMissing: string[];
+        missingCriticalAnchors: string[];
+        missingStyledTargets: string[];
+      };
+    };
+
+    const res = mod.auditCssSelectors({ rootDir: ROOT_DIR });
+    expect(res.ok).toBe(true);
+    expect(res.summary.hostTargetedRules).toBeGreaterThan(100);
+    expect(res.summary.matchedHostRules).toBeGreaterThan(10);
+    expect(res.summary.criticalMatched).toBe(res.summary.criticalTotal);
+    expect(res.summary.styledTargetsMatched).toBe(res.summary.styledTargetsTotal);
+    expect(res.summary.opaqueRulesChecked).toBeGreaterThan(0);
+    expect(res.negativeViolations).toEqual([]);
+    expect(res.positiveOpaqueMissing).toEqual([]);
+    expect(res.missingCriticalAnchors).toEqual([]);
+    expect(res.missingStyledTargets).toEqual([]);
+  });
+
+  it('flags transparent backdrop/positioner mis-matches painted with --ag-surface-popover', async () => {
+    const mod = (await import(pathToFileURL(resolve(ROOT_DIR, 'scripts/audit-css-selectors.mjs')).href)) as {
+      auditCssSelectors: (opts?: Record<string, unknown>) => {
+        ok: boolean;
+        summary: { negativeViolationCount: number };
+        negativeViolations: Array<{ file: string; selector: string; targetId: string }>;
+      };
+    };
+
+    const badCss = `
+      [data-base-ui-portal] > div[role="presentation"] > div {
+        background-color: var(--ag-surface-popover) !important;
+      }
+      [role="listbox"], [role="menu"], [data-open][data-side], [data-floating-ui-portal] > div[data-open] {
+        background-color: var(--ag-surface-popover) !important;
+      }
+    `;
+    const res = mod.auditCssSelectors({
+      rootDir: ROOT_DIR,
+      cssSources: [{ file: 'synthetic-bad.css', css: badCss }],
+      styledTargets: ['[role="listbox"]'],
+    });
+    expect(res.ok).toBe(false);
+    expect(res.summary.negativeViolationCount).toBeGreaterThan(0);
+    expect(res.negativeViolations.some((v) => v.targetId === 'baseui-select-backdrop')).toBe(true);
+  });
+
+  it('fails when required opaque popup surfaces or styled targets drift away', async () => {
+    const mod = (await import(pathToFileURL(resolve(ROOT_DIR, 'scripts/audit-css-selectors.mjs')).href)) as {
+      auditCssSelectors: (opts?: Record<string, unknown>) => {
+        ok: boolean;
+        summary: { positiveOpaqueMissingCount: number };
+        missingStyledTargets: string[];
+      };
+    };
+
+    const res = mod.auditCssSelectors({
+      rootDir: ROOT_DIR,
+      cssSources: [{ file: 'empty.css', css: ':root { --ag-test: 1; }' }],
+    });
+    expect(res.ok).toBe(false);
+    expect(res.summary.positiveOpaqueMissingCount).toBeGreaterThan(0);
+    expect(res.missingStyledTargets.length).toBeGreaterThan(0);
+  });
+
+  it('runs CLI --json mode cleanly with exit code 0', () => {
+    const raw = execFileSync(process.execPath, [resolve(ROOT_DIR, 'scripts/audit-css-selectors.mjs'), '--json'], {
+      cwd: ROOT_DIR,
+      encoding: 'utf8',
+    });
+    const parsed = JSON.parse(raw) as { ok: boolean; summary: { negativeViolationCount: number } };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.summary.negativeViolationCount).toBe(0);
+  });
+});

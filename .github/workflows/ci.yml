@@ -82,6 +82,9 @@ jobs:
       - name: Check governance docs & signature claims
         run: pnpm check:docs
 
+      - name: Audit host CSS selectors (drift & negative backdrop guard)
+        run: pnpm audit:css
+
       - name: Lint Unix shell scripts (shellcheck v0.11.0)
         run: |
           SC_VERSION="v0.11.0"
