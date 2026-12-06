@@ -1956,15 +1956,7 @@ try {
 
                 // Real-script final-verify rollback failure reporting (live verify-patched fails while read-only target blocks restore).
                 const pkgCopy = path.join(tmpDir, 'WinT40RollbackPkg');
-                fs.mkdirSync(path.join(pkgCopy, 'core'), { recursive: true });
-                fs.mkdirSync(path.join(pkgCopy, 'dist', 'runtime'), { recursive: true });
-                fs.copyFileSync(ps1Path, path.join(pkgCopy, 'install.ps1'));
-                fs.copyFileSync(path.join(ROOT, 'manifest.json'), path.join(pkgCopy, 'manifest.json'));
-                fs.copyFileSync(path.join(ROOT, 'core', 'hook-body.js'), path.join(pkgCopy, 'core', 'hook-body.js'));
-                fs.copyFileSync(path.join(ROOT, 'core', 'updater.js'), path.join(pkgCopy, 'core', 'updater.js'));
-                fs.copyFileSync(path.join(ROOT, 'core', 'package.json'), path.join(pkgCopy, 'core', 'package.json'));
-                fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.css'), path.join(pkgCopy, 'dist', 'runtime', 'current.css'));
-                fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.js'), path.join(pkgCopy, 'dist', 'runtime', 'current.js'));
+                copyInstallerSandboxBundle(pkgCopy, 'install.ps1');
                 fs.writeFileSync(
                     path.join(pkgCopy, 'core', 'asar-patcher.js'),
                     [
