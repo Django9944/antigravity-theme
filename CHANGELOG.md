@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.3.12
+
+### Patch Changes
+
+- Automated patch release: feat(autoheal): default to notify mode and add macOS Helper App (#91) (`5c28c9a`)
+
 ## 0.3.11
 
 ### Patch Changes
