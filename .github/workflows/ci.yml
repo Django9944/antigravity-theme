@@ -69,7 +69,15 @@ jobs:
           fi
 
       - name: Run Schema, Contrast, Shiki & Script Tests
-        run: pnpm test
+        run: |
+          set -o pipefail
+          pnpm test | tee "${RUNNER_TEMP}/vitest.log"
+
+      - name: Run Negative & Sandbox ASAR Checks + Print Dual-Line Summary
+        run: |
+          set -o pipefail
+          pnpm test:asar | tee "${RUNNER_TEMP}/asar.log"
+          node scripts/test-summary.mjs --vitest-log "${RUNNER_TEMP}/vitest.log" --asar-log "${RUNNER_TEMP}/asar.log"
 
       - name: Check governance docs & signature claims
         run: pnpm check:docs
@@ -223,7 +231,9 @@ jobs:
           Write-Host "PSScriptAnalyzer 1.24.0 passed with 0 warnings/errors."
 
       - name: Run ASAR Engine, Updater & Sandbox Installer Tests
-        run: node tests/test-asar-patcher.mjs
+        run: |
+          node tests/test-asar-patcher.mjs
+          node tests/asar/negative.test.mjs
 
       - name: Run ASAR & Installer Sandbox Tests (PowerShell 7)
         if: runner.os == 'Windows'

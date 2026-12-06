@@ -14,6 +14,23 @@ const crypto = require('crypto');
 const MANIFEST_PATH = path.resolve(__dirname, '..', 'manifest.json');
 const HOOK_BODY_PATH = path.resolve(__dirname, 'hook-body.js');
 const FUSE_SENTINEL_BUF = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii');
+const ASAR_ERROR_CODES = Object.freeze({
+    HEADER_LENGTH_INVALID: 'HEADER_LENGTH_INVALID',
+    BLOCK_HASH_MISMATCH: 'BLOCK_HASH_MISMATCH',
+    OFFSET_OUT_OF_BOUNDS: 'OFFSET_OUT_OF_BOUNDS'
+});
+
+class AsarError extends Error {
+    /**
+     * @param {string} code
+     * @param {string} message
+     */
+    constructor(code, message) {
+        super(message);
+        this.name = 'AsarError';
+        this.code = code;
+    }
+}
 
 function escapeRegExp(text) {
     return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -203,7 +220,7 @@ function parseAsar(filePath, cfg = getEngineConfig()) {
         const stat = fs.fstatSync(fd);
         const fileSize = stat.size;
         if (fileSize < 16) {
-            throw new Error(`ASAR 文件长度不足 16 字节: ${filePath}`);
+            throw new AsarError(ASAR_ERROR_CODES.HEADER_LENGTH_INVALID, `ASAR 文件长度不足 16 字节: ${filePath}`);
         }
         const prefix = readExact(fd, 16, 0);
         const u0 = prefix.readUInt32LE(0);
@@ -212,7 +229,10 @@ function parseAsar(filePath, cfg = getEngineConfig()) {
         const jsonLen = prefix.readUInt32LE(12);
         const dataStart = 8 + H;
         if (u0 !== 4 || jsonLen === 0 || 16 + jsonLen > fileSize || dataStart > fileSize) {
-            throw new Error(`ASAR 头部结构无效 (u0=${u0}, H=${H}, jsonLen=${jsonLen}, len=${fileSize})`);
+            throw new AsarError(
+                ASAR_ERROR_CODES.HEADER_LENGTH_INVALID,
+                `ASAR 头部结构无效 (u0=${u0}, H=${H}, jsonLen=${jsonLen}, len=${fileSize})`
+            );
         }
         const headerJsonBuf = readExact(fd, jsonLen, 16);
         const tree = JSON.parse(headerJsonBuf.toString('utf8'));
@@ -240,7 +260,7 @@ function parseAsar(filePath, cfg = getEngineConfig()) {
         }
 
         if (!selected) {
-            throw new Error('ASAR 中的 utils.js 偏移或大小越界');
+            throw new AsarError(ASAR_ERROR_CODES.OFFSET_OUT_OF_BOUNDS, 'ASAR 中的 utils.js 偏移或大小越界');
         }
 
         return {
@@ -272,11 +292,13 @@ function stripHooksFromText(text, cfg = getEngineConfig()) {
     return out;
 }
 
-function verifyNodeIntegrity(parsed, node) {
+function assertNodeIntegrity(parsed, node) {
     const off = Number(node.offset);
     const sz = Number(node.size);
-    if (!Number.isFinite(off) || !Number.isFinite(sz) || off < 0 || sz < 0 || parsed.dataStart + off + sz > parsed.fileSize) return false;
-    if (!node.integrity) return true;
+    if (!Number.isFinite(off) || !Number.isFinite(sz) || off < 0 || sz < 0 || parsed.dataStart + off + sz > parsed.fileSize) {
+        throw new AsarError(ASAR_ERROR_CODES.OFFSET_OUT_OF_BOUNDS, `ASAR 条目偏移越界 (offset=${off}, size=${sz})`);
+    }
+    if (!node.integrity) return;
     let slice = null;
     if (node === parsed.utilsNode && parsed.utilsBuf && parsed.utilsBuf.length === sz) {
         slice = parsed.utilsBuf;
@@ -289,17 +311,35 @@ function verifyNodeIntegrity(parsed, node) {
         }
     }
     const fullHash = crypto.createHash('sha256').update(slice).digest('hex');
-    if (fullHash !== String(node.integrity.hash).toLowerCase()) return false;
+    if (fullHash !== String(node.integrity.hash).toLowerCase()) {
+        throw new AsarError(ASAR_ERROR_CODES.BLOCK_HASH_MISMATCH, 'ASAR 文件完整 SHA-256 哈希校验失败');
+    }
     const bs = Number(node.integrity.blockSize) || 4194304;
     const blocks = node.integrity.blocks || [];
     const expectedBlocks = sz === 0 ? 0 : Math.ceil(sz / bs);
-    if (blocks.length !== expectedBlocks) return false;
+    if (blocks.length !== expectedBlocks) {
+        throw new AsarError(
+            ASAR_ERROR_CODES.BLOCK_HASH_MISMATCH,
+            `ASAR 分块数量不匹配 (expected=${expectedBlocks}, actual=${blocks.length})`
+        );
+    }
     for (let i = 0; i < blocks.length; i++) {
         const bSlice = slice.subarray(i * bs, Math.min((i + 1) * bs, sz));
         const bHash = crypto.createHash('sha256').update(bSlice).digest('hex');
-        if (bHash !== String(blocks[i]).toLowerCase()) return false;
+        if (bHash !== String(blocks[i]).toLowerCase()) {
+            throw new AsarError(ASAR_ERROR_CODES.BLOCK_HASH_MISMATCH, `ASAR 分块 #${i} 哈希校验失败`);
+        }
     }
-    return true;
+}
+
+function verifyNodeIntegrity(parsed, node) {
+    try {
+        assertNodeIntegrity(parsed, node);
+        return true;
+    } catch (err) {
+        if (err instanceof AsarError) return false;
+        throw err;
+    }
 }
 
 function verifyAllBounds(parsed, root) {
@@ -731,6 +771,8 @@ if (require.main === module) {
 module.exports = {
     MANIFEST_PATH,
     HOOK_BODY_PATH,
+    ASAR_ERROR_CODES,
+    AsarError,
     loadManifest,
     loadHookBody,
     buildHookBlock,
@@ -738,6 +780,7 @@ module.exports = {
     findAnchor,
     stripHooksFromText,
     parseAsar,
+    assertNodeIntegrity,
     verifyNodeIntegrity,
     verifyAllBounds,
     writeRebuiltAsar,
