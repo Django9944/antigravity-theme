@@ -48,6 +48,11 @@ PAYLOADS=("current.css" "current.js")
 MODE="install"
 CUSTOM_APP_PATH=""
 NON_INTERACTIVE=0
+PAYLOAD_POLICY_ARG=""
+IS_LOCK_OWNER=0
+LOCK_DIR_PATH=""
+LOCK_OWNER_TOKEN=""
+TMP_UPD_DIR=""
 
 # ---------- 颜色与输出辅助 ----------
 if [ -t 1 ]; then
@@ -96,9 +101,15 @@ msg_template_en() {
         usage_opt_disable_ah) printf '%s' '  --disable-auto-heal    Disable and remove the auto-heal LaunchAgent' ;;
         usage_opt_auto_heal) printf '%s' '  --auto-heal            Silently inspect and heal after host update (LaunchAgent use)' ;;
         usage_opt_app_path) printf '%s' '  --app-path <path>      Specify Antigravity.app path (auto-detected by default)' ;;
+        usage_opt_payload_policy) printf '%s' '  --payload-policy=<val> Set payload integrity policy: record (default) or block (--strict-payload)' ;;
         usage_opt_non_interactive) printf '%s' '  --non-interactive, -y  Skip interactive prompts; do not quit or relaunch running app' ;;
         usage_opt_help) printf '%s' '  --help, -h             Show this help message' ;;
         err_app_path_missing) printf '%s' '--app-path requires a path argument' ;;
+        err_payload_policy_missing) printf '%s' '--payload-policy requires record or block' ;;
+        err_invalid_payload_policy) printf '%s' 'Invalid payload policy: {0} (expected record or block)' ;;
+        err_write_lock_timeout) printf '%s' 'Timed out waiting for write lock: {0}' ;;
+        err_payload_block_verify) printf '%s' 'Payload integrity verification failed under block policy; aborted before patching app.asar.' ;;
+        err_payload_stage_fail) printf '%s' 'Failed to stage or verify theme payloads; rolled back previous files.' ;;
         err_unknown_arg) printf '%s' 'Unknown option: {0} (run --help for usage)' ;;
         warn_engine_foreign) printf '%s' 'Engine directory exists and was not created by this theme; skipped sync: {0}' ;;
         warn_engine_tmpdir) printf '%s' 'Failed to create temporary directory under {0}; skipped engine sync.' ;;
@@ -248,9 +259,15 @@ msg_template_zh() {
         usage_opt_disable_ah) printf '%s' '  --disable-auto-heal    停用并移除宿主升级自动恢复监听' ;;
         usage_opt_auto_heal) printf '%s' '  --auto-heal            静默执行一次宿主升级检测与自愈重注入 (供 LaunchAgent 调用)' ;;
         usage_opt_app_path) printf '%s' '  --app-path <path>      指定 Antigravity.app 路径 (默认自动探测)' ;;
+        usage_opt_payload_policy) printf '%s' '  --payload-policy=<val> 设置载荷完整性策略：record (默认) 或 block (--strict-payload)' ;;
         usage_opt_non_interactive) printf '%s' '  --non-interactive, -y  非交互静默模式 (跳过确认、不关闭或重启正在运行的客户端)' ;;
         usage_opt_help) printf '%s' '  --help, -h             显示帮助信息' ;;
         err_app_path_missing) printf '%s' '--app-path 需要指定路径参数' ;;
+        err_payload_policy_missing) printf '%s' '--payload-policy 需要指定 record 或 block' ;;
+        err_invalid_payload_policy) printf '%s' '无效的载荷策略: {0} (仅支持 record 或 block)' ;;
+        err_write_lock_timeout) printf '%s' '等待写锁超时: {0}' ;;
+        err_payload_block_verify) printf '%s' 'block 策略下写后载荷完整性校验失败，已在修改 app.asar 前终止并回滚。' ;;
+        err_payload_stage_fail) printf '%s' '暂存或替换载荷文件失败，已回滚原有文件。' ;;
         err_unknown_arg) printf '%s' '未知参数: {0} (使用 --help 查看用法)' ;;
         warn_engine_foreign) printf '%s' '引擎目录已存在且不是本主题创建的，已跳过同步：{0}' ;;
         warn_engine_tmpdir) printf '%s' '无法在 {0} 中创建临时目录，已跳过引擎目录同步。' ;;
@@ -436,7 +453,7 @@ resolve_payload_file() {
 }
 
 usage() {
-    printf '%s\n\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
+    printf '%s\n\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
         "$(msg usage_header "$(basename "$0")")" \
         "$(msg usage_options_title)" \
         "$(msg usage_opt_install)" \
@@ -448,6 +465,7 @@ usage() {
         "$(msg usage_opt_disable_ah)" \
         "$(msg usage_opt_auto_heal)" \
         "$(msg usage_opt_app_path)" \
+        "$(msg usage_opt_payload_policy)" \
         "$(msg usage_opt_non_interactive)" \
         "$(msg usage_opt_help)"
 }
@@ -496,6 +514,27 @@ while [ $# -gt 0 ]; do
             ;;
         --app-path=*)
             CUSTOM_APP_PATH="${1#*=}"
+            shift
+            ;;
+        --payload-policy|-PayloadPolicy)
+            [ $# -ge 2 ] || die "$(msg err_payload_policy_missing)"
+            PAYLOAD_POLICY_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            case "$PAYLOAD_POLICY_ARG" in
+                record|block) ;;
+                *) die "$(msg err_invalid_payload_policy "$2")" ;;
+            esac
+            shift 2
+            ;;
+        --payload-policy=*)
+            PAYLOAD_POLICY_ARG="$(printf '%s' "${1#*=}" | tr '[:upper:]' '[:lower:]')"
+            case "$PAYLOAD_POLICY_ARG" in
+                record|block) ;;
+                *) die "$(msg err_invalid_payload_policy "${1#*=}")" ;;
+            esac
+            shift
+            ;;
+        --strict-payload|-StrictPayload)
+            PAYLOAD_POLICY_ARG="block"
             shift
             ;;
         --non-interactive|-y)
@@ -697,6 +736,7 @@ sync_engine_dir() {
         rm -rf "$old"
     fi
     fix_user_ownership "$ENGINE_DIR"
+    chmod 700 "$ENGINE_DIR" 2>/dev/null || true
     ok "$(msg ok_engine_synced "$ENGINE_DIR")"
 }
 
@@ -952,9 +992,8 @@ record_autoheal_result() {
 }
 
 # Exits without an explicit result (die, set -e aborts, ...) are recorded as ERROR.
-autoheal_on_exit() {
-    local rc=$?
-    set +eu
+autoheal_on_exit_record() {
+    local rc="$1"
     local result="$AUTOHEAL_RESULT"
     if [ "$rc" -ne 0 ]; then
         case "$result" in
@@ -965,12 +1004,41 @@ autoheal_on_exit() {
         result="ERROR"
     fi
     record_autoheal_result "$result"
+}
+
+release_write_lock() {
+    if [ "${IS_LOCK_OWNER:-0}" -ne 1 ] || [ -z "${LOCK_OWNER_TOKEN:-}" ] || [ -z "${LOCK_DIR_PATH:-}" ]; then
+        return 0
+    fi
+    if [ -d "$LOCK_DIR_PATH" ]; then
+        local owner_file="${LOCK_DIR_PATH}/owner.json"
+        local cur_tok=""
+        if [ -f "$owner_file" ]; then
+            cur_tok="$(read_json_string_field "$owner_file" token)"
+        fi
+        if [ -z "$cur_tok" ] || [ "$cur_tok" = "$LOCK_OWNER_TOKEN" ]; then
+            rm -rf "$LOCK_DIR_PATH" 2>/dev/null || true
+        fi
+    fi
+    IS_LOCK_OWNER=0
+    LOCK_OWNER_TOKEN=""
+    unset AGT_LOCK_TOKEN 2>/dev/null || true
+}
+
+on_installer_exit() {
+    local rc=$?
+    set +eu
+    if [ -n "${TMP_UPD_DIR:-}" ] && [ -d "$TMP_UPD_DIR" ]; then
+        rm -rf "$TMP_UPD_DIR" 2>/dev/null || true
+    fi
+    if [ "${AUTO_HEAL_RUN:-0}" -eq 1 ]; then
+        autoheal_on_exit_record "$rc"
+    fi
+    release_write_lock
     exit "$rc"
 }
 
-if [ "$AUTO_HEAL_RUN" -eq 1 ]; then
-    trap autoheal_on_exit EXIT
-fi
+trap on_installer_exit EXIT
 
 # ---------- 探测 JS 运行时 (必须输出 AGT_NODE_OK 且受超时保护) ----------
 probe_timeout_seconds() {
@@ -1283,23 +1351,252 @@ esac
 # ---------- 核心 ASAR 处理引擎 (统一调用 core/asar-patcher.js，core/asar_patcher.py 读取 manifest.json 与 hook-body.js 兜底) ----------
 run_asar_engine() {
     local action="$1"
-    local target_asar="$2"
-    local output_asar="${3:-}"
+    shift
 
     if [ "$NODE_BIN" != "PYTHON3_FALLBACK" ]; then
-        if [ -n "$output_asar" ]; then
-            env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$PATCHER_SCRIPT" "$action" "$target_asar" "$output_asar"
-        else
-            env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$PATCHER_SCRIPT" "$action" "$target_asar"
-        fi
+        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$PATCHER_SCRIPT" "$action" "$@"
     else
         [ -f "$PY_PATCHER_SCRIPT" ] || die "$(msg err_missing_py_patcher "$PY_PATCHER_SCRIPT")"
-        if [ -n "$output_asar" ]; then
-            python3 "$PY_PATCHER_SCRIPT" "$MANIFEST_PATH" "$action" "$target_asar" "$output_asar"
-        else
-            python3 "$PY_PATCHER_SCRIPT" "$MANIFEST_PATH" "$action" "$target_asar"
+        python3 "$PY_PATCHER_SCRIPT" "$MANIFEST_PATH" "$action" "$@"
+    fi
+}
+
+generate_lock_token() {
+    local tok=""
+    if [ -r /dev/urandom ] && command -v od >/dev/null 2>&1; then
+        tok="$(od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n' || true)"
+    fi
+    if [ -z "$tok" ]; then
+        tok="$(date +%s 2>/dev/null || echo 0)-$$-${RANDOM:-0}"
+    fi
+    printf '%s\n' "$tok"
+}
+
+read_json_number_field() {
+    sed -n -E "s/^[[:space:]]*\"$2\"[[:space:]]*:[[:space:]]*([0-9]+)[[:space:]]*,?[[:space:]]*\$/\1/p" "$1" 2>/dev/null || true
+}
+
+path_mtime_epoch() {
+    local p="$1"
+    if stat -f %m "$p" >/dev/null 2>&1; then
+        stat -f %m "$p" 2>/dev/null || echo 0
+    else
+        stat -c %Y "$p" 2>/dev/null || echo 0
+    fi
+}
+
+iso_to_epoch() {
+    local iso="$1"
+    if [ -z "$iso" ]; then
+        printf '0\n'
+        return 0
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import sys, datetime; raw = sys.argv[1].strip(); raw = raw[:-1] + "+00:00" if raw.endswith("Z") else raw; print(int(datetime.datetime.fromisoformat(raw).timestamp()))' "$iso" 2>/dev/null || printf '0\n'
+        return 0
+    fi
+    if date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$iso" '+%s' >/dev/null 2>&1; then
+        date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$iso" '+%s' 2>/dev/null || printf '0\n'
+        return 0
+    fi
+    printf '0\n'
+}
+
+acquire_write_lock() {
+    local entry="${1:-install.sh}"
+    local lock_dir="${USER_DATA_DIR}/custom-theme.lock"
+    local owner_file="${lock_dir}/owner.json"
+    LOCK_DIR_PATH="$lock_dir"
+
+    if [ -n "${AGT_LOCK_TOKEN:-}" ] && [ -f "$owner_file" ]; then
+        local cur_tok
+        cur_tok="$(read_json_string_field "$owner_file" token)"
+        if [ "$cur_tok" = "$AGT_LOCK_TOKEN" ]; then
+            IS_LOCK_OWNER=0
+            LOCK_OWNER_TOKEN="$cur_tok"
+            return 0
         fi
     fi
+
+    ensure_user_dir "$USER_DATA_DIR" || die "$(msg err_write_lock_timeout "$lock_dir")"
+    local timeout_sec="${AG_LOCK_TIMEOUT_SEC:-30}"
+    if ! [[ $timeout_sec =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+        timeout_sec=30
+    fi
+    local max_ticks
+    max_ticks="$(awk -v t="$timeout_sec" 'BEGIN { v = int(t * 10); if (v < 1) v = 1; printf "%d", v }')"
+    local ticks=0
+    local token
+    token="$(generate_lock_token)"
+
+    while true; do
+        if mkdir "$lock_dir" 2>/dev/null; then
+            local tmp_owner="${lock_dir}/.owner.$$.tmp"
+            {
+                printf '{\n'
+                printf '  "pid": %s,\n' "$$"
+                printf '  "token": "%s",\n' "$token"
+                printf '  "createdAt": "%s",\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+                printf '  "entry": "%s"\n' "$entry"
+                printf '}\n'
+            } > "$tmp_owner" && mv -f "$tmp_owner" "$owner_file"
+            fix_user_ownership "$lock_dir"
+            IS_LOCK_OWNER=1
+            LOCK_OWNER_TOKEN="$token"
+            export AGT_LOCK_TOKEN="$token"
+            return 0
+        fi
+
+        local should_reclaim=0
+        local stale_pid="unknown"
+        if [ -f "$owner_file" ]; then
+            local opid ocreated now_s created_s age_s
+            opid="$(read_json_number_field "$owner_file" pid)"
+            ocreated="$(read_json_string_field "$owner_file" createdAt)"
+            if [ -n "$opid" ]; then
+                stale_pid="$opid"
+                if ! kill -0 "$opid" 2>/dev/null; then
+                    should_reclaim=1
+                else
+                    now_s="$(date -u '+%s')"
+                    created_s="$(iso_to_epoch "$ocreated")"
+                    age_s=$((now_s - created_s))
+                    if [ "$created_s" -gt 0 ] && [ "$age_s" -gt 600 ] && ! kill -0 "$opid" 2>/dev/null; then
+                        should_reclaim=1
+                    fi
+                fi
+            fi
+        elif [ -d "$lock_dir" ]; then
+            local dir_m now_m
+            dir_m="$(path_mtime_epoch "$lock_dir")"
+            now_m="$(date -u '+%s')"
+            if [ "$dir_m" -gt 0 ] && [ $((now_m - dir_m)) -gt 5 ]; then
+                should_reclaim=1
+            fi
+        fi
+
+        if [ "$should_reclaim" -eq 1 ]; then
+            local stale_tmp
+            stale_tmp="${lock_dir}.stale.$$.$(date -u '+%s')"
+            if mv "$lock_dir" "$stale_tmp" 2>/dev/null; then
+                rm -rf "$stale_tmp" 2>/dev/null || true
+                printf '%s event=lock.stale.reclaimed pid=%s entry=%s\n' \
+                    "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$stale_pid" "$entry" \
+                    >> "${USER_DATA_DIR}/custom-theme-runtime.log" 2>/dev/null || true
+                continue
+            fi
+        fi
+
+        if [ "$ticks" -ge "$max_ticks" ]; then
+            die "$(msg err_write_lock_timeout "$lock_dir")"
+        fi
+        sleep 0.1 2>/dev/null || sleep 1
+        ticks=$((ticks + 1))
+    done
+}
+
+read_prefs_payload_policy() {
+    local prefs_path="${USER_THEME_DIR}/prefs.json"
+    if [ ! -f "$prefs_path" ]; then
+        printf 'record\n'
+        return 0
+    fi
+    local pol=""
+    if [ -n "${NODE_BIN:-}" ] && [ "$NODE_BIN" != "PYTHON3_FALLBACK" ]; then
+        pol="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "try{const p=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));console.log(p&&p.payload&&p.payload.policy==='block'?'block':'record')}catch{console.log('record')}" "$prefs_path" 2>/dev/null || true)"
+    elif command -v python3 >/dev/null 2>&1; then
+        pol="$(python3 -c "import json,sys
+try:
+ d=json.load(open(sys.argv[1],encoding='utf-8'))
+ print('block' if isinstance(d,dict) and isinstance(d.get('payload'),dict) and d['payload'].get('policy')=='block' else 'record')
+except Exception:
+ print('record')" "$prefs_path" 2>/dev/null || true)"
+    fi
+    if [ "$pol" = "block" ]; then
+        printf 'block\n'
+    else
+        printf 'record\n'
+    fi
+}
+
+persist_prefs_payload_policy() {
+    local policy="$1"
+    local prefs_path="${USER_THEME_DIR}/prefs.json"
+    local tmp_prefs="${USER_THEME_DIR}/.prefs.$$.tmp"
+    ensure_user_dir "$USER_THEME_DIR" || return 1
+    fix_user_ownership "$USER_THEME_DIR"
+    chmod 700 "$USER_THEME_DIR" 2>/dev/null || true
+
+    if [ -n "${NODE_BIN:-}" ] && [ "$NODE_BIN" != "PYTHON3_FALLBACK" ]; then
+        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "
+const fs = require('fs');
+const p = process.argv[1], pol = process.argv[2], tmp = process.argv[3];
+let data = {};
+try { const raw = JSON.parse(fs.readFileSync(p, 'utf8')); if (raw && typeof raw === 'object' && !Array.isArray(raw)) data = raw; } catch {}
+if (typeof data.schema !== 'number') data.schema = 1;
+const payload = (data.payload && typeof data.payload === 'object' && !Array.isArray(data.payload)) ? data.payload : {};
+data.payload = { ...payload, policy: pol };
+fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+" "$prefs_path" "$policy" "$tmp_prefs"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c "import json,sys
+p,pol,tmp=sys.argv[1],sys.argv[2],sys.argv[3]
+data={}
+try:
+ raw=json.load(open(p,encoding='utf-8'))
+ if isinstance(raw,dict): data=raw
+except Exception: pass
+if not isinstance(data.get('schema'),int): data['schema']=1
+pl=data.get('payload') if isinstance(data.get('payload'),dict) else {}
+pl['policy']=pol
+data['payload']=pl
+with open(tmp,'w',encoding='utf-8') as f: json.dump(data,f,indent=2,ensure_ascii=False); f.write('\n')
+" "$prefs_path" "$policy" "$tmp_prefs"
+    else
+        printf '{\n  "schema": 1,\n  "payload": {\n    "policy": "%s"\n  }\n}\n' "$policy" > "$tmp_prefs"
+    fi
+    chmod 600 "$tmp_prefs" 2>/dev/null || true
+    mv -f "$tmp_prefs" "$prefs_path"
+    chmod 600 "$prefs_path" 2>/dev/null || true
+    fix_user_ownership "$prefs_path"
+}
+
+verify_deployed_payloads() {
+    local integ_path="${USER_THEME_DIR}/integrity.json"
+    if [ ! -f "$integ_path" ]; then
+        return 1
+    fi
+    if [ -n "${NODE_BIN:-}" ] && [ "$NODE_BIN" != "PYTHON3_FALLBACK" ]; then
+        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const dir = process.argv[1];
+const integ = JSON.parse(fs.readFileSync(path.join(dir, 'integrity.json'), 'utf8'));
+const files = integ && integ.files;
+if (!files || typeof files !== 'object') process.exit(1);
+for (const name of ['current.css', 'current.js']) {
+  const exp = String(files[name] || '').replace(/^sha256:/i, '').toLowerCase();
+  const fp = path.join(dir, name);
+  if (!exp || !fs.existsSync(fp)) process.exit(1);
+  const act = crypto.createHash('sha256').update(fs.readFileSync(fp)).digest('hex').toLowerCase();
+  if (act !== exp) process.exit(1);
+}
+" "$USER_THEME_DIR" 2>/dev/null
+        return $?
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c "import hashlib,json,os,sys
+d=sys.argv[1]
+integ=json.load(open(os.path.join(d,'integrity.json'),encoding='utf-8'))
+files=integ.get('files') or {}
+for n in ('current.css','current.js'):
+ exp=str(files.get(n,'')).lower().removeprefix('sha256:')
+ fp=os.path.join(d,n)
+ if not exp or not os.path.isfile(fp): sys.exit(1)
+ act=hashlib.sha256(open(fp,'rb').read()).hexdigest().lower()
+ if act!=exp: sys.exit(1)
+" "$USER_THEME_DIR" 2>/dev/null
+        return $?
+    fi
+    return 0
 }
 # ---------- 原厂备份元数据 (app.asar.stock.json) 与卸载判定辅助函数 ----------
 file_sha256() {
@@ -1427,8 +1724,17 @@ replace_asar_atomically() {
     fi
 }
 
+# Inside same shell (e.g. auto-heal -> install), skip re-acquiring owned lock.
+ensure_write_lock_for_session() {
+    if [ "${IS_LOCK_OWNER:-0}" -eq 1 ] && [ -n "${LOCK_OWNER_TOKEN:-}" ]; then
+        return 0
+    fi
+    acquire_write_lock "$1"
+}
+
 # ---------- 停用宿主升级自动恢复 (--disable-auto-heal) ----------
 if [ "$MODE" = "disable-auto-heal" ]; then
+    ensure_write_lock_for_session "disable-auto-heal"
     if ! agent_ops_allowed; then
         ok "$(msg ok_sandbox_skip_disable)"
         exit 0
@@ -1497,7 +1803,7 @@ if [ "$MODE" = "doctor" ]; then
     fi
     info "Antigravity Version: ${APP_VER} | Runtime: ${NODE_BIN}"
     DOCTOR_RC=0
-    run_asar_engine doctor "$ASAR_PATH" || DOCTOR_RC=$?
+    run_asar_engine doctor "$ASAR_PATH" --user-data-dir "$USER_DATA_DIR" || DOCTOR_RC=$?
     # The exit code still comes from the engine doctor alone.
     print_autoheal_report || true
     exit "$DOCTOR_RC"
@@ -1505,6 +1811,7 @@ fi
 
 # ---------- 启用宿主升级自动恢复 (--enable-auto-heal) ----------
 if [ "$MODE" = "enable-auto-heal" ]; then
+    ensure_write_lock_for_session "enable-auto-heal"
     if engine_ops_allowed; then
         sync_engine_dir || die "$(msg err_engine_sync_abort)"
     fi
@@ -1626,6 +1933,7 @@ ensure_dir_writable_for_update() {
 #endregion WritePermissionHelpers
 
 if [ "$MODE" = "auto-heal" ]; then
+    ensure_write_lock_for_session "auto-heal"
     # A host update may still be writing app.asar: inspect up to 3 times before concluding.
     RETRY_DELAY="$(autoheal_retry_delay)"
     INSPECT_RC=0
@@ -1669,6 +1977,11 @@ fi
 if [ "$MODE" = "update" ]; then
     [ "$NODE_BIN" != "PYTHON3_FALLBACK" ] || die "$(msg err_update_needs_node)"
     [ -f "$UPDATER_SCRIPT" ] || die "$(msg err_missing_updater)"
+    ensure_write_lock_for_session "update"
+    if [ -n "$PAYLOAD_POLICY_ARG" ]; then
+        persist_prefs_payload_policy "$PAYLOAD_POLICY_ARG" || true
+    fi
+    EFFECTIVE_UPD_POLICY="${PAYLOAD_POLICY_ARG:-$(read_prefs_payload_policy)}"
     info "$(msg info_upd_checking "$REPO")"
     CHECK_ENV="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" check --platform macos --format env)" || die "$(msg err_upd_check_failed)"
     HAS_UPDATE="0"
@@ -1700,8 +2013,15 @@ if [ "$MODE" = "update" ]; then
 
     info "$(msg info_upd_downloading "$REMOTE_TAG")"
     TMP_UPD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ag-theme-update.XXXXXX")"
-    trap 'rm -rf "$TMP_UPD_DIR"' EXIT
-    DL_ENV="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" download "$TMP_UPD_DIR" --platform macos --format env)" || die "$(msg err_upd_dl_failed)"
+    DL_RC=0
+    DL_ENV="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" download "$TMP_UPD_DIR" --platform macos --format env)" || DL_RC=$?
+    if [ "$DL_RC" -ne 0 ]; then
+        if [ "$DL_RC" -eq 4 ]; then
+            printf '%b[X] %s%b\n' "${C_RED:-}" "$(msg err_upd_dl_failed)" "${C_RESET:-}" >&2
+            exit 4
+        fi
+        die "$(msg err_upd_dl_failed)"
+    fi
     STAGING_DIR=""
     HOOK_CHANGED="0"
     SIG_OK="0"
@@ -1717,29 +2037,48 @@ if [ "$MODE" = "update" ]; then
         esac
     done <<< "$DL_ENV"
     if [ "$SIG_OK" != "1" ] || [ "$CHECKSUM_OK" != "1" ]; then
-        die "$(msg err_upd_sig_failed)"
+        printf '%b[X] %s%b\n' "${C_RED:-}" "$(msg err_upd_sig_failed)" "${C_RESET:-}" >&2
+        exit 4
     fi
     ok "$(msg ok_upd_verified "${SIG_KEY_ID:-unknown}")"
 
     ASAR_STATE="$(run_asar_engine inspect "$ASAR_PATH" 2>/dev/null || echo "UNKNOWN")"
     if [ "$HOOK_CHANGED" = "0" ] && [ "$ASAR_STATE" = "$EXPECTED_PATCH_STATE" ]; then
         info "$(msg info_upd_hot)"
-        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" apply --platform macos "$STAGING_DIR" "$SCRIPT_DIR" "$USER_THEME_DIR" >/dev/null
+        UPD_APPLY_RC=0
+        env "${NODE_ENV_ARGS[@]}" "AGT_PAYLOAD_POLICY=${EFFECTIVE_UPD_POLICY}" "$NODE_BIN" "$UPDATER_SCRIPT" apply --platform macos "$STAGING_DIR" "$SCRIPT_DIR" "$USER_THEME_DIR" >/dev/null || UPD_APPLY_RC=$?
+        if [ "$UPD_APPLY_RC" -ne 0 ]; then
+            if [ "$UPD_APPLY_RC" -eq 4 ] || [ "$UPD_APPLY_RC" -eq 6 ]; then
+                printf '%b[X] %s%b\n' "${C_RED:-}" "$(msg err_payload_block_verify)" "${C_RESET:-}" >&2
+                exit "$UPD_APPLY_RC"
+            fi
+            exit "$UPD_APPLY_RC"
+        fi
         fix_user_ownership "$USER_DATA_DIR"
+        if [ -d "$USER_THEME_DIR" ]; then
+            chmod 700 "$USER_THEME_DIR" 2>/dev/null || true
+            [ -f "${USER_THEME_DIR}/integrity.json" ] && chmod 600 "${USER_THEME_DIR}/integrity.json" 2>/dev/null || true
+            [ -f "${USER_THEME_DIR}/prefs.json" ] && chmod 600 "${USER_THEME_DIR}/prefs.json" 2>/dev/null || true
+        fi
         # The update lands next to this script first; syncing the engine makes auto-heal use it too.
         refresh_engine_and_agents
         ok "$(msg ok_upd_hot_done "$CURRENT_VERSION" "$REMOTE_TAG")"
         exit 0
     else
         info "$(msg info_upd_reinject "$HOOK_CHANGED" "$ASAR_STATE")"
-        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" "$UPDATER_SCRIPT" apply --platform macos "$STAGING_DIR" "$SCRIPT_DIR" >/dev/null
-        rm -rf "$TMP_UPD_DIR"
-        trap - EXIT
-        if [ "$NON_INTERACTIVE" -eq 1 ]; then
-            exec bash "${SCRIPT_DIR}/install.sh" --install --app-path "$APP_PATH" --non-interactive
-        else
-            exec bash "${SCRIPT_DIR}/install.sh" --install --app-path "$APP_PATH"
+        UPD_APPLY_RC=0
+        env "${NODE_ENV_ARGS[@]}" "AGT_PAYLOAD_POLICY=${EFFECTIVE_UPD_POLICY}" "$NODE_BIN" "$UPDATER_SCRIPT" apply --platform macos "$STAGING_DIR" "$SCRIPT_DIR" >/dev/null || UPD_APPLY_RC=$?
+        if [ "$UPD_APPLY_RC" -ne 0 ]; then
+            exit "$UPD_APPLY_RC"
         fi
+        rm -rf "$TMP_UPD_DIR"
+        TMP_UPD_DIR=""
+        release_write_lock
+        REEXEC_ARGS=("--install" "--app-path" "$APP_PATH" "--payload-policy=${EFFECTIVE_UPD_POLICY}")
+        if [ "$NON_INTERACTIVE" -eq 1 ]; then
+            REEXEC_ARGS+=("--non-interactive")
+        fi
+        exec bash "${SCRIPT_DIR}/install.sh" "${REEXEC_ARGS[@]}"
     fi
 fi
 
@@ -1761,6 +2100,7 @@ if ! probe_dir_write_error "$RES_DIR" || [ ! -w "$ASAR_PATH" ]; then
             die_permission "EACCES" "$RES_DIR"
         fi
         warn "$(msg warn_need_sudo "$RES_DIR")"
+        release_write_lock
         exec sudo -E bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
     else
         die_permission "$PERM_ERR" "$ASAR_PATH"
@@ -1816,6 +2156,7 @@ check_and_quit_running_app
 # ---------- 卸载流程 ----------
 # 只依据 hook 标记决定是否改写 app.asar：找不到锚点通常说明宿主已升级，绝不能用旧备份覆盖新版客户端。
 if [ "$MODE" = "uninstall" ]; then
+    ensure_write_lock_for_session "uninstall"
     info "$(msg info_uninstalling)"
     ASAR_INSPECT_JSON="$(run_asar_engine inspect "$ASAR_PATH" --json)" \
         || die "$(msg err_uninst_unparseable)"
@@ -1865,11 +2206,16 @@ if [ "$MODE" = "uninstall" ]; then
         ok "$(msg ok_deleted_path "$APP_THEME_DIR")"
     fi
 
-    # Real (non-sandbox) apps and tests that explicitly set AG_USER_DATA_DIR also lose the user theme dir.
-    # Agents are booted out before the engine dir is deleted, so none is left pointing at a missing script.
-    if { ! is_sandbox_app_path || [ -n "${AG_USER_DATA_DIR:-}" ]; } && [ -d "$USER_THEME_DIR" ]; then
-        rm -rf "$USER_THEME_DIR"
-        ok "$(msg ok_deleted_path "$USER_THEME_DIR")"
+    # Real (non-sandbox) apps and tests that explicitly set AG_USER_DATA_DIR lose deployed payloads/integrity/health,
+    # while preserving prefs.json and runtime/autoheal logs (§5.2.10).
+    if { ! is_sandbox_app_path || [ -n "${AG_USER_DATA_DIR:-}" ]; }; then
+        rm -f "${USER_DATA_DIR}/custom-theme-health.json" 2>/dev/null || true
+        if [ -d "$USER_THEME_DIR" ]; then
+            rm -f "${USER_THEME_DIR}/current.css" "${USER_THEME_DIR}/current.js" "${USER_THEME_DIR}/integrity.json" 2>/dev/null || true
+            rm -rf "${USER_THEME_DIR}"/.staging.* "${USER_THEME_DIR}"/.rollback.* 2>/dev/null || true
+            rmdir "$USER_THEME_DIR" 2>/dev/null || true
+            ok "$(msg ok_deleted_path "$USER_THEME_DIR")"
+        fi
     fi
     if agent_ops_allowed; then
         remove_launch_agents || true
@@ -1882,6 +2228,13 @@ if [ "$MODE" = "uninstall" ]; then
     ok "$(msg ok_uninst_done)"
     exit 0
 fi
+
+# ---------- 安装流程：0) 获取写锁与 PREFS ----------
+ensure_write_lock_for_session "install"
+if [ -n "$PAYLOAD_POLICY_ARG" ]; then
+    persist_prefs_payload_policy "$PAYLOAD_POLICY_ARG" || die "Failed to persist prefs.json"
+fi
+EFFECTIVE_PAYLOAD_POLICY="${PAYLOAD_POLICY_ARG:-$(read_prefs_payload_policy)}"
 
 # ---------- 安装流程：1) 预检 app.asar ----------
 ASAR_STATE="$(run_asar_engine inspect "$ASAR_PATH")" || die "$(msg err_inst_unparseable)"
@@ -1943,13 +2296,100 @@ else
     fi
 fi
 
-# ---------- 安装流程：3) 分发主题文件到用户目录并清理旧版应用包目录 ----------
-mkdir -p "$USER_THEME_DIR"
-for f in "${PAYLOADS[@]}"; do
-    SRC_FILE="$(resolve_payload_file "$f")" || die "$(msg err_payload_locate "$f")"
-    cp -f "$SRC_FILE" "${USER_THEME_DIR}/${f}"
-done
+# ---------- 安装流程：3) 分发主题文件到用户目录（.staging.<pid> 事务 + integrity.json + block 前置核验） ----------
+ensure_user_dir "$USER_THEME_DIR" || die "$(msg err_payload_stage_fail)"
 fix_user_ownership "$USER_DATA_DIR"
+chmod 700 "$USER_THEME_DIR" 2>/dev/null || true
+
+STAGING_PAYLOAD_DIR="${USER_THEME_DIR}/.staging.$$"
+ROLLBACK_PAYLOAD_DIR="${USER_THEME_DIR}/.rollback.$$"
+rm -rf "$STAGING_PAYLOAD_DIR" "$ROLLBACK_PAYLOAD_DIR"
+
+rollback_deployed_payloads() {
+    local name
+    for name in "${PAYLOADS[@]}" "integrity.json"; do
+        if [ -f "${ROLLBACK_PAYLOAD_DIR}/${name}" ]; then
+            mv -f "${ROLLBACK_PAYLOAD_DIR}/${name}" "${USER_THEME_DIR}/${name}" 2>/dev/null || true
+        else
+            rm -f "${USER_THEME_DIR}/${name}" 2>/dev/null || true
+        fi
+    done
+    rm -rf "$STAGING_PAYLOAD_DIR" "$ROLLBACK_PAYLOAD_DIR" 2>/dev/null || true
+}
+
+stage_and_deploy_payloads() {
+    mkdir -p "$STAGING_PAYLOAD_DIR" "$ROLLBACK_PAYLOAD_DIR" || return 1
+    local f src sha_css="" sha_js="" cur_sha
+    for f in "${PAYLOADS[@]}"; do
+        src="$(resolve_payload_file "$f")" || {
+            warn "$(msg err_payload_locate "$f")"
+            return 1
+        }
+        if is_sandbox_app_path && [ "${AG_SIMULATE_PAYLOAD_FAIL:-}" = "$f" ]; then
+            return 1
+        fi
+        cp -f "$src" "${STAGING_PAYLOAD_DIR}/${f}" || return 1
+        cur_sha="$(file_sha256 "${STAGING_PAYLOAD_DIR}/${f}")" || return 1
+        if [ "$f" = "current.css" ]; then sha_css="$cur_sha"; fi
+        if [ "$f" = "current.js" ]; then sha_js="$cur_sha"; fi
+    done
+
+    local pure_ver="${CURRENT_VERSION#v}"
+    pure_ver="${pure_ver#V}"
+    local integ_tmp="${STAGING_PAYLOAD_DIR}/integrity.json"
+    {
+        printf '{\n'
+        printf '  "schema": 1,\n'
+        printf '  "themeVersion": "%s",\n' "$(version_token_or_unknown "$pure_ver")"
+        printf '  "writtenAt": "%s",\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+        printf '  "files": {\n'
+        printf '    "current.js": "sha256:%s",\n' "$sha_js"
+        printf '    "current.css": "sha256:%s"\n' "$sha_css"
+        printf '  }\n'
+        printf '}\n'
+    } > "$integ_tmp" || return 1
+    chmod 600 "$integ_tmp" 2>/dev/null || true
+    touch "$integ_tmp" 2>/dev/null || true
+
+    local item
+    for item in "${PAYLOADS[@]}" "integrity.json"; do
+        if [ -f "${USER_THEME_DIR}/${item}" ]; then
+            mv -f "${USER_THEME_DIR}/${item}" "${ROLLBACK_PAYLOAD_DIR}/${item}" || return 1
+        fi
+    done
+    for item in "${PAYLOADS[@]}" "integrity.json"; do
+        if is_sandbox_app_path && [ "${AG_SIMULATE_COMMIT_FAIL:-}" = "$item" ]; then
+            return 1
+        fi
+        mv -f "${STAGING_PAYLOAD_DIR}/${item}" "${USER_THEME_DIR}/${item}" || return 1
+    done
+    rm -rf "$STAGING_PAYLOAD_DIR"
+    return 0
+}
+
+if ! stage_and_deploy_payloads; then
+    rollback_deployed_payloads
+    die "$(msg err_payload_stage_fail)"
+fi
+
+fix_user_ownership "$USER_THEME_DIR"
+chmod 700 "$USER_THEME_DIR" 2>/dev/null || true
+chmod 600 "${USER_THEME_DIR}/integrity.json" 2>/dev/null || true
+[ -f "${USER_THEME_DIR}/prefs.json" ] && chmod 600 "${USER_THEME_DIR}/prefs.json" 2>/dev/null || true
+
+if [ "$EFFECTIVE_PAYLOAD_POLICY" = "block" ]; then
+    if is_sandbox_app_path && [ "${AG_TEST_SIMULATE_TAMPER:-0}" = "1" ]; then
+        printf '\n/* tampered */\n' >> "${USER_THEME_DIR}/current.js" 2>/dev/null || true
+    fi
+    if ! verify_deployed_payloads; then
+        rollback_deployed_payloads
+        printf '%b[X] %s%b\n' "${C_RED:-}" "$(msg err_payload_block_verify)" "${C_RESET:-}" >&2
+        exit 6
+    fi
+fi
+
+rm -rf "$ROLLBACK_PAYLOAD_DIR" 2>/dev/null || true
+
 if [ -d "$APP_THEME_DIR" ]; then
     rm -rf "$APP_THEME_DIR"
     ok "$(msg ok_legacy_app_theme_cleaned "$APP_THEME_DIR")"

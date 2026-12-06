@@ -14,8 +14,9 @@ import { THEME_FAMILIES, VARIANTS } from './variants.js';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const HOOK_VERSION = 'v3';
-const HOOK_START_MARKER = `/* === Antigravity Custom Theme Hook ${HOOK_VERSION} === */`;
+const HOOK_VERSION = 'v4';
+const PROTOCOL_VERSION = 4;
+const HOOK_START_MARKER = `/* === Antigravity Custom Theme Hook ${HOOK_VERSION} (proto=${PROTOCOL_VERSION}) === */`;
 const HOOK_END_MARKER = '/* === End Antigravity Custom Theme Hook === */';
 const LEGACY_MARKER = 'custom-theme injection hook';
 
@@ -152,6 +153,9 @@ export function buildAllThemes(options: BuildThemesOptions = {}): void {
       hostUpdaterUrl: 'https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest',
       verifiedHostVersion: existingVerifiedHostVersion,
       hookVersion: HOOK_VERSION,
+      protocolVersion: PROTOCOL_VERSION,
+      runtimeHealthSchema: 1,
+      autohealModeDefault: 'notify',
       hookStartMarker: HOOK_START_MARKER,
       hookEndMarker: HOOK_END_MARKER,
       legacyMarker: LEGACY_MARKER,

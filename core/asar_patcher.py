@@ -6,8 +6,16 @@ import json
 import os
 import platform
 import re
+import stat
 import struct
+import subprocess
 import sys
+from datetime import datetime, timezone
+
+try:
+    import pwd
+except ImportError:
+    pwd = None
 
 CORE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_MANIFEST_PATH = os.path.join(os.path.dirname(CORE_DIR), "manifest.json")
@@ -46,11 +54,20 @@ def build_hook_block(manifest, hook_body):
 
 
 def build_hook_patterns(manifest):
-    start_esc = re.escape(manifest["hookStartMarker"])
-    ver_esc = re.escape(manifest["hookVersion"])
+    start_raw = str(manifest.get("hookStartMarker", ""))
+    ver_raw = str(manifest.get("hookVersion", ""))
     end_esc = re.escape(manifest["hookEndMarker"])
     legacy_esc = re.escape(manifest["legacyMarker"])
-    start_any_ver = start_esc.replace(ver_esc, r"v\d+") if ver_esc and ver_esc in start_esc else start_esc
+    placeholder = "__AGT_HOOK_VER_PLACEHOLDER__"
+    if ver_raw:
+        ver_proto_re = re.compile(rf"{re.escape(ver_raw)}(?:\s*\(proto=\d+\))?")
+        if ver_proto_re.search(start_raw):
+            template = ver_proto_re.sub(placeholder, start_raw, count=1)
+            start_any_ver = re.escape(template).replace(placeholder, r"v\d+(?:\s*\(proto=\d+\))?")
+        else:
+            start_any_ver = re.escape(start_raw)
+    else:
+        start_any_ver = re.escape(start_raw)
     return {
         "outdated_hook_re": re.compile(start_any_ver),
         "block_leading_re": re.compile(rf"\r?\n{start_any_ver}[\s\S]*?{end_esc}"),
@@ -352,6 +369,205 @@ def rebuild_asar(buf, data_start, tree, u_node, old_off, old_sz, new_str):
     return hdr + buf[data_start : data_start + old_off] + new_bytes + buf[data_start + old_off + old_sz :]
 
 
+def format_snapshot_age(measured_at):
+    try:
+        raw = str(measured_at or "").strip()
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        age_ms = max(0.0, (datetime.now(timezone.utc) - dt).total_seconds() * 1000.0)
+        stale = age_ms > 24 * 3600 * 1000
+        secs = int(age_ms // 1000)
+        if secs < 60:
+            return f"{secs}s", stale
+        mins = secs // 60
+        if mins < 60:
+            return f"{mins}m", stale
+        hours = mins // 60
+        if hours < 48:
+            return f"{hours}h", stale
+        return f"{hours // 24}d", stale
+    except Exception:
+        return "unknown", False
+
+
+def get_current_username():
+    if pwd is not None and hasattr(os, "getuid"):
+        try:
+            return pwd.getpwuid(os.getuid()).pw_name
+        except Exception:
+            pass
+    return os.environ.get("USER") or os.environ.get("USERNAME") or "unknown"
+
+
+def resolve_posix_owner(uid):
+    if not isinstance(uid, int):
+        return "unknown"
+    if pwd is not None:
+        try:
+            return pwd.getpwuid(uid).pw_name
+        except Exception:
+            pass
+    return str(uid)
+
+
+def parse_doctor_options(extra_args):
+    use_json = False
+    user_data_dir = None
+    i = 0
+    while i < len(extra_args):
+        arg = extra_args[i]
+        if arg == "--json":
+            use_json = True
+        elif arg == "--user-data-dir":
+            if i + 1 >= len(extra_args) or not extra_args[i + 1]:
+                raise RuntimeError("参数 --user-data-dir 缺少目录路径")
+            i += 1
+            user_data_dir = extra_args[i]
+        elif isinstance(arg, str) and arg.startswith("--user-data-dir="):
+            user_data_dir = arg[len("--user-data-dir="):]
+            if not user_data_dir:
+                raise RuntimeError("参数 --user-data-dir 缺少目录路径")
+        i += 1
+    return use_json, user_data_dir
+
+
+def sha256_file_hex(file_path):
+    h = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def inspect_doctor_user_data(user_data_dir):
+    resolved_user_data = os.path.abspath(user_data_dir)
+    health_path = os.path.join(resolved_user_data, "custom-theme-health.json")
+    runtime_health = {
+        "present": False,
+        "registryLabel": "n/a",
+        "staticMatchedLabel": "n/a",
+        "staticMissingLabel": "-",
+        "mode": "unknown",
+        "stale": False,
+        "snapshotAge": "n/a",
+    }
+    try:
+        if os.path.isfile(health_path):
+            with open(health_path, "r", encoding="utf-8") as hf:
+                h = json.load(hf)
+            if (
+                isinstance(h, dict)
+                and isinstance(h.get("total"), (int, float))
+                and not isinstance(h.get("total"), bool)
+                and isinstance(h.get("staticTotal"), (int, float))
+                and not isinstance(h.get("staticTotal"), bool)
+                and isinstance(h.get("staticMatched"), (int, float))
+                and not isinstance(h.get("staticMatched"), bool)
+                and isinstance(h.get("mode"), str)
+            ):
+                total = int(h["total"])
+                static_total = int(h["staticTotal"])
+                static_matched = int(h["staticMatched"])
+                reg_ver = int(h["registryVersion"]) if isinstance(h.get("registryVersion"), (int, float)) else 1
+                ondemand = max(0, total - static_total)
+                pct = round((static_matched / static_total) * 100) if static_total > 0 else 0
+                missing_list = h.get("staticMissing") if isinstance(h.get("staticMissing"), list) else []
+                age_label, stale = format_snapshot_age(h.get("measuredAt"))
+                runtime_health = {
+                    "present": True,
+                    "registryLabel": f"v{reg_ver} ({total} selectors: {static_total} static, {ondemand} on-demand)",
+                    "staticMatchedLabel": f"{static_matched}/{static_total} ({pct}%)",
+                    "staticMissingLabel": ", ".join(str(x) for x in missing_list) if missing_list else "-",
+                    "mode": h["mode"],
+                    "stale": stale,
+                    "snapshotAge": age_label,
+                }
+    except Exception:
+        pass
+
+    theme_dir = os.path.join(resolved_user_data, "custom-theme")
+    expected_user = get_current_username()
+    dir_exists = False
+    mode_label = "missing (expected 0700)"
+    acl_label = "missing (expected current-user only)"
+    owner_label = f"missing (expected {expected_user})"
+
+    try:
+        st = os.lstat(theme_dir)
+        dir_exists = stat.S_ISDIR(st.st_mode)
+        if os.name == "nt":
+            acl_summary = "unavailable"
+            try:
+                proc = subprocess.run(["icacls", theme_dir], capture_output=True, text=True, check=False)
+                lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+                user_line = next((ln for ln in lines if expected_user.lower() in ln.lower()), lines[0] if lines else "")
+                m = re.search(r"(\([^)]+\)(?:\([^)]+\))*)", user_line)
+                acl_summary = f"{expected_user}:{m.group(1)}" if m else (user_line or "unavailable")
+            except Exception:
+                pass
+            acl_label = f"{acl_summary} (expected current-user only)"
+            owner_label = f"{expected_user} (expected {expected_user})"
+        else:
+            mode_label = f"0{stat.S_IMODE(st.st_mode):03o} (expected 0700)"
+            owner_label = f"{resolve_posix_owner(st.st_uid)} (expected {expected_user})"
+    except Exception:
+        pass
+
+    payload_prefix = "none"
+    integ_status = "missing"
+    try:
+        js_path = os.path.join(theme_dir, "current.js")
+        css_path = os.path.join(theme_dir, "current.css")
+        integ_path = os.path.join(theme_dir, "integrity.json")
+        js_hash = sha256_file_hex(js_path) if os.path.isfile(js_path) else None
+        css_hash = sha256_file_hex(css_path) if os.path.isfile(css_path) else None
+        if js_hash:
+            payload_prefix = js_hash[:12]
+        elif css_hash:
+            payload_prefix = css_hash[:12]
+        if os.path.isfile(integ_path):
+            with open(integ_path, "r", encoding="utf-8") as igf:
+                integ = json.load(igf)
+            files = integ.get("files") if isinstance(integ, dict) and isinstance(integ.get("files"), dict) else None
+            if files is not None:
+                all_ok = bool(js_hash or css_hash)
+                for fname, actual in (("current.js", js_hash), ("current.css", css_hash)):
+                    raw_exp = files.get(fname, "")
+                    raw_exp = raw_exp if isinstance(raw_exp, str) else ""
+                    exp_hex = raw_exp[7:].lower() if raw_exp.lower().startswith("sha256:") else raw_exp.lower()
+                    if not actual and not raw_exp:
+                        continue
+                    if not actual or not re.fullmatch(r"[0-9a-f]{64}", exp_hex) or actual.lower() != exp_hex:
+                        all_ok = False
+                        break
+                integ_status = "match" if all_ok else "mismatch"
+    except Exception:
+        pass
+
+    sha_label = f"{'none' if payload_prefix == 'none' else payload_prefix + '...'} (integrity.json: {integ_status})"
+    return {
+        "userDataDir": resolved_user_data,
+        "themeDir": theme_dir,
+        "themeDirExists": dir_exists,
+        "runtimeHealth": runtime_health,
+        "injectionSurface": {
+            "platform": platform.system().lower(),
+            "themeDirModeLabel": mode_label,
+            "themeDirAclLabel": acl_label,
+            "themeDirOwnerLabel": owner_label,
+            "payloadShaPrefix": payload_prefix,
+            "integrityStatus": integ_status,
+            "payloadShaLabel": sha_label,
+        },
+    }
+
+
 def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
     args = list(sys.argv[1:] if argv is None else argv)
     try:
@@ -436,35 +652,36 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
             return 0
 
         if action == "doctor":
+            doc_json, doc_user_data_dir = parse_doctor_options(rest[2:])
             integ_ok = verify_integrity(buf, data_start, u_node)
             bounds_ok = verify_all_bounds(buf, data_start, tree)
             fuses = inspect_host_fuses(target_asar, buf, json_len)
-            if output_asar == "--json":
-                print(
-                    json.dumps(
-                        {
-                            "manifestVersion": manifest.get("version"),
-                            "repo": manifest.get("repo"),
-                            "hookVersion": cfg["hook_version"],
-                            "platform": platform.system().lower(),
-                            "arch": platform.machine(),
-                            "pythonVersion": platform.python_version(),
-                            "asarSize": len(buf),
-                            "asarSha256": hashlib.sha256(buf).hexdigest()[:16],
-                            "utilsPath": u_path,
-                            "utilsSize": sz,
-                            "status": status,
-                            "matchedAnchor": matched_anchor,
-                            "hasCurrentHook": has_current,
-                            "hasOutdatedHook": has_outdated,
-                            "hasLegacyHook": has_legacy,
-                            "integrityOk": integ_ok,
-                            "boundsOk": bounds_ok,
-                            "fuses": fuses,
-                        },
-                        indent=2,
-                    )
-                )
+            user_data_info = inspect_doctor_user_data(doc_user_data_dir) if doc_user_data_dir else None
+            if doc_json:
+                doc_report = {
+                    "manifestVersion": manifest.get("version"),
+                    "repo": manifest.get("repo"),
+                    "hookVersion": cfg["hook_version"],
+                    "platform": platform.system().lower(),
+                    "arch": platform.machine(),
+                    "pythonVersion": platform.python_version(),
+                    "asarSize": len(buf),
+                    "asarSha256": hashlib.sha256(buf).hexdigest()[:16],
+                    "utilsPath": u_path,
+                    "utilsSize": sz,
+                    "status": status,
+                    "matchedAnchor": matched_anchor,
+                    "hasCurrentHook": has_current,
+                    "hasOutdatedHook": has_outdated,
+                    "hasLegacyHook": has_legacy,
+                    "integrityOk": integ_ok,
+                    "boundsOk": bounds_ok,
+                    "fuses": fuses,
+                }
+                if user_data_info is not None:
+                    doc_report["runtimeHealth"] = user_data_info["runtimeHealth"]
+                    doc_report["injectionSurface"] = user_data_info["injectionSurface"]
+                print(json.dumps(doc_report, indent=2))
             else:
                 run_as_node_flag = fuses.get("runAsNodeEnabled")
                 run_as_node_label = "Enabled" if run_as_node_flag is True else ("Disabled" if run_as_node_flag is False else "Unavailable")
@@ -484,6 +701,23 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
                 print(f"Fuse RunAsNode : {run_as_node_label}")
                 print(f"Fuse Integrity : {fuse_label}")
                 print(f"Plist Hash     : {plist_label}")
+                if user_data_info is not None:
+                    rh = user_data_info["runtimeHealth"]
+                    sf = user_data_info["injectionSurface"]
+                    mode_display = f"{rh['mode']} (stale)" if rh["stale"] else rh["mode"]
+                    print("--- Runtime Health ---")
+                    print(f"Registry       : {rh['registryLabel']}")
+                    print(f"Static Matched : {rh['staticMatchedLabel']}")
+                    print(f"Static Missing : {rh['staticMissingLabel']}")
+                    print(f"Mode           : {mode_display}")
+                    print(f"Snapshot Age   : {rh['snapshotAge']}")
+                    print("--- Injection Surface ---")
+                    if os.name == "nt":
+                        print(f"Theme Dir ACL  : {sf['themeDirAclLabel']}")
+                    else:
+                        print(f"Theme Dir Mode : {sf['themeDirModeLabel']}")
+                    print(f"Theme Dir Owner: {sf['themeDirOwnerLabel']}")
+                    print(f"Payload SHA256 : {sf['payloadShaLabel']}")
                 print("--------------------------------------------------")
             fuse_safe = fuses.get("asarIntegrityValidationEnabled") is not True
             return 0 if (has_anchor and integ_ok and bounds_ok and fuse_safe) else 2

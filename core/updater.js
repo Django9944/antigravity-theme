@@ -5,6 +5,7 @@
 /** @type {NodeJS.Process & { noAsar?: boolean }} */ (process).noAsar = true;
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
@@ -70,6 +71,22 @@ class VerificationError extends Error {
         super(message);
         this.name = 'VerificationError';
         this.exitCode = 4;
+    }
+}
+
+class PayloadIntegrityError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'PayloadIntegrityError';
+        this.exitCode = 6;
+    }
+}
+
+class WriteLockTimeoutError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'WriteLockTimeoutError';
+        this.exitCode = 1;
     }
 }
 
@@ -851,13 +868,175 @@ function renameWithRetrySync(fromPath, toPath) {
     throw lastErr;
 }
 
+const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSyncMs(ms) {
+    if (ms <= 0) return;
+    Atomics.wait(LOCK_SLEEP_BUF, 0, 0, ms);
+}
+
+function isPidAlive(pid) {
+    if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return false;
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (err) {
+        return Boolean(err && err.code === 'EPERM');
+    }
+}
+
+function readLockTimeoutMs() {
+    const raw = process.env.AG_LOCK_TIMEOUT_SEC;
+    if (raw !== undefined && raw !== '') {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed >= 0) {
+            return Math.max(50, Math.round(parsed * 1000));
+        }
+    }
+    return 30000;
+}
+
+function appendRuntimeLog(userDataDir, line) {
+    try {
+        fs.mkdirSync(userDataDir, { recursive: true });
+        fs.appendFileSync(path.join(userDataDir, 'custom-theme-runtime.log'), `${new Date().toISOString()} ${line}\n`, 'utf8');
+    } catch {}
+}
+
+function acquireWriteLock(userDataDir, { entry = 'updater', timeoutMs = readLockTimeoutMs() } = {}) {
+    if (!userDataDir) return null;
+    fs.mkdirSync(userDataDir, { recursive: true });
+    const lockDir = path.join(userDataDir, 'custom-theme.lock');
+    const ownerFile = path.join(lockDir, 'owner.json');
+    const envToken = String(process.env.AGT_LOCK_TOKEN || '').trim();
+    if (envToken && fs.existsSync(ownerFile)) {
+        try {
+            const owner = JSON.parse(fs.readFileSync(ownerFile, 'utf8'));
+            if (owner && owner.token === envToken) {
+                return { lockDir, userDataDir, token: envToken, isOwner: false };
+            }
+        } catch {}
+    }
+
+    const token = crypto.randomBytes(16).toString('hex');
+    const deadline = Date.now() + timeoutMs;
+    const staleMaxAgeMs = 10 * 60 * 1000;
+
+    while (true) {
+        try {
+            fs.mkdirSync(lockDir);
+            const ownerMeta = {
+                pid: process.pid,
+                token,
+                createdAt: new Date().toISOString(),
+                entry
+            };
+            const tmpOwner = path.join(lockDir, `.owner.${process.pid}.tmp`);
+            fs.writeFileSync(tmpOwner, JSON.stringify(ownerMeta), 'utf8');
+            renameWithRetrySync(tmpOwner, ownerFile);
+            return { lockDir, userDataDir, token, isOwner: true };
+        } catch (err) {
+            if (!err || err.code !== 'EEXIST') {
+                throw err;
+            }
+        }
+
+        let shouldReclaim = false;
+        let stalePid = 'unknown';
+        try {
+            if (fs.existsSync(ownerFile)) {
+                const owner = JSON.parse(fs.readFileSync(ownerFile, 'utf8'));
+                const pid = owner && typeof owner.pid === 'number' ? owner.pid : -1;
+                const alive = isPidAlive(pid);
+                const createdMs = Date.parse(String((owner && owner.createdAt) || ''));
+                const ageMs = Number.isFinite(createdMs) ? Date.now() - createdMs : 0;
+                stalePid = pid > 0 ? String(pid) : 'unknown';
+                if (!alive || (ageMs > staleMaxAgeMs && !alive)) {
+                    shouldReclaim = true;
+                }
+            } else {
+                const st = fs.statSync(lockDir);
+                if (Date.now() - st.mtimeMs > 5000) {
+                    shouldReclaim = true;
+                }
+            }
+        } catch {}
+
+        if (shouldReclaim) {
+            const staleDir = `${lockDir}.stale.${process.pid}.${Date.now()}`;
+            try {
+                fs.renameSync(lockDir, staleDir);
+                try {
+                    fs.rmSync(staleDir, { recursive: true, force: true });
+                } catch {}
+                appendRuntimeLog(userDataDir, `event=lock.stale.reclaimed pid=${stalePid} entry=${entry}`);
+                continue;
+            } catch {}
+        }
+
+        if (Date.now() >= deadline) {
+            throw new WriteLockTimeoutError(`获取写锁超时 (${lockDir})`);
+        }
+        sleepSyncMs(100);
+    }
+}
+
+function releaseWriteLock(handle) {
+    if (!handle || !handle.isOwner) return;
+    const ownerFile = path.join(handle.lockDir, 'owner.json');
+    try {
+        if (fs.existsSync(ownerFile)) {
+            const owner = JSON.parse(fs.readFileSync(ownerFile, 'utf8'));
+            if (!owner || owner.token !== handle.token) return;
+        }
+        fs.rmSync(handle.lockDir, { recursive: true, force: true });
+    } catch {}
+}
+
+function readThemePayloadPolicy(themeDir) {
+    try {
+        const prefsPath = path.join(themeDir, 'prefs.json');
+        if (!fs.existsSync(prefsPath)) return 'record';
+        const prefs = JSON.parse(fs.readFileSync(prefsPath, 'utf8'));
+        return prefs && prefs.payload && prefs.payload.policy === 'block' ? 'block' : 'record';
+    } catch {
+        return 'record';
+    }
+}
+
+function rollbackCommittedOps(committed, ops) {
+    for (let i = committed.length - 1; i >= 0; i--) {
+        const entry = committed[i];
+        try {
+            if (fs.existsSync(entry.destPath)) {
+                fs.rmSync(entry.destPath, { force: true });
+            }
+            if (entry.existed && entry.backupPath && fs.existsSync(entry.backupPath)) {
+                renameWithRetrySync(entry.backupPath, entry.destPath);
+            }
+        } catch {}
+    }
+    for (const op of ops) {
+        if (op.tmpPath) {
+            try {
+                fs.rmSync(op.tmpPath, { force: true });
+            } catch {}
+        }
+        if (op.backupPath) {
+            try {
+                fs.rmSync(op.backupPath, { force: true });
+            } catch {}
+        }
+    }
+}
+
 /**
  * @param {string} stagingDir
  * @param {string} repoDir
  * @param {string[]} [themeDirs]
- * @param {{ platform?: string, onBeforeCommitFile?: (targetPath: string) => void }} [options]
+ * @param {{ platform?: string, payloadPolicy?: 'record' | 'block', onBeforeCommitFile?: (op: any) => void, onBeforeVerifyPayload?: (themeDir: string) => void }} [options]
  */
-function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform, onBeforeCommitFile } = {}) {
+function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform, payloadPolicy, onBeforeCommitFile, onBeforeVerifyPayload } = {}) {
     assertSafeStagingTree(stagingDir);
     getPlatformAllowlist(platform, { allowDefaultOnLinux: true });
     assertStagingAllowlist(stagingDir, platform, { allowDefaultOnLinux: true });
@@ -873,134 +1052,213 @@ function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform, onBeforeCo
         throw new VerificationError(`暂存目录 manifest.json 无法解析: ${err.message}`);
     }
     const newManifest = validateUpdateManifest(rawManifest);
+    const payloadHashes = {};
     for (const payloadName of newManifest.payloads) {
         const stagedPayload = path.join(stagingDir, ALLOWED_PAYLOAD_DIR, payloadName);
         if (!fs.existsSync(stagedPayload)) {
             throw new VerificationError(`暂存目录缺少载荷文件: ${ALLOWED_PAYLOAD_DIR}/${payloadName}`);
         }
+        payloadHashes[payloadName] = `sha256:${sha256File(stagedPayload)}`;
     }
 
-    const relFiles = listRelativeFiles(stagingDir).sort();
-    const ops = [];
-    for (const rel of relFiles) {
-        if (!isAllowedUpdateFile(rel, platform, { allowDefaultOnLinux: true })) {
-            throw new VerificationError(`拒绝复制平台白名单之外的文件: ${rel}`);
+    const integTmpDir = themeDirs.length > 0 ? fs.mkdtempSync(path.join(os.tmpdir(), 'agt-integ-')) : null;
+    try {
+        let integSrcPath = null;
+        if (integTmpDir) {
+            const integDoc = {
+                schema: 1,
+                themeVersion: String(newManifest.version).replace(/^v/i, ''),
+                writtenAt: new Date().toISOString(),
+                files: payloadHashes
+            };
+            integSrcPath = path.join(integTmpDir, 'integrity.json');
+            fs.writeFileSync(integSrcPath, `${JSON.stringify(integDoc, null, 2)}\n`, 'utf8');
         }
-        if (rel === 'manifest.json') continue;
-        ops.push({
-            relPath: rel,
-            srcPath: path.join(stagingDir, ...rel.split('/')),
-            destPath: path.join(repoDir, ...rel.split('/')),
-            executableOnUnix: rel.endsWith('.sh') || rel.endsWith('.command'),
-            tmpPath: null,
-            backupPath: null
-        });
-    }
-    for (const dir of themeDirs) {
-        for (const f of newManifest.payloads) {
-            const stagedPayload = path.join(stagingDir, ALLOWED_PAYLOAD_DIR, f);
+
+        const relFiles = listRelativeFiles(stagingDir).sort();
+        const ops = [];
+        for (const rel of relFiles) {
+            if (!isAllowedUpdateFile(rel, platform, { allowDefaultOnLinux: true })) {
+                throw new VerificationError(`拒绝复制平台白名单之外的文件: ${rel}`);
+            }
+            if (rel === 'manifest.json') continue;
             ops.push({
-                relPath: `${ALLOWED_PAYLOAD_DIR}/${f}`,
-                srcPath: stagedPayload,
-                destPath: path.join(dir, f),
-                executableOnUnix: false,
+                relPath: rel,
+                srcPath: path.join(stagingDir, ...rel.split('/')),
+                destPath: path.join(repoDir, ...rel.split('/')),
+                executableOnUnix: rel.endsWith('.sh') || rel.endsWith('.command'),
+                modeOnUnix: null,
                 tmpPath: null,
                 backupPath: null
             });
         }
-    }
-    // Commit manifest.json strictly last so partially updated installs never claim the new version.
-    ops.push({
-        relPath: 'manifest.json',
-        srcPath: stagedManifestPath,
-        destPath: path.join(repoDir, 'manifest.json'),
-        executableOnUnix: false,
-        tmpPath: null,
-        backupPath: null
-    });
-
-    const txId = `${process.pid}.${Date.now()}`;
-    const stagedTemps = [];
-    try {
-        for (let i = 0; i < ops.length; i++) {
-            const op = ops[i];
-            const destDir = path.dirname(op.destPath);
-            fs.mkdirSync(destDir, { recursive: true });
-            const tmpPath = path.join(destDir, `.${path.basename(op.destPath)}.agt-stage-${txId}-${i}`);
-            const expectedHash = sha256File(op.srcPath);
-            fs.copyFileSync(op.srcPath, tmpPath);
-            stagedTemps.push(tmpPath);
-            if (op.executableOnUnix && process.platform !== 'win32') {
+        for (const dir of themeDirs) {
+            fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+            if (process.platform !== 'win32') {
                 try {
-                    fs.chmodSync(tmpPath, 0o755);
+                    fs.chmodSync(dir, 0o700);
                 } catch {}
             }
-            if (sha256File(tmpPath) !== expectedHash) {
-                throw new VerificationError(`暂存文件校验失败: ${op.destPath}`);
+            for (const f of newManifest.payloads) {
+                const stagedPayload = path.join(stagingDir, ALLOWED_PAYLOAD_DIR, f);
+                ops.push({
+                    relPath: `${ALLOWED_PAYLOAD_DIR}/${f}`,
+                    srcPath: stagedPayload,
+                    destPath: path.join(dir, f),
+                    executableOnUnix: false,
+                    modeOnUnix: null,
+                    tmpPath: null,
+                    backupPath: null
+                });
             }
-            op.tmpPath = tmpPath;
+            if (integSrcPath) {
+                ops.push({
+                    relPath: 'integrity.json',
+                    srcPath: integSrcPath,
+                    destPath: path.join(dir, 'integrity.json'),
+                    executableOnUnix: false,
+                    modeOnUnix: 0o600,
+                    tmpPath: null,
+                    backupPath: null
+                });
+            }
         }
-    } catch (err) {
-        for (const t of stagedTemps) {
-            try {
-                fs.rmSync(t, { force: true });
-            } catch {}
-        }
-        throw err;
-    }
+        // Commit manifest.json strictly last so partially updated installs never claim the new version.
+        ops.push({
+            relPath: 'manifest.json',
+            srcPath: stagedManifestPath,
+            destPath: path.join(repoDir, 'manifest.json'),
+            executableOnUnix: false,
+            modeOnUnix: null,
+            tmpPath: null,
+            backupPath: null
+        });
 
-    const committed = [];
-    try {
-        for (let i = 0; i < ops.length; i++) {
-            const op = ops[i];
-            if (typeof onBeforeCommitFile === 'function') {
-                onBeforeCommitFile(op);
-            }
-            const existed = fs.existsSync(op.destPath);
-            const backupPath = existed ? path.join(path.dirname(op.destPath), `.${path.basename(op.destPath)}.agt-bak-${txId}-${i}`) : null;
-            if (existed) {
-                renameWithRetrySync(op.destPath, backupPath);
-            }
-            op.backupPath = backupPath;
-            committed.push({ destPath: op.destPath, backupPath, existed });
-            renameWithRetrySync(op.tmpPath, op.destPath);
-            op.tmpPath = null;
-        }
-    } catch (err) {
-        for (let i = committed.length - 1; i >= 0; i--) {
-            const entry = committed[i];
-            try {
-                if (fs.existsSync(entry.destPath)) {
-                    fs.rmSync(entry.destPath, { force: true });
+        const txId = `${process.pid}.${Date.now()}`;
+        const stagedTemps = [];
+        try {
+            for (let i = 0; i < ops.length; i++) {
+                const op = ops[i];
+                const destDir = path.dirname(op.destPath);
+                fs.mkdirSync(destDir, { recursive: true });
+                const tmpPath = path.join(destDir, `.${path.basename(op.destPath)}.agt-stage-${txId}-${i}`);
+                const expectedHash = sha256File(op.srcPath);
+                fs.copyFileSync(op.srcPath, tmpPath);
+                stagedTemps.push(tmpPath);
+                if (process.platform !== 'win32') {
+                    if (op.executableOnUnix) {
+                        try {
+                            fs.chmodSync(tmpPath, 0o755);
+                        } catch {}
+                    } else if (typeof op.modeOnUnix === 'number') {
+                        try {
+                            fs.chmodSync(tmpPath, op.modeOnUnix);
+                        } catch {}
+                    }
                 }
-                if (entry.existed && entry.backupPath && fs.existsSync(entry.backupPath)) {
-                    renameWithRetrySync(entry.backupPath, entry.destPath);
+                if (sha256File(tmpPath) !== expectedHash) {
+                    throw new VerificationError(`暂存文件校验失败: ${op.destPath}`);
                 }
-            } catch {}
+                op.tmpPath = tmpPath;
+            }
+        } catch (err) {
+            for (const t of stagedTemps) {
+                try {
+                    fs.rmSync(t, { force: true });
+                } catch {}
+            }
+            throw err;
         }
+
+        const committed = [];
+        try {
+            for (let i = 0; i < ops.length; i++) {
+                const op = ops[i];
+                if (typeof onBeforeCommitFile === 'function') {
+                    onBeforeCommitFile(op);
+                }
+                const existed = fs.existsSync(op.destPath);
+                const backupPath = existed
+                    ? path.join(path.dirname(op.destPath), `.${path.basename(op.destPath)}.agt-bak-${txId}-${i}`)
+                    : null;
+                if (existed) {
+                    renameWithRetrySync(op.destPath, backupPath);
+                }
+                op.backupPath = backupPath;
+                committed.push({ destPath: op.destPath, backupPath, existed });
+                renameWithRetrySync(op.tmpPath, op.destPath);
+                op.tmpPath = null;
+            }
+
+            // Guarantee integrity.json mtime >= payload mtimes & enforce block post-write verification
+            for (const dir of themeDirs) {
+                const integDest = path.join(dir, 'integrity.json');
+                let latestPayloadMs = 0;
+                for (const f of newManifest.payloads) {
+                    try {
+                        const st = fs.statSync(path.join(dir, f));
+                        if (st.mtimeMs > latestPayloadMs) latestPayloadMs = st.mtimeMs;
+                    } catch {}
+                }
+                try {
+                    const ist = fs.statSync(integDest);
+                    if (ist.mtimeMs < latestPayloadMs) {
+                        const targetSec = latestPayloadMs / 1000;
+                        fs.utimesSync(integDest, targetSec, targetSec);
+                    }
+                } catch {}
+
+                const effectivePolicy = payloadPolicy || readThemePayloadPolicy(dir);
+                if (effectivePolicy === 'block') {
+                    if (typeof onBeforeVerifyPayload === 'function') {
+                        onBeforeVerifyPayload(dir);
+                    }
+                    let parsedInteg;
+                    try {
+                        parsedInteg = JSON.parse(fs.readFileSync(integDest, 'utf8'));
+                    } catch (err) {
+                        throw new PayloadIntegrityError(`integrity.json 写入后无法解析: ${err.message}`);
+                    }
+                    const integFiles = parsedInteg && parsedInteg.files;
+                    if (!integFiles || typeof integFiles !== 'object') {
+                        throw new PayloadIntegrityError('integrity.json 缺少 files 映射');
+                    }
+                    for (const f of newManifest.payloads) {
+                        const targetPayload = path.join(dir, f);
+                        const expected = typeof integFiles[f] === 'string' ? integFiles[f].replace(/^sha256:/i, '').toLowerCase() : '';
+                        const actual = fs.existsSync(targetPayload) ? sha256File(targetPayload).toLowerCase() : '';
+                        if (!expected || actual !== expected) {
+                            throw new PayloadIntegrityError(`block 策略下写后载荷核验失败 (${f}): expected=${expected} actual=${actual}`);
+                        }
+                    }
+                }
+            }
+        } catch (err) {
+            rollbackCommittedOps(committed, ops);
+            throw err;
+        }
+
         for (const op of ops) {
-            if (op.tmpPath) {
-                try {
-                    fs.rmSync(op.tmpPath, { force: true });
-                } catch {}
-            }
             if (op.backupPath) {
                 try {
                     fs.rmSync(op.backupPath, { force: true });
                 } catch {}
             }
         }
-        throw err;
-    }
-
-    for (const op of ops) {
-        if (op.backupPath) {
+        // Clear stale runtime health snapshot so host rebuilds it on next launch (R-05 / AC-02.8).
+        for (const dir of themeDirs) {
             try {
-                fs.rmSync(op.backupPath, { force: true });
+                fs.rmSync(path.join(path.dirname(dir), 'custom-theme-health.json'), { force: true });
+            } catch {}
+        }
+        return newManifest;
+    } finally {
+        if (integTmpDir) {
+            try {
+                fs.rmSync(integTmpDir, { recursive: true, force: true });
             } catch {}
         }
     }
-    return newManifest;
 }
 
 function sanitizeEnvVal(val) {
@@ -1030,6 +1288,7 @@ function formatEnvLines(fields) {
 
 function parseCliFlags(args) {
     let platform;
+    let payloadPolicy;
     let format = 'json';
     const positional = [];
     for (let i = 0; i < args.length; i++) {
@@ -1038,6 +1297,12 @@ function parseCliFlags(args) {
             platform = args[++i];
         } else if (arg.startsWith('--platform=')) {
             platform = arg.slice('--platform='.length);
+        } else if (arg === '--payload-policy') {
+            payloadPolicy = String(args[++i] || '')
+                .trim()
+                .toLowerCase();
+        } else if (arg.startsWith('--payload-policy=')) {
+            payloadPolicy = arg.slice('--payload-policy='.length).trim().toLowerCase();
         } else if (arg === '--format') {
             format = String(args[++i] || '')
                 .trim()
@@ -1051,14 +1316,17 @@ function parseCliFlags(args) {
     if (format !== 'json' && format !== 'env') {
         throw new Error(`不支持的输出格式: ${format}（仅支持 json / env）`);
     }
-    return { platform, format, positional };
+    if (payloadPolicy !== undefined && payloadPolicy !== 'record' && payloadPolicy !== 'block') {
+        throw new Error(`不支持的 payload policy: ${payloadPolicy}（仅支持 record / block）`);
+    }
+    return { platform, payloadPolicy, format, positional };
 }
 
 async function runCli() {
     const args = process.argv.slice(2);
     const cmd = args[0];
     const manifest = loadManifest();
-    const { platform: plat, format, positional } = parseCliFlags(args.slice(1));
+    const { platform: plat, payloadPolicy, format, positional } = parseCliFlags(args.slice(1));
 
     if (cmd === 'check') {
         const rel = await fetchLatestRelease(manifest.repo, plat);
@@ -1130,7 +1398,18 @@ async function runCli() {
         if (!stagingDir || !repoDir) {
             throw new Error('apply 需要提供 <stagingDir> <repoDir> [themeDirs...]');
         }
-        applyUpdate(stagingDir, repoDir, themeDirs, { platform: plat });
+        let effectivePolicy = payloadPolicy;
+        if (!effectivePolicy && process.env.AGT_PAYLOAD_POLICY) {
+            const envPol = String(process.env.AGT_PAYLOAD_POLICY).trim().toLowerCase();
+            if (envPol === 'record' || envPol === 'block') effectivePolicy = envPol;
+        }
+        const lockUserDataDir = themeDirs.length > 0 ? path.dirname(themeDirs[0]) : null;
+        const lockHandle = lockUserDataDir ? acquireWriteLock(lockUserDataDir, { entry: 'updater:apply' }) : null;
+        try {
+            applyUpdate(stagingDir, repoDir, themeDirs, { platform: plat, payloadPolicy: effectivePolicy });
+        } finally {
+            releaseWriteLock(lockHandle);
+        }
         console.log('APPLY_OK');
         return;
     }
@@ -1154,6 +1433,11 @@ if (require.main === module) {
         ALLOWED_PAYLOAD_DIR,
         ALLOWED_PAYLOAD_FILES,
         VerificationError,
+        PayloadIntegrityError,
+        WriteLockTimeoutError,
+        acquireWriteLock,
+        releaseWriteLock,
+        readThemePayloadPolicy,
         parseSemver,
         compareSemver,
         parseSha256Sums,

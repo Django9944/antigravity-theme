@@ -15,6 +15,8 @@ param(
     [switch]$DisableAutoHeal,
     [switch]$AutoHeal,
     [string]$AppPath = '',
+    [string]$PayloadPolicy = '',
+    [switch]$StrictPayload,
     [switch]$NonInteractive
 )
 $ErrorActionPreference = 'Stop'
@@ -41,6 +43,9 @@ $ResDir               = $null
 $CurrentVersion       = 'unknown'
 $HookVersion          = 'unknown'
 $script:AutoHealLogged = $false
+$Script:IsLockOwner   = $false
+$Script:LockDirPath   = ''
+$Script:LockToken     = ''
 
 function Resolve-InstallerLang {
     if (-not [string]::IsNullOrWhiteSpace($env:AGT_LANG)) {
@@ -194,6 +199,10 @@ $Script:MessagesEn = @{
     banner_done_autoheal = ' Auto-heal: powershell -ExecutionPolicy Bypass -File install.ps1 -EnableAutoHeal'
     banner_done_uninstall = ' Uninstall: powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall'
     banner_done_doctor = ' Doctor   : powershell -ExecutionPolicy Bypass -File install.ps1 -Doctor'
+    err_invalid_payload_policy = 'Invalid PayloadPolicy: {0} (expected record or block)'
+    err_write_lock_timeout = 'Timed out waiting for write lock: {0}'
+    err_payload_stage_fail = 'Failed to stage or deploy payloads ({0}); rolled back previous files.'
+    err_payload_block_verify = 'Payload integrity check failed under block policy; rolled back without modifying app.asar.'
 }
 #endregion I18nEn
 
@@ -332,6 +341,10 @@ $Script:MessagesZh = @{
     banner_done_autoheal = ' 自愈守护：powershell -ExecutionPolicy Bypass -File install.ps1 -EnableAutoHeal'
     banner_done_uninstall = ' 卸载：powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall'
     banner_done_doctor = ' 诊断：powershell -ExecutionPolicy Bypass -File install.ps1 -Doctor'
+    err_invalid_payload_policy = '无效的 PayloadPolicy: {0}（仅支持 record 或 block）'
+    err_write_lock_timeout = '等待写锁超时：{0}'
+    err_payload_stage_fail = '暂存或替换主题载荷失败（{0}），已回滚原有文件。'
+    err_payload_block_verify = 'block 策略下写后载荷完整性校验失败，已在修改 app.asar 前终止并回滚。'
 }
 #endregion I18nZh
 
@@ -375,6 +388,7 @@ function Get-CurrentPowerShellExe {
 function Die([string]$msg)  {
     Write-Host "[X] $msg" -ForegroundColor Red
     Write-AutoHealLog -Result 'ERROR' -Detail $msg
+    Exit-WriteLock
     exit 1
 }
 function Ok([string]$msg)   { Write-Host "[OK] $msg" -ForegroundColor Green }
@@ -432,7 +446,195 @@ function Write-AutoHealLog {
 # Unhandled terminating errors during auto-heal also log a single ERROR; break keeps the default termination and exit code.
 trap {
     Write-AutoHealLog -Result 'ERROR' -Detail $_.Exception.Message
+    Exit-WriteLock
     break
+}
+
+$Script:PayloadPolicyArg = ''
+if ($StrictPayload) {
+    $Script:PayloadPolicyArg = 'block'
+} elseif (-not [string]::IsNullOrWhiteSpace($PayloadPolicy)) {
+    $normPolicy = $PayloadPolicy.Trim().ToLowerInvariant()
+    if ($normPolicy -notin @('record', 'block')) {
+        Write-Host "[X] $(Get-Msg 'err_invalid_payload_policy' $PayloadPolicy)" -ForegroundColor Red
+        exit 1
+    }
+    $Script:PayloadPolicyArg = $normPolicy
+}
+
+function Enter-WriteLock {
+    param([string]$Entry = 'install.ps1')
+    if ($Script:IsLockOwner -and $Script:LockToken) { return }
+    $lockDir = Join-Path $UserDataDir 'custom-theme.lock'
+    $ownerFile = Join-Path $lockDir 'owner.json'
+    $Script:LockDirPath = $lockDir
+
+    $envToken = if ($env:AGT_LOCK_TOKEN) { $env:AGT_LOCK_TOKEN.Trim() } else { '' }
+    if ($envToken -and (Test-Path -LiteralPath $ownerFile -PathType Leaf)) {
+        try {
+            $owner = Get-Content -LiteralPath $ownerFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($owner -and [string]$owner.token -eq $envToken) {
+                $Script:IsLockOwner = $false
+                $Script:LockToken = $envToken
+                return
+            }
+        } catch { [void]$_ }
+    }
+
+    if (-not (Test-Path -LiteralPath $UserDataDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $UserDataDir -Force | Out-Null
+    }
+    $timeoutSec = 30.0
+    if ($env:AG_LOCK_TIMEOUT_SEC -match '^\d+(?:\.\d+)?$') {
+        $timeoutSec = [double]$env:AG_LOCK_TIMEOUT_SEC
+    }
+    $timeoutMs = [Math]::Max(50, [int]($timeoutSec * 1000))
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $token = [System.Guid]::NewGuid().ToString('N')
+    $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
+
+    while ($true) {
+        $created = $false
+        try {
+            if (-not (Test-Path -LiteralPath $lockDir)) {
+                New-Item -ItemType Directory -Path $lockDir -ErrorAction Stop | Out-Null
+                $created = $true
+            }
+        } catch { [void]$_ }
+
+        if ($created) {
+            $ownerMeta = [ordered]@{
+                pid       = $PID
+                token     = $token
+                createdAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
+                entry     = $Entry
+            }
+            $tmpOwner = Join-Path $lockDir ".owner.$PID.tmp"
+            [System.IO.File]::WriteAllText($tmpOwner, ($ownerMeta | ConvertTo-Json), $utf8NoBom)
+            Move-Item -LiteralPath $tmpOwner -Destination $ownerFile -Force
+            $Script:IsLockOwner = $true
+            $Script:LockToken = $token
+            $env:AGT_LOCK_TOKEN = $token
+            return
+        }
+
+        $shouldReclaim = $false
+        $stalePid = 'unknown'
+        if (Test-Path -LiteralPath $ownerFile -PathType Leaf) {
+            try {
+                $owner = Get-Content -LiteralPath $ownerFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($owner -and $null -ne $owner.pid) {
+                    $opid = [int]$owner.pid
+                    $stalePid = [string]$opid
+                    $alive = $null -ne (Get-Process -Id $opid -ErrorAction SilentlyContinue)
+                    if (-not $alive) {
+                        $shouldReclaim = $true
+                    }
+                }
+            } catch { [void]$_ }
+        } elseif (Test-Path -LiteralPath $lockDir -PathType Container) {
+            try {
+                $dirInfo = Get-Item -LiteralPath $lockDir -Force
+                if (((Get-Date) - $dirInfo.LastWriteTime).TotalSeconds -gt 5) {
+                    $shouldReclaim = $true
+                }
+            } catch { [void]$_ }
+        }
+
+        if ($shouldReclaim) {
+            $staleTmp = "$lockDir.stale.$PID.$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+            try {
+                Move-Item -LiteralPath $lockDir -Destination $staleTmp -ErrorAction Stop
+                Remove-Item -LiteralPath $staleTmp -Recurse -Force -ErrorAction SilentlyContinue
+                $ts = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
+                [System.IO.File]::AppendAllText((Join-Path $UserDataDir 'custom-theme-runtime.log'), "$ts event=lock.stale.reclaimed pid=$stalePid entry=$Entry`n", $utf8NoBom)
+                continue
+            } catch { [void]$_ }
+        }
+
+        if ($sw.ElapsedMilliseconds -ge $timeoutMs) {
+            Die (Get-Msg 'err_write_lock_timeout' $lockDir)
+        }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
+function Exit-WriteLock {
+    if (-not $Script:IsLockOwner -or -not $Script:LockToken -or -not $Script:LockDirPath) { return }
+    try {
+        if (Test-Path -LiteralPath $Script:LockDirPath -PathType Container) {
+            $ownerFile = Join-Path $Script:LockDirPath 'owner.json'
+            $canRemove = $true
+            if (Test-Path -LiteralPath $ownerFile -PathType Leaf) {
+                try {
+                    $owner = Get-Content -LiteralPath $ownerFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($owner -and [string]$owner.token -ne $Script:LockToken) { $canRemove = $false }
+                } catch { [void]$_ }
+            }
+            if ($canRemove) {
+                Remove-Item -LiteralPath $Script:LockDirPath -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } finally {
+        $Script:IsLockOwner = $false
+        $Script:LockToken = ''
+        Remove-Item Env:\AGT_LOCK_TOKEN -ErrorAction SilentlyContinue
+    }
+}
+
+function Set-ThemeDirOwnerOnlyAcl([string]$DirPath) {
+    if (-not $DirPath -or -not (Test-Path -LiteralPath $DirPath -PathType Container)) { return }
+    if ($env:USERNAME) {
+        try {
+            $null = Invoke-ProcessCaptured -FilePath 'icacls.exe' -Arguments @($DirPath, '/inheritance:r', '/grant:r', "$($env:USERNAME):(OI)(CI)F") -UseOemEncoding
+        } catch { [void]$_ }
+    }
+}
+
+function Read-PrefsPayloadPolicy([string]$ThemeDir) {
+    $prefsPath = Join-Path $ThemeDir 'prefs.json'
+    if (-not (Test-Path -LiteralPath $prefsPath -PathType Leaf)) { return 'record' }
+    try {
+        $obj = Get-Content -LiteralPath $prefsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $pl = Get-JsonProp $obj 'payload' $null
+        $pol = Get-JsonProp $pl 'policy' 'record'
+        if ([string]$pol -eq 'block') { return 'block' }
+    } catch { [void]$_ }
+    return 'record'
+}
+
+function Write-PrefsPayloadPolicy([string]$ThemeDir, [string]$Policy) {
+    if (-not (Test-Path -LiteralPath $ThemeDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $ThemeDir -Force | Out-Null
+    }
+    Set-ThemeDirOwnerOnlyAcl $ThemeDir
+    $prefsPath = Join-Path $ThemeDir 'prefs.json'
+    $tmpPrefs = Join-Path $ThemeDir ".prefs.$PID.tmp"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
+    $data = [ordered]@{}
+    if (Test-Path -LiteralPath $prefsPath -PathType Leaf) {
+        try {
+            $existing = Get-Content -LiteralPath $prefsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($existing) {
+                foreach ($prop in $existing.PSObject.Properties) {
+                    $data[$prop.Name] = $prop.Value
+                }
+            }
+        } catch { [void]$_ }
+    }
+    if (-not $data.Contains('schema') -or -not ($data['schema'] -is [int] -or $data['schema'] -is [long])) {
+        $data['schema'] = 1
+    }
+    $plData = [ordered]@{}
+    if ($data.Contains('payload') -and $null -ne $data['payload']) {
+        foreach ($prop in $data['payload'].PSObject.Properties) {
+            $plData[$prop.Name] = $prop.Value
+        }
+    }
+    $plData['policy'] = $Policy
+    $data['payload'] = $plData
+    [System.IO.File]::WriteAllText($tmpPrefs, (($data | ConvertTo-Json -Depth 10) + "`n"), $utf8NoBom)
+    Move-FileAtomically -SourceTmp $tmpPrefs -TargetPath $prefsPath
 }
 
 function Get-Sha256Hex([string]$Path) {
@@ -1000,10 +1202,14 @@ function Invoke-AsarEngine {
         [Parameter(Mandatory = $true)]$Runtime,
         [Parameter(Mandatory = $true)][string]$Action,
         [Parameter(Mandatory = $true)][string]$TargetAsar,
-        [string]$OutputAsar = ''
+        [string]$OutputAsar = '',
+        [string[]]$ExtraArgs = @()
     )
     $argList = @($PatcherScript, $Action, $TargetAsar)
     if ($OutputAsar) { $argList += $OutputAsar }
+    if ($null -ne $ExtraArgs -and @($ExtraArgs).Count -gt 0) {
+        $argList += @($ExtraArgs)
+    }
     return (Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments $argList -Environment $Runtime.Env)
 }
 
@@ -1352,19 +1558,24 @@ Ok (Get-Msg 'ok_client_located' $ResDir)
 
 # ---------- 停用宿主升级自动恢复 (-DisableAutoHeal) ----------
 if ($DisableAutoHeal) {
-    if ($IsSandbox) {
-        Ok (Get-Msg 'ok_sandbox_skip_disable')
+    Enter-WriteLock -Entry 'disable-auto-heal'
+    try {
+        if ($IsSandbox) {
+            Ok (Get-Msg 'ok_sandbox_skip_disable')
+            exit 0
+        }
+        $removed = Remove-ScheduledTaskIfExists $AutoHealTaskName
+        $removedPeriodic = Remove-ScheduledTaskIfExists $AutoHealPeriodicTask
+        $removedLegacy = Remove-ScheduledTaskIfExists $LegacyAutoHealTask
+        if ($removed -or $removedPeriodic -or $removedLegacy) {
+            Ok (Get-Msg 'ok_tasks_removed' $AutoHealTaskName $AutoHealPeriodicTask)
+        } else {
+            Ok (Get-Msg 'ok_tasks_not_enabled')
+        }
         exit 0
+    } finally {
+        Exit-WriteLock
     }
-    $removed = Remove-ScheduledTaskIfExists $AutoHealTaskName
-    $removedPeriodic = Remove-ScheduledTaskIfExists $AutoHealPeriodicTask
-    $removedLegacy = Remove-ScheduledTaskIfExists $LegacyAutoHealTask
-    if ($removed -or $removedPeriodic -or $removedLegacy) {
-        Ok (Get-Msg 'ok_tasks_removed' $AutoHealTaskName $AutoHealPeriodicTask)
-    } else {
-        Ok (Get-Msg 'ok_tasks_not_enabled')
-    }
-    exit 0
 }
 
 # ---------- 只读诊断模式 (-Doctor) ----------
@@ -1376,7 +1587,7 @@ if ($Doctor) {
         try { $appVer = (Get-Item -LiteralPath $appExe).VersionInfo.ProductVersion } catch { [void]$_ } # Keep 'unknown' fallback if file version cannot be read.
     }
     Info "Antigravity Version: $appVer | Runtime: $($Runtime.Binary)"
-    $res = Invoke-AsarEngine -Runtime $Runtime -Action 'doctor' -TargetAsar $AsarPath
+    $res = Invoke-AsarEngine -Runtime $Runtime -Action 'doctor' -TargetAsar $AsarPath -ExtraArgs @('--user-data-dir', $UserDataDir)
     if ($res.Stdout) { Write-Host $res.Stdout }
     if ($res.Stderr) { Write-Host $res.Stderr -ForegroundColor Yellow }
     # The exit code still comes from the engine doctor alone.
@@ -1386,32 +1597,37 @@ if ($Doctor) {
 
 # ---------- 启用宿主升级自动恢复 (-EnableAutoHeal) ----------
 if ($EnableAutoHeal) {
-    if ($EngineOpsAllowed) {
-        try {
-            Sync-EngineDir
-        } catch {
-            Die (Get-Msg 'err_engine_sync_failed' $_.Exception.Message)
-        }
-    }
-    if ($IsSandbox) {
-        Ok (Get-Msg 'ok_sandbox_skip_enable')
-        exit 0
-    }
-    if (-not (Test-Path -LiteralPath $EngineScript -PathType Leaf)) {
-        Die (Get-Msg 'err_engine_script_missing' $EngineScript)
-    }
+    Enter-WriteLock -Entry 'enable-auto-heal'
     try {
-        Register-AutoHealTasks
-    } catch {
-        Die $_.Exception.Message
+        if ($EngineOpsAllowed) {
+            try {
+                Sync-EngineDir
+            } catch {
+                Die (Get-Msg 'err_engine_sync_failed' $_.Exception.Message)
+            }
+        }
+        if ($IsSandbox) {
+            Ok (Get-Msg 'ok_sandbox_skip_enable')
+            exit 0
+        }
+        if (-not (Test-Path -LiteralPath $EngineScript -PathType Leaf)) {
+            Die (Get-Msg 'err_engine_script_missing' $EngineScript)
+        }
+        try {
+            Register-AutoHealTasks
+        } catch {
+            Die $_.Exception.Message
+        }
+        if (Remove-ScheduledTaskIfExists $LegacyAutoHealTask) {
+            Ok (Get-Msg 'ok_legacy_task_removed' $LegacyAutoHealTask)
+        }
+        Ok (Get-Msg 'ok_autoheal_enabled' $AutoHealTaskName)
+        Write-Host (Get-Msg 'label_engine_script' $EngineScript) -ForegroundColor Gray
+        Write-Host (Get-Msg 'label_disable_cmd') -ForegroundColor Gray
+        exit 0
+    } finally {
+        Exit-WriteLock
     }
-    if (Remove-ScheduledTaskIfExists $LegacyAutoHealTask) {
-        Ok (Get-Msg 'ok_legacy_task_removed' $LegacyAutoHealTask)
-    }
-    Ok (Get-Msg 'ok_autoheal_enabled' $AutoHealTaskName)
-    Write-Host (Get-Msg 'label_engine_script' $EngineScript) -ForegroundColor Gray
-    Write-Host (Get-Msg 'label_disable_cmd') -ForegroundColor Gray
-    exit 0
 }
 
 $Runtime = Select-AsarRuntime -ResourcesDir $ResDir
@@ -1419,52 +1635,58 @@ $Runtime = Select-AsarRuntime -ResourcesDir $ResDir
 # ---------- 静默自愈模式 (-AutoHeal) ----------
 if ($AutoHeal) {
     $NonInteractive = $true
-    # A host update may still be writing app.asar: inspect up to 3 times before concluding.
-    $retryDelay = 10
-    if ($env:AG_AUTOHEAL_RETRY_DELAY -match '^\d+$') { $retryDelay = [int]$env:AG_AUTOHEAL_RETRY_DELAY }
-    $ahCheck = $null
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
-        $ahCheck = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
-        if ($ahCheck.ExitCode -eq 0) { break }
-        $reason = if ($ahCheck.ExitCode -eq 2) { Get-Msg 'reason_anchor_missing' } else { Get-Msg 'reason_asar_unparseable' }
-        if ($attempt -lt 3) {
-            Warn (Get-Msg 'warn_ah_retry' $reason $attempt $retryDelay)
-            Start-Sleep -Seconds $retryDelay
-        } else {
-            Warn (Get-Msg 'warn_ah_retry_done' $reason $attempt)
-        }
-    }
-    if ($ahCheck.ExitCode -eq 0 -and $ahCheck.Stdout -eq $ExpectedPatchState) {
-        Write-AutoHealLog -Result 'OK'
-        exit 0
-    }
-    if ($ahCheck.ExitCode -eq 2) {
-        Write-AutoHealLog -Result 'ANCHOR_MISSING'
-        Warn (Get-Msg 'warn_ah_anchor_skip')
-        exit 2
-    }
-    if ($ahCheck.ExitCode -ne 0) {
-        Die (Get-Msg 'err_ah_inspect_failed' $ahCheck.Stderr)
-    }
-    $runningAh = @(Get-RunningClientProcesses -ResourcesDir $ResDir)
-    if (@($runningAh).Count -gt 0 -or (-not (Wait-FileUnlocked -FilePath $AsarPath -TimeoutMs 1500))) {
-        Write-AutoHealLog -Result 'DEFERRED' -Detail (Get-Msg 'log_ah_deferred' $ahCheck.Stdout)
-        Info (Get-Msg 'info_ah_deferred')
-        exit 0
-    }
-    # Probe with a real file before writing the app dir: permission bits do not reveal a denied write.
-    $probePath = Join-Path $ResDir (".agt-write-probe-$PID.tmp")
+    Enter-WriteLock -Entry 'auto-heal'
     try {
-        [System.IO.File]::WriteAllBytes($probePath, [byte[]]@())
-        Remove-Item -LiteralPath $probePath -Force
+        # A host update may still be writing app.asar: inspect up to 3 times before concluding.
+        $retryDelay = 10
+        if ($env:AG_AUTOHEAL_RETRY_DELAY -match '^\d+$') { $retryDelay = [int]$env:AG_AUTOHEAL_RETRY_DELAY }
+        $ahCheck = $null
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $ahCheck = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
+            if ($ahCheck.ExitCode -eq 0) { break }
+            $reason = if ($ahCheck.ExitCode -eq 2) { Get-Msg 'reason_anchor_missing' } else { Get-Msg 'reason_asar_unparseable' }
+            if ($attempt -lt 3) {
+                Warn (Get-Msg 'warn_ah_retry' $reason $attempt $retryDelay)
+                Start-Sleep -Seconds $retryDelay
+            } else {
+                Warn (Get-Msg 'warn_ah_retry_done' $reason $attempt)
+            }
+        }
+        if ($ahCheck.ExitCode -eq 0 -and $ahCheck.Stdout -eq $ExpectedPatchState) {
+            Write-AutoHealLog -Result 'OK'
+            exit 0
+        }
+        if ($ahCheck.ExitCode -eq 2) {
+            Write-AutoHealLog -Result 'ANCHOR_MISSING'
+            Warn (Get-Msg 'warn_ah_anchor_skip')
+            exit 2
+        }
+        if ($ahCheck.ExitCode -ne 0) {
+            Die (Get-Msg 'err_ah_inspect_failed' $ahCheck.Stderr)
+        }
+        $runningAh = @(Get-RunningClientProcesses -ResourcesDir $ResDir)
+        if (@($runningAh).Count -gt 0 -or (-not (Wait-FileUnlocked -FilePath $AsarPath -TimeoutMs 1500))) {
+            Write-AutoHealLog -Result 'DEFERRED' -Detail (Get-Msg 'log_ah_deferred' $ahCheck.Stdout)
+            Info (Get-Msg 'info_ah_deferred')
+            exit 0
+        }
+        # Probe with a real file before writing the app dir: permission bits do not reveal a denied write.
+        $probePath = Join-Path $ResDir (".agt-write-probe-$PID.tmp")
+        try {
+            [System.IO.File]::WriteAllBytes($probePath, [byte[]]@())
+            Remove-Item -LiteralPath $probePath -Force
+        } catch {
+            $probeError = $_.Exception.Message
+            if (Test-Path -LiteralPath $probePath) { Remove-Item -LiteralPath $probePath -Force -ErrorAction SilentlyContinue }
+            Write-AutoHealLog -Result 'PERMISSION_DENIED' -Detail (Get-Msg 'log_ah_perm_denied' $ResDir $probeError)
+            Warn (Get-Msg 'warn_ah_perm_denied' $ResDir)
+            exit 3
+        }
+        Info (Get-Msg 'info_ah_restoring' $ahCheck.Stdout)
     } catch {
-        $probeError = $_.Exception.Message
-        if (Test-Path -LiteralPath $probePath) { Remove-Item -LiteralPath $probePath -Force -ErrorAction SilentlyContinue }
-        Write-AutoHealLog -Result 'PERMISSION_DENIED' -Detail (Get-Msg 'log_ah_perm_denied' $ResDir $probeError)
-        Warn (Get-Msg 'warn_ah_perm_denied' $ResDir)
-        exit 3
+        Exit-WriteLock
+        throw
     }
-    Info (Get-Msg 'info_ah_restoring' $ahCheck.Stdout)
 }
 
 # ---------- 一键在线自动更新 (-Update) ----------
@@ -1472,108 +1694,140 @@ if ($Update) {
     if (-not (Test-Path -LiteralPath $UpdaterScript)) {
         Die (Get-Msg 'err_missing_updater')
     }
-    Info (Get-Msg 'info_upd_checking' $Repo)
-    $chk = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'check', '--platform', 'windows', '--format', 'env') -Environment $Runtime.Env
-    if ($chk.ExitCode -ne 0) {
-        Die (Get-Msg 'err_upd_check_failed' $chk.Stderr)
-    }
-    $chkRemoteTag = ''
-    $chkHasUpdate = $false
-    $chkSummaryLines = @()
-    foreach ($line in ($chk.Stdout -split "`r?`n")) {
-        $eq = $line.IndexOf('=')
-        if ($eq -le 0) { continue }
-        $k = $line.Substring(0, $eq)
-        $v = $line.Substring($eq + 1)
-        switch ($k) {
-            'REMOTE_TAG'   { $chkRemoteTag = $v }
-            'HAS_UPDATE'   { $chkHasUpdate = ($v -eq '1') }
-            'SUMMARY_LINE' { if ($v) { $chkSummaryLines += $v } }
-        }
-    }
-    if (-not $chkHasUpdate) {
-        Ok (Get-Msg 'ok_up_to_date' $CurrentVersion)
-        exit 0
-    }
-
-    if (@($chkSummaryLines).Count -gt 0) {
-        Write-Host (Get-Msg 'label_upd_notes' $chkRemoteTag) -ForegroundColor Yellow
-        Write-Host ($chkSummaryLines -join "`n") -ForegroundColor Gray
-        Write-Host ""
-    }
-
-    $dirsToCheck = @($ScriptDir) + @($ThemeDirs)
-    if ($EngineOpsAllowed) { $dirsToCheck += $EngineDir }
-    foreach ($d in $dirsToCheck) {
-        if (-not (Test-DirectoryWritable -DirPath $d)) {
-            Write-Host (Get-Msg 'err_upd_dir_readonly' $d) -ForegroundColor Red
-            exit 3
-        }
-    }
-
-    Info (Get-Msg 'info_upd_downloading' $chkRemoteTag)
-    $tmpUpdDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ag-theme-update-" + [System.Guid]::NewGuid().ToString('N').Substring(0, 8))
+    Enter-WriteLock -Entry 'update'
     try {
-        $dl = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'download', $tmpUpdDir, '--platform', 'windows', '--format', 'env') -Environment $Runtime.Env
-        if ($dl.ExitCode -ne 0) {
-            Die (Get-Msg 'err_upd_dl_failed' $dl.Stderr)
+        if ($Script:PayloadPolicyArg) {
+            foreach ($d in $ThemeDirs) {
+                Write-PrefsPayloadPolicy $d $Script:PayloadPolicyArg
+            }
         }
-        $dlRemoteTag = ''
-        $dlStagingDir = ''
-        $dlHookChanged = $false
-        $dlSigOk = $false
-        $dlSigKeyId = ''
-        $dlChecksumOk = $false
-        foreach ($line in ($dl.Stdout -split "`r?`n")) {
+        $effectiveUpdPolicy = if ($Script:PayloadPolicyArg) { $Script:PayloadPolicyArg } else { Read-PrefsPayloadPolicy $ThemeDirs[0] }
+        Info (Get-Msg 'info_upd_checking' $Repo)
+        $chk = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'check', '--platform', 'windows', '--format', 'env') -Environment $Runtime.Env
+        if ($chk.ExitCode -ne 0) {
+            Die (Get-Msg 'err_upd_check_failed' $chk.Stderr)
+        }
+        $chkRemoteTag = ''
+        $chkHasUpdate = $false
+        $chkSummaryLines = @()
+        foreach ($line in ($chk.Stdout -split "`r?`n")) {
             $eq = $line.IndexOf('=')
             if ($eq -le 0) { continue }
             $k = $line.Substring(0, $eq)
             $v = $line.Substring($eq + 1)
             switch ($k) {
-                'REMOTE_TAG'         { $dlRemoteTag = $v }
-                'STAGING_DIR'        { $dlStagingDir = $v }
-                'HOOK_CHANGED'       { $dlHookChanged = ($v -eq '1') }
-                'SIGNATURE_VERIFIED' { $dlSigOk = ($v -eq '1') }
-                'SIGNING_KEY_ID'     { $dlSigKeyId = $v }
-                'CHECKSUM_VERIFIED'  { $dlChecksumOk = ($v -eq '1') }
+                'REMOTE_TAG'   { $chkRemoteTag = $v }
+                'HAS_UPDATE'   { $chkHasUpdate = ($v -eq '1') }
+                'SUMMARY_LINE' { if ($v) { $chkSummaryLines += $v } }
             }
         }
-        if ((-not $dlSigOk) -or (-not $dlChecksumOk)) {
-            Die (Get-Msg 'err_upd_sig_failed')
-        }
-        $sigKeyLabel = if ($dlSigKeyId) { $dlSigKeyId } else { 'unknown' }
-        Ok (Get-Msg 'ok_upd_verified' $sigKeyLabel)
-
-        $curStateRes = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
-        $curState = if ($curStateRes.ExitCode -eq 0) { $curStateRes.Stdout } else { 'UNKNOWN' }
-
-        if ((-not $dlHookChanged) -and ($curState -eq $ExpectedPatchState)) {
-            Info (Get-Msg 'info_upd_hot')
-            $applyArgs = @($UpdaterScript, 'apply', '--platform', 'windows', $dlStagingDir, $ScriptDir) + $ThemeDirs
-            $ap = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments $applyArgs -Environment $Runtime.Env
-            if ($ap.ExitCode -ne 0) {
-                Die (Get-Msg 'err_upd_hot_apply' $ap.Stderr)
-            }
-            # The update lands next to this script first; syncing the engine makes auto-heal use it too.
-            Update-EngineAndTasks
-            Ok (Get-Msg 'ok_upd_hot_done' $CurrentVersion $dlRemoteTag)
+        if (-not $chkHasUpdate) {
+            Ok (Get-Msg 'ok_up_to_date' $CurrentVersion)
             exit 0
-        } else {
-            Info (Get-Msg 'info_upd_reinject' $dlHookChanged $curState)
-            $ap = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'apply', '--platform', 'windows', $dlStagingDir, $ScriptDir) -Environment $Runtime.Env
-            if ($ap.ExitCode -ne 0) {
-                Die (Get-Msg 'err_upd_apply' $ap.Stderr)
+        }
+
+        if (@($chkSummaryLines).Count -gt 0) {
+            Write-Host (Get-Msg 'label_upd_notes' $chkRemoteTag) -ForegroundColor Yellow
+            Write-Host ($chkSummaryLines -join "`n") -ForegroundColor Gray
+            Write-Host ""
+        }
+
+        $dirsToCheck = @($ScriptDir) + @($ThemeDirs)
+        if ($EngineOpsAllowed) { $dirsToCheck += $EngineDir }
+        foreach ($d in $dirsToCheck) {
+            if (-not (Test-DirectoryWritable -DirPath $d)) {
+                Write-Host (Get-Msg 'err_upd_dir_readonly' $d) -ForegroundColor Red
+                exit 3
             }
         }
-    } finally {
-        if (Test-Path -LiteralPath $tmpUpdDir) {
-            Remove-Item -LiteralPath $tmpUpdDir -Recurse -Force -ErrorAction SilentlyContinue
+
+        Info (Get-Msg 'info_upd_downloading' $chkRemoteTag)
+        $tmpUpdDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ag-theme-update-" + [System.Guid]::NewGuid().ToString('N').Substring(0, 8))
+        try {
+            $dl = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'download', $tmpUpdDir, '--platform', 'windows', '--format', 'env') -Environment $Runtime.Env
+            if ($dl.ExitCode -ne 0) {
+                if ($dl.ExitCode -eq 4) {
+                    Write-Host "[X] $(Get-Msg 'err_upd_dl_failed' $dl.Stderr)" -ForegroundColor Red
+                    exit 4
+                }
+                Die (Get-Msg 'err_upd_dl_failed' $dl.Stderr)
+            }
+            $dlRemoteTag = ''
+            $dlStagingDir = ''
+            $dlHookChanged = $false
+            $dlSigOk = $false
+            $dlSigKeyId = ''
+            $dlChecksumOk = $false
+            foreach ($line in ($dl.Stdout -split "`r?`n")) {
+                $eq = $line.IndexOf('=')
+                if ($eq -le 0) { continue }
+                $k = $line.Substring(0, $eq)
+                $v = $line.Substring($eq + 1)
+                switch ($k) {
+                    'REMOTE_TAG'         { $dlRemoteTag = $v }
+                    'STAGING_DIR'        { $dlStagingDir = $v }
+                    'HOOK_CHANGED'       { $dlHookChanged = ($v -eq '1') }
+                    'SIGNATURE_VERIFIED' { $dlSigOk = ($v -eq '1') }
+                    'SIGNING_KEY_ID'     { $dlSigKeyId = $v }
+                    'CHECKSUM_VERIFIED'  { $dlChecksumOk = ($v -eq '1') }
+                }
+            }
+            if ((-not $dlSigOk) -or (-not $dlChecksumOk)) {
+                Write-Host "[X] $(Get-Msg 'err_upd_sig_failed')" -ForegroundColor Red
+                exit 4
+            }
+            $sigKeyLabel = if ($dlSigKeyId) { $dlSigKeyId } else { 'unknown' }
+            Ok (Get-Msg 'ok_upd_verified' $sigKeyLabel)
+
+            $curStateRes = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
+            $curState = if ($curStateRes.ExitCode -eq 0) { $curStateRes.Stdout } else { 'UNKNOWN' }
+
+            if ((-not $dlHookChanged) -and ($curState -eq $ExpectedPatchState)) {
+                Info (Get-Msg 'info_upd_hot')
+                $applyArgs = @($UpdaterScript, 'apply', '--platform', 'windows', $dlStagingDir, $ScriptDir) + $ThemeDirs
+                $applyEnv = @{}
+                foreach ($kv in $Runtime.Env.GetEnumerator()) { $applyEnv[$kv.Key] = $kv.Value }
+                $applyEnv['AGT_PAYLOAD_POLICY'] = $effectiveUpdPolicy
+                $ap = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments $applyArgs -Environment $applyEnv
+                if ($ap.ExitCode -ne 0) {
+                    if ($ap.ExitCode -eq 4 -or $ap.ExitCode -eq 6) {
+                        Write-Host "[X] $(Get-Msg 'err_upd_hot_apply' $ap.Stderr)" -ForegroundColor Red
+                        exit $ap.ExitCode
+                    }
+                    Die (Get-Msg 'err_upd_hot_apply' $ap.Stderr)
+                }
+                foreach ($d in $ThemeDirs) { Set-ThemeDirOwnerOnlyAcl $d }
+                # The update lands next to this script first; syncing the engine makes auto-heal use it too.
+                Update-EngineAndTasks
+                Ok (Get-Msg 'ok_upd_hot_done' $CurrentVersion $dlRemoteTag)
+                exit 0
+            } else {
+                Info (Get-Msg 'info_upd_reinject' $dlHookChanged $curState)
+                $applyEnv = @{}
+                foreach ($kv in $Runtime.Env.GetEnumerator()) { $applyEnv[$kv.Key] = $kv.Value }
+                $applyEnv['AGT_PAYLOAD_POLICY'] = $effectiveUpdPolicy
+                $ap = Invoke-ProcessCaptured -FilePath $Runtime.Binary -Arguments @($UpdaterScript, 'apply', '--platform', 'windows', $dlStagingDir, $ScriptDir) -Environment $applyEnv
+                if ($ap.ExitCode -ne 0) {
+                    if ($ap.ExitCode -eq 4 -or $ap.ExitCode -eq 6) {
+                        Write-Host "[X] $(Get-Msg 'err_upd_apply' $ap.Stderr)" -ForegroundColor Red
+                        exit $ap.ExitCode
+                    }
+                    Die (Get-Msg 'err_upd_apply' $ap.Stderr)
+                }
+            }
+        } finally {
+            if (Test-Path -LiteralPath $tmpUpdDir) {
+                Remove-Item -LiteralPath $tmpUpdDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
+        Exit-WriteLock
+        $reArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $MyInvocation.MyCommand.Path, '-AppPath', (Split-Path -Parent $ResDir), '-PayloadPolicy', $effectiveUpdPolicy)
+        if ($NonInteractive) { $reArgs += '-NonInteractive' }
+        & (Get-CurrentPowerShellExe) @reArgs
+        exit $LASTEXITCODE
+    } finally {
+        Exit-WriteLock
     }
-    $reArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $MyInvocation.MyCommand.Path, '-AppPath', (Split-Path -Parent $ResDir))
-    if ($NonInteractive) { $reArgs += '-NonInteractive' }
-    & (Get-CurrentPowerShellExe) @reArgs
-    exit $LASTEXITCODE
 }
 
 if (-not $Uninstall) {
@@ -1787,7 +2041,18 @@ if ($Uninstall) {
         foreach ($d in @($UserThemeDirs)) {
             if ($d -and (Test-Path -LiteralPath $d)) {
                 try {
-                    Remove-Item -LiteralPath $d -Recurse -Force
+                    foreach ($fname in @('current.css', 'current.js', 'integrity.json')) {
+                        $fp = Join-Path $d $fname
+                        if (Test-Path -LiteralPath $fp -PathType Leaf) {
+                            Remove-Item -LiteralPath $fp -Force
+                        }
+                    }
+                    foreach ($tmpSub in @(Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '.staging.*' -or $_.Name -like '.rollback.*' })) {
+                        Remove-Item -LiteralPath $tmpSub.FullName -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+                    if (@(Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                        Remove-Item -LiteralPath $d -Force
+                    }
                     Ok (Get-Msg 'ok_deleted_path' $d)
                 } catch {
                     Warn (Get-Msg 'warn_delete_dir_failed' $d $_.Exception.Message)
@@ -1796,10 +2061,28 @@ if ($Uninstall) {
         }
     }
 #endregion UninstallCleanup
-    Invoke-UninstallCleanup -LegacyAppDir $LegacyAppThemeDir -UserThemeDirs $ThemeDirs -AutoHealEngineDir $EngineDir
-    Write-Host (Get-Msg 'ok_uninst_done')
-    exit 0
+    Enter-WriteLock -Entry 'uninstall'
+    try {
+        $healthFile = Join-Path $UserDataDir 'custom-theme-health.json'
+        if (Test-Path -LiteralPath $healthFile -PathType Leaf) {
+            Remove-Item -LiteralPath $healthFile -Force -ErrorAction SilentlyContinue
+        }
+        Invoke-UninstallCleanup -LegacyAppDir $LegacyAppThemeDir -UserThemeDirs $ThemeDirs -AutoHealEngineDir $EngineDir
+        Write-Host (Get-Msg 'ok_uninst_done')
+        exit 0
+    } finally {
+        Exit-WriteLock
+    }
 }
+
+Enter-WriteLock -Entry 'install'
+try {
+if ($Script:PayloadPolicyArg) {
+    foreach ($d in $ThemeDirs) {
+        Write-PrefsPayloadPolicy $d $Script:PayloadPolicyArg
+    }
+}
+$EffectivePayloadPolicy = if ($Script:PayloadPolicyArg) { $Script:PayloadPolicyArg } else { Read-PrefsPayloadPolicy $ThemeDirs[0] }
 
 # ---------- 安装流程：1) 预检 app.asar ----------
 $inspectRes = Invoke-AsarEngine -Runtime $Runtime -Action 'inspect' -TargetAsar $AsarPath
@@ -1877,17 +2160,125 @@ if ($asarState -eq 'CLEAN') {
     }
 }
 
-# ---------- 安装流程：3) 分发主题文件到用户目录并清理旧版应用包目录 ----------
-foreach ($d in $ThemeDirs) {
-    if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
-    foreach ($f in $Payloads) {
-        $srcFile = Resolve-PayloadFile $f
-        if (-not $srcFile) {
-            Die (Get-Msg 'err_payload_copy_missing' $f)
+# ---------- 安装流程：3) 分发主题文件到用户目录（.staging.<PID> 事务 + integrity.json + block 前置核验） ----------
+$utf8NoBomPayload = New-Object System.Text.UTF8Encoding -ArgumentList $false
+$pureThemeVer = $CurrentVersion.TrimStart('v', 'V')
+$rollbackEntries = @()
+
+function Restore-WinDeployedPayloads {
+    param($Entries)
+    foreach ($entry in $Entries) {
+        $dir = $entry.Dir
+        $rbDir = $entry.RollbackDir
+        foreach ($name in (@($Payloads) + @('integrity.json'))) {
+            $dst = Join-Path $dir $name
+            $bak = Join-Path $rbDir $name
+            if (Test-Path -LiteralPath $bak -PathType Leaf) {
+                Move-Item -LiteralPath $bak -Destination $dst -Force -ErrorAction SilentlyContinue
+            } elseif (Test-Path -LiteralPath $dst -PathType Leaf) {
+                Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+            }
         }
-        Copy-Item -LiteralPath $srcFile -Destination (Join-Path $d $f) -Force
+        if (Test-Path -LiteralPath $entry.StagingDir) { Remove-Item -LiteralPath $entry.StagingDir -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $rbDir) { Remove-Item -LiteralPath $rbDir -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+
+try {
+    foreach ($d in $ThemeDirs) {
+        if (-not (Test-Path -LiteralPath $d -PathType Container)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+        Set-ThemeDirOwnerOnlyAcl $d
+        $stagingDir = Join-Path $d ".staging.$PID"
+        $rbDir = Join-Path $d ".rollback.$PID"
+        if (Test-Path -LiteralPath $stagingDir) { Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $rbDir) { Remove-Item -LiteralPath $rbDir -Recurse -Force -ErrorAction SilentlyContinue }
+        New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
+        New-Item -ItemType Directory -Path $rbDir -Force | Out-Null
+        $rollbackEntries += [pscustomobject]@{ Dir = $d; StagingDir = $stagingDir; RollbackDir = $rbDir }
+
+        $stagedHashes = @{}
+        foreach ($f in $Payloads) {
+            $srcFile = Resolve-PayloadFile $f
+            if (-not $srcFile) {
+                throw (Get-Msg 'err_payload_copy_missing' $f)
+            }
+            if ($IsSandbox -and ($env:AG_SIMULATE_PAYLOAD_FAIL -eq $f)) {
+                throw "Simulated staging failure for $f"
+            }
+            $dstStage = Join-Path $stagingDir $f
+            Copy-Item -LiteralPath $srcFile -Destination $dstStage -Force
+            $stagedHashes[$f] = 'sha256:' + (Get-Sha256Hex $dstStage)
+        }
+
+        $integObj = [ordered]@{
+            schema       = 1
+            themeVersion = (ConvertTo-SafeVersionToken $pureThemeVer)
+            writtenAt    = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
+            files        = [ordered]@{
+                'current.js'  = [string]$stagedHashes['current.js']
+                'current.css' = [string]$stagedHashes['current.css']
+            }
+        }
+        $integStage = Join-Path $stagingDir 'integrity.json'
+        [System.IO.File]::WriteAllText($integStage, (($integObj | ConvertTo-Json -Depth 5) + "`n"), $utf8NoBomPayload)
+        foreach ($item in (@($Payloads) + @('integrity.json'))) {
+            $curPath = Join-Path $d $item
+            if (Test-Path -LiteralPath $curPath -PathType Leaf) {
+                Move-Item -LiteralPath $curPath -Destination (Join-Path $rbDir $item) -Force
+            }
+        }
+        foreach ($item in (@($Payloads) + @('integrity.json'))) {
+            if ($IsSandbox -and ($env:AG_SIMULATE_COMMIT_FAIL -eq $item)) {
+                throw "Simulated commit failure for $item"
+            }
+            Move-Item -LiteralPath (Join-Path $stagingDir $item) -Destination (Join-Path $d $item) -Force
+        }
+        if (Test-Path -LiteralPath $stagingDir) { Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue }
+        $integFinal = Join-Path $d 'integrity.json'
+        $latestPayloadTime = [DateTime]::MinValue
+        foreach ($f in $Payloads) {
+            $pItem = Get-Item -LiteralPath (Join-Path $d $f)
+            if ($pItem.LastWriteTimeUtc -gt $latestPayloadTime) { $latestPayloadTime = $pItem.LastWriteTimeUtc }
+        }
+        $integItem = Get-Item -LiteralPath $integFinal
+        if ($integItem.LastWriteTimeUtc -lt $latestPayloadTime) {
+            [System.IO.File]::SetLastWriteTimeUtc($integFinal, $latestPayloadTime)
+        }
+    }
+} catch {
+    Restore-WinDeployedPayloads $rollbackEntries
+    Die (Get-Msg 'err_payload_stage_fail' $_.Exception.Message)
+}
+
+if ($EffectivePayloadPolicy -eq 'block') {
+    $blockFailed = $false
+    foreach ($d in $ThemeDirs) {
+        if ($IsSandbox -and ($env:AG_TEST_SIMULATE_TAMPER -eq '1')) {
+            [System.IO.File]::AppendAllText((Join-Path $d 'current.js'), "`n/* tampered */`n", $utf8NoBomPayload)
+        }
+        try {
+            $integ = Get-Content -LiteralPath (Join-Path $d 'integrity.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($f in $Payloads) {
+                $exp = ([string](Get-JsonProp $integ.files $f '') -replace '^sha256:', '').ToLowerInvariant()
+                $act = (Get-Sha256Hex (Join-Path $d $f)).ToLowerInvariant()
+                if (-not $exp -or $act -ne $exp) { $blockFailed = $true; break }
+            }
+        } catch {
+            $blockFailed = $true
+        }
+        if ($blockFailed) { break }
+    }
+    if ($blockFailed) {
+        Restore-WinDeployedPayloads $rollbackEntries
+        Write-Host "[X] $(Get-Msg 'err_payload_block_verify')" -ForegroundColor Red
+        exit 6
+    }
+}
+
+foreach ($entry in $rollbackEntries) {
+    if (Test-Path -LiteralPath $entry.RollbackDir) { Remove-Item -LiteralPath $entry.RollbackDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 if (Test-Path -LiteralPath $LegacyAppThemeDir) {
     Remove-Item -LiteralPath $LegacyAppThemeDir -Recurse -Force
     Ok (Get-Msg 'ok_legacy_app_theme_cleaned' $LegacyAppThemeDir)
@@ -1972,3 +2363,6 @@ Write-Host (Get-Msg 'banner_done_autoheal')
 Write-Host (Get-Msg 'banner_done_uninstall')
 Write-Host (Get-Msg 'banner_done_doctor')
 Write-Host "=========================================="
+} finally {
+    Exit-WriteLock
+}

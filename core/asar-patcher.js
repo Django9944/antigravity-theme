@@ -9,7 +9,9 @@ if (require.main === module) {
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 
 const MANIFEST_PATH = path.resolve(__dirname, '..', 'manifest.json');
 const HOOK_BODY_PATH = path.resolve(__dirname, 'hook-body.js');
@@ -66,11 +68,19 @@ function buildHookBlock(manifest, hookBody) {
 }
 
 function buildHookPatterns(manifest) {
-    const startEsc = escapeRegExp(manifest.hookStartMarker);
-    const verEsc = escapeRegExp(manifest.hookVersion);
+    const startRaw = String(manifest.hookStartMarker || '');
+    const verRaw = String(manifest.hookVersion || '');
     const endEsc = escapeRegExp(manifest.hookEndMarker);
     const legacyEsc = escapeRegExp(manifest.legacyMarker);
-    const startAnyVer = verEsc && startEsc.includes(verEsc) ? startEsc.replace(verEsc, 'v\\d+') : startEsc;
+    const placeholder = '__AGT_HOOK_VER_PLACEHOLDER__';
+    let startAnyVer;
+    if (verRaw) {
+        const verAndProtoRe = new RegExp(`${escapeRegExp(verRaw)}(?:\\s*\\(proto=\\d+\\))?`);
+        const template = verAndProtoRe.test(startRaw) ? startRaw.replace(verAndProtoRe, placeholder) : startRaw;
+        startAnyVer = escapeRegExp(template).replace(placeholder, 'v\\d+(?:\\s*\\(proto=\\d+\\))?');
+    } else {
+        startAnyVer = escapeRegExp(startRaw);
+    }
     return {
         outdatedHookRe: new RegExp(startAnyVer),
         blockLeadingNewlineRe: new RegExp(`\\r?\\n${startAnyVer}[\\s\\S]*?${endEsc}`, 'g'),
@@ -562,6 +572,198 @@ function inspectHostFuses(targetAsar, parsed) {
     };
 }
 
+function formatSnapshotAge(measuredAt) {
+    const ts = Date.parse(String(measuredAt || ''));
+    if (!Number.isFinite(ts)) {
+        return { ageLabel: 'unknown', stale: false };
+    }
+    const ageMs = Math.max(0, Date.now() - ts);
+    const stale = ageMs > 24 * 3600 * 1000;
+    const secs = Math.floor(ageMs / 1000);
+    if (secs < 60) return { ageLabel: `${secs}s`, stale };
+    const mins = Math.floor(secs / 60);
+    if (mins < 60) return { ageLabel: `${mins}m`, stale };
+    const hours = Math.floor(mins / 60);
+    if (hours < 48) return { ageLabel: `${hours}h`, stale };
+    const days = Math.floor(hours / 24);
+    return { ageLabel: `${days}d`, stale };
+}
+
+function getCurrentUsername() {
+    try {
+        const info = os.userInfo();
+        if (info && info.username) return info.username;
+    } catch {}
+    return process.env.USER || process.env.USERNAME || 'unknown';
+}
+
+function resolvePosixOwner(uid) {
+    if (typeof uid !== 'number') return 'unknown';
+    try {
+        const curUid = typeof process.getuid === 'function' ? process.getuid() : -1;
+        if (uid === curUid) return getCurrentUsername();
+        if (fs.existsSync('/etc/passwd')) {
+            const passwd = fs.readFileSync('/etc/passwd', 'utf8');
+            for (const line of passwd.split(/\r?\n/)) {
+                if (!line || line.startsWith('#')) continue;
+                const parts = line.split(':');
+                if (parts.length >= 3 && Number(parts[2]) === uid && parts[0]) {
+                    return parts[0];
+                }
+            }
+        }
+    } catch {}
+    return String(uid);
+}
+
+function parseDoctorOptions(extraArgs) {
+    let json = false;
+    let userDataDir = null;
+    for (let i = 0; i < extraArgs.length; i++) {
+        const arg = extraArgs[i];
+        if (arg === '--json') {
+            json = true;
+        } else if (arg === '--user-data-dir') {
+            if (i + 1 >= extraArgs.length || !extraArgs[i + 1]) {
+                throw new Error('参数 --user-data-dir 缺少目录路径');
+            }
+            userDataDir = extraArgs[++i];
+        } else if (typeof arg === 'string' && arg.startsWith('--user-data-dir=')) {
+            userDataDir = arg.slice('--user-data-dir='.length);
+            if (!userDataDir) {
+                throw new Error('参数 --user-data-dir 缺少目录路径');
+            }
+        }
+    }
+    return { json, userDataDir };
+}
+
+function inspectDoctorUserData(userDataDir) {
+    const resolvedUserData = path.resolve(userDataDir);
+    const healthPath = path.join(resolvedUserData, 'custom-theme-health.json');
+    let runtimeHealth = {
+        present: false,
+        registryLabel: 'n/a',
+        staticMatchedLabel: 'n/a',
+        staticMissingLabel: '-',
+        mode: 'unknown',
+        stale: false,
+        snapshotAge: 'n/a'
+    };
+    try {
+        if (fs.existsSync(healthPath)) {
+            const h = JSON.parse(fs.readFileSync(healthPath, 'utf8'));
+            if (
+                h &&
+                typeof h === 'object' &&
+                typeof h.total === 'number' &&
+                typeof h.staticTotal === 'number' &&
+                typeof h.staticMatched === 'number' &&
+                typeof h.mode === 'string'
+            ) {
+                const regVer = typeof h.registryVersion === 'number' ? h.registryVersion : 1;
+                const onDemandCount = Math.max(0, h.total - h.staticTotal);
+                const pct = h.staticTotal > 0 ? Math.round((h.staticMatched / h.staticTotal) * 100) : 0;
+                const missingList = Array.isArray(h.staticMissing) ? h.staticMissing : [];
+                const { ageLabel, stale } = formatSnapshotAge(h.measuredAt);
+                runtimeHealth = {
+                    present: true,
+                    registryLabel: `v${regVer} (${h.total} selectors: ${h.staticTotal} static, ${onDemandCount} on-demand)`,
+                    staticMatchedLabel: `${h.staticMatched}/${h.staticTotal} (${pct}%)`,
+                    staticMissingLabel: missingList.length > 0 ? missingList.join(', ') : '-',
+                    mode: h.mode,
+                    stale,
+                    snapshotAge: ageLabel
+                };
+            }
+        }
+    } catch {}
+
+    const themeDir = path.join(resolvedUserData, 'custom-theme');
+    const expectedUser = getCurrentUsername();
+    let dirExists = false;
+    let themeDirModeLabel = 'missing (expected 0700)';
+    let themeDirAclLabel = 'missing (expected current-user only)';
+    let themeDirOwnerLabel = `missing (expected ${expectedUser})`;
+
+    try {
+        const st = fs.lstatSync(themeDir);
+        dirExists = st.isDirectory();
+        if (process.platform === 'win32') {
+            let aclSummary = 'unavailable';
+            let owner = expectedUser;
+            try {
+                const out = execFileSync('icacls', [themeDir], { encoding: 'utf8', windowsHide: true });
+                const lines = out
+                    .split(/\r?\n/)
+                    .map((l) => l.trim())
+                    .filter(Boolean);
+                const userLine = lines.find((l) => l.toLowerCase().includes(expectedUser.toLowerCase())) || lines[0] || '';
+                const grantMatch = userLine.match(/(\([^)]+\)(?:\([^)]+\))*)/);
+                aclSummary = grantMatch ? `${expectedUser}:${grantMatch[0]}` : userLine;
+            } catch {}
+            themeDirAclLabel = `${aclSummary} (expected current-user only)`;
+            themeDirOwnerLabel = `${owner} (expected ${expectedUser})`;
+        } else {
+            const octalMode = `0${(st.mode & 0o777).toString(8).padStart(3, '0')}`;
+            const ownerName = resolvePosixOwner(st.uid);
+            themeDirModeLabel = `${octalMode} (expected 0700)`;
+            themeDirOwnerLabel = `${ownerName} (expected ${expectedUser})`;
+        }
+    } catch {}
+
+    let payloadShaPrefix = 'none';
+    let integrityStatus = 'missing';
+    try {
+        const jsPath = path.join(themeDir, 'current.js');
+        const cssPath = path.join(themeDir, 'current.css');
+        const integPath = path.join(themeDir, 'integrity.json');
+        const jsHash = fs.existsSync(jsPath) ? streamSha256Hex(jsPath) : null;
+        const cssHash = fs.existsSync(cssPath) ? streamSha256Hex(cssPath) : null;
+        if (jsHash) payloadShaPrefix = jsHash.slice(0, 12);
+        else if (cssHash) payloadShaPrefix = cssHash.slice(0, 12);
+        if (fs.existsSync(integPath)) {
+            const integ = JSON.parse(fs.readFileSync(integPath, 'utf8'));
+            const files = integ && typeof integ === 'object' && integ.files && typeof integ.files === 'object' ? integ.files : null;
+            if (files) {
+                const checks = [
+                    ['current.js', jsHash],
+                    ['current.css', cssHash]
+                ];
+                let allOk = Boolean(jsHash || cssHash);
+                for (const [fname, actual] of checks) {
+                    const rawExp = typeof files[fname] === 'string' ? files[fname] : '';
+                    const expHex = rawExp.replace(/^sha256:/i, '').toLowerCase();
+                    if (!actual && !rawExp) continue;
+                    if (!actual || !/^[0-9a-f]{64}$/.test(expHex) || actual.toLowerCase() !== expHex) {
+                        allOk = false;
+                        break;
+                    }
+                }
+                integrityStatus = allOk ? 'match' : 'mismatch';
+            }
+        }
+    } catch {}
+
+    const payloadShaLabel = `${payloadShaPrefix === 'none' ? 'none' : `${payloadShaPrefix}...`} (integrity.json: ${integrityStatus})`;
+
+    return {
+        userDataDir: resolvedUserData,
+        themeDir,
+        themeDirExists: dirExists,
+        runtimeHealth,
+        injectionSurface: {
+            platform: process.platform,
+            themeDirModeLabel,
+            themeDirAclLabel,
+            themeDirOwnerLabel,
+            payloadShaPrefix,
+            integrityStatus,
+            payloadShaLabel
+        }
+    };
+}
+
 function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIFEST_PATH, hookBodyPath = HOOK_BODY_PATH) {
     try {
         const [action, targetAsar, outputAsar] = argv;
@@ -628,9 +830,11 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
         }
 
         if (action === 'doctor') {
+            const docOpts = parseDoctorOptions(argv.slice(2));
             const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
             const boundsOk = verifyAllBounds(parsed, parsed.tree);
             const fuses = inspectHostFuses(targetAsar, parsed);
+            const userDataInfo = docOpts.userDataDir ? inspectDoctorUserData(docOpts.userDataDir) : null;
             const report = {
                 manifestVersion: cfg.manifest.version,
                 repo: cfg.manifest.repo,
@@ -651,7 +855,11 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
                 boundsOk,
                 fuses
             };
-            if (outputAsar === '--json') {
+            if (userDataInfo) {
+                report.runtimeHealth = userDataInfo.runtimeHealth;
+                report.injectionSurface = userDataInfo.injectionSurface;
+            }
+            if (docOpts.json) {
                 io.log(JSON.stringify(report, null, 2));
             } else {
                 const runAsNodeLabel =
@@ -675,6 +883,25 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
                 io.log(`Fuse RunAsNode : ${runAsNodeLabel}`);
                 io.log(`Fuse Integrity : ${fuseLabel}`);
                 io.log(`Plist Hash     : ${plistLabel}`);
+                if (userDataInfo) {
+                    const rh = userDataInfo.runtimeHealth;
+                    const sf = userDataInfo.injectionSurface;
+                    const modeDisplay = rh.stale ? `${rh.mode} (stale)` : rh.mode;
+                    io.log('--- Runtime Health ---');
+                    io.log(`Registry       : ${rh.registryLabel}`);
+                    io.log(`Static Matched : ${rh.staticMatchedLabel}`);
+                    io.log(`Static Missing : ${rh.staticMissingLabel}`);
+                    io.log(`Mode           : ${modeDisplay}`);
+                    io.log(`Snapshot Age   : ${rh.snapshotAge}`);
+                    io.log('--- Injection Surface ---');
+                    if (process.platform === 'win32') {
+                        io.log(`Theme Dir ACL  : ${sf.themeDirAclLabel}`);
+                    } else {
+                        io.log(`Theme Dir Mode : ${sf.themeDirModeLabel}`);
+                    }
+                    io.log(`Theme Dir Owner: ${sf.themeDirOwnerLabel}`);
+                    io.log(`Payload SHA256 : ${sf.payloadShaLabel}`);
+                }
                 io.log('--------------------------------');
             }
             const fuseSafe = fuses.asarIntegrityValidationEnabled !== true;
