@@ -3744,8 +3744,125 @@ try {
                 );
                 assert.equal(fs.readFileSync(path.join(untouchedTheme, 'current.css'), 'utf8'), 'keep-me');
             }
+            // 8) AC-05.9 (T-05-00a): Transitional allowlist permits 0.3.5/0.4.0 -> 0.5.0 self-update end-to-end
+            {
+                const transitionalEntries = (plat) => [
+                    {
+                        name: 'manifest.json',
+                        data: JSON.stringify({
+                            version: 'v0.5.0',
+                            hookVersion: 'v4',
+                            payloadDir: 'dist/runtime',
+                            payloads: ['current.css', 'current.js']
+                        })
+                    },
+                    { name: 'engine-files.json', data: '{"schema":1}\n' },
+                    { name: 'dist/runtime/current.css', data: '/* v0.5.0 css */' },
+                    { name: 'dist/runtime/current.js', data: '/* v0.5.0 js */' },
+                    ...(plat === 'macos'
+                        ? [
+                              { name: 'install.sh', data: '#!/usr/bin/env bash\n' },
+                              { name: 'lib/paths.sh', data: '#!/usr/bin/env bash\n' },
+                              { name: 'i18n/en.sh', data: '#!/usr/bin/env bash\n' },
+                              { name: 'i18n/zh.sh', data: '#!/usr/bin/env bash\n' }
+                          ]
+                        : [
+                              { name: 'install.ps1', data: 'Write-Output "ok"\n' },
+                              { name: 'lib/paths.ps1', data: '$ErrorActionPreference = "Stop"\n' },
+                              { name: 'i18n/en.ps1', data: '$MsgOk = "ok"\n' },
+                              { name: 'i18n/zh.ps1', data: '$MsgOk = "正常"\n' }
+                          ])
+                ];
+
+                for (const plat of ['macos', 'windows']) {
+                    const wd = path.join(tmpDir, `upd-transitional-${plat}`);
+                    fs.mkdirSync(wd, { recursive: true });
+                    const routes = makeSignedReleaseRoutes({
+                        tag: 'v0.5.0',
+                        zipName: `antigravity-theme-v0.5.0-${plat}.zip`,
+                        zipBuf: buildStoreZip(transitionalEntries(plat)),
+                        signingKey: kpPrimary
+                    });
+                    const dl = await updater.downloadRelease({
+                        workDir: wd,
+                        manifest: localManifest,
+                        platform: plat,
+                        requestFn: makeMockRequest(routes)
+                    });
+                    assert.equal(dl.newVersion, 'v0.5.0');
+                    assert.equal(dl.signatureVerified, true);
+
+                    const repoDst = path.join(tmpDir, `upd-trans-repo-${plat}`);
+                    const themeDst = path.join(tmpDir, `upd-trans-theme-${plat}`);
+                    updater.applyUpdate(dl.stagingDir, repoDst, [themeDst], { platform: plat });
+                    assert.equal(fs.readFileSync(path.join(repoDst, 'engine-files.json'), 'utf8'), '{"schema":1}\n');
+                    const ext = plat === 'macos' ? 'sh' : 'ps1';
+                    assert.ok(fs.existsSync(path.join(repoDst, 'lib', `paths.${ext}`)));
+                    assert.ok(fs.existsSync(path.join(repoDst, 'i18n', `en.${ext}`)));
+                    assert.ok(fs.existsSync(path.join(repoDst, 'i18n', `zh.${ext}`)));
+
+                    const copyDst = path.join(tmpDir, `upd-trans-copy-${plat}`);
+                    const platformConst = plat === 'macos' ? updater.MACOS_DESKTOP_FILES : updater.WINDOWS_DESKTOP_FILES;
+                    updater.copyDirContents(dl.stagingDir, copyDst, platformConst);
+                    assert.ok(fs.existsSync(path.join(copyDst, 'engine-files.json')));
+                    assert.ok(fs.existsSync(path.join(copyDst, 'lib', `paths.${ext}`)));
+                    assert.ok(fs.existsSync(path.join(copyDst, 'i18n', `zh.${ext}`)));
+                    if (plat === 'macos' && process.platform !== 'win32') {
+                        assert.notEqual(fs.statSync(path.join(repoDst, 'lib', 'paths.sh')).mode & 0o111, 0);
+                    }
+
+                    // Cross-platform or nested paths must still be rejected by all three checkpoints
+                    const badRel = plat === 'macos' ? 'lib/win-only.ps1' : 'lib/mac-only.sh';
+                    const badFile = path.join(dl.stagingDir, ...badRel.split('/'));
+                    fs.writeFileSync(badFile, 'bad', 'utf8');
+                    assert.throws(
+                        () => updater.assertStagingAllowlist(dl.stagingDir, plat),
+                        (err) => err && err.exitCode === 4
+                    );
+                    assert.throws(
+                        () =>
+                            updater.applyUpdate(dl.stagingDir, path.join(tmpDir, `upd-trans-bad-repo-${plat}`), [], {
+                                platform: plat
+                            }),
+                        (err) => err && err.exitCode === 4
+                    );
+                    assert.throws(
+                        () => updater.copyDirContents(dl.stagingDir, path.join(tmpDir, `upd-trans-bad-copy-${plat}`), platformConst),
+                        (err) => err && err.exitCode === 4
+                    );
+                }
+            }
         }
     );
+
+    test('core/updater.js isAllowedUpdateFile enforces single-level transitional paths and rejects escapes (AC-05.9)', () => {
+        const updater = require(UPDATER);
+        assert.equal(updater.isAllowedUpdateFile('engine-files.json', 'macos'), true);
+        assert.equal(updater.isAllowedUpdateFile('engine-files.json', 'windows'), true);
+        assert.equal(updater.isAllowedUpdateFile('lib/autoheal-helper.sh', 'macos'), true);
+        assert.equal(updater.isAllowedUpdateFile('i18n/zh.sh', 'macos'), true);
+        assert.equal(updater.isAllowedUpdateFile('lib/paths.ps1', 'windows'), true);
+        assert.equal(updater.isAllowedUpdateFile('i18n/en.ps1', 'windows'), true);
+
+        for (const bad of [
+            ['lib/paths.ps1', 'macos'],
+            ['lib/paths.sh', 'windows'],
+            ['i18n/en.ps1', 'macos'],
+            ['i18n/zh.sh', 'windows'],
+            ['lib/nested/paths.sh', 'macos'],
+            ['i18n/sub/en.ps1', 'windows'],
+            ['lib/../install.sh', 'macos'],
+            ['../engine-files.json', 'macos'],
+            ['lib/.hidden.sh', 'macos'],
+            ['lib/UPPER.sh', 'macos'],
+            ['lib/paths.txt', 'macos'],
+            ['evil/paths.sh', 'macos'],
+            ['', 'macos'],
+            ['lib/paths.sh', 'linux']
+        ]) {
+            assert.equal(updater.isAllowedUpdateFile(bad[0], bad[1]), false, `expected reject for ${bad[0]} on ${bad[1]}`);
+        }
+    });
 
     test('core/updater.js applyUpdate commits manifest.json last and rolls back all modified files on mid-flight failure (UPD-03)', () => {
         const updater = require(UPDATER);

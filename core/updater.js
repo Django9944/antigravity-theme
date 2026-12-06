@@ -59,6 +59,11 @@ const WINDOWS_DESKTOP_FILES = Object.freeze([
 ]);
 const ALLOWED_PAYLOAD_DIR = 'dist/runtime';
 const ALLOWED_PAYLOAD_FILES = Object.freeze(['current.css', 'current.js']);
+const MACOS_DESKTOP_FILE_SET = new Set(MACOS_DESKTOP_FILES);
+const WINDOWS_DESKTOP_FILE_SET = new Set(WINDOWS_DESKTOP_FILES);
+const TRANSITIONAL_SHARED_FILES = new Set(['engine-files.json']);
+const MACOS_MODULE_PREFIX_RE = /^(?:lib|i18n)\/[a-z0-9-]+\.sh$/;
+const WINDOWS_MODULE_PREFIX_RE = /^(?:lib|i18n)\/[a-z0-9-]+\.ps1$/;
 
 class VerificationError extends Error {
     constructor(message) {
@@ -120,6 +125,35 @@ function getPlatformAllowlist(platformHint, { allowDefaultOnLinux = false } = {}
     if (plat === 'macos') return MACOS_DESKTOP_FILES;
     if (plat === 'windows') return WINDOWS_DESKTOP_FILES;
     throw new VerificationError(`不支持的更新目标平台: ${String(platformHint || process.platform)}`);
+}
+
+/**
+ * Check whether a staged relative POSIX file path is permitted for a target desktop platform.
+ * Combines exact legacy allowlists with controlled single-level transitional paths (`engine-files.json`, `lib/*`, `i18n/*`).
+ * @param {string} relPosix
+ * @param {string} [platformHint]
+ * @param {{ allowDefaultOnLinux?: boolean }} [options]
+ * @returns {boolean}
+ */
+function isAllowedUpdateFile(relPosix, platformHint, { allowDefaultOnLinux = false } = {}) {
+    if (typeof relPosix !== 'string' || relPosix.length === 0) return false;
+    if (relPosix.includes('\0') || relPosix.includes('\\') || relPosix.startsWith('/') || relPosix.endsWith('/')) {
+        return false;
+    }
+    const segments = relPosix.split('/');
+    if (segments.some((seg) => !seg || seg === '.' || seg === '..')) {
+        return false;
+    }
+    const plat = normalizePlatform(platformHint, { allowDefaultOnLinux });
+    if (!plat) return false;
+    if (TRANSITIONAL_SHARED_FILES.has(relPosix)) return true;
+    if (plat === 'macos') {
+        return MACOS_DESKTOP_FILE_SET.has(relPosix) || MACOS_MODULE_PREFIX_RE.test(relPosix);
+    }
+    if (plat === 'windows') {
+        return WINDOWS_DESKTOP_FILE_SET.has(relPosix) || WINDOWS_MODULE_PREFIX_RE.test(relPosix);
+    }
+    return false;
 }
 
 function assertSafeStagingTree(rootDir) {
@@ -627,10 +661,10 @@ function listRelativeFiles(rootDir) {
 
 function assertStagingAllowlist(stagingDir, platformHint, { allowDefaultOnLinux = false } = {}) {
     assertSafeStagingTree(stagingDir);
-    const allowlist = new Set(getPlatformAllowlist(platformHint, { allowDefaultOnLinux }));
+    getPlatformAllowlist(platformHint, { allowDefaultOnLinux });
     const relFiles = listRelativeFiles(stagingDir);
     for (const rel of relFiles) {
-        if (!allowlist.has(rel)) {
+        if (!isAllowedUpdateFile(rel, platformHint, { allowDefaultOnLinux })) {
             throw new VerificationError(`更新包包含平台白名单之外的文件: ${rel}`);
         }
     }
@@ -639,7 +673,20 @@ function assertStagingAllowlist(stagingDir, platformHint, { allowDefaultOnLinux 
 
 function copyDirContents(srcDir, dstDir, allowlist = null) {
     assertSafeStagingTree(srcDir);
-    const allowSet = allowlist ? new Set(allowlist) : null;
+    let predicate = null;
+    if (typeof allowlist === 'function') {
+        predicate = allowlist;
+    } else if (typeof allowlist === 'string') {
+        getPlatformAllowlist(allowlist);
+        predicate = (relPosix) => isAllowedUpdateFile(relPosix, allowlist);
+    } else if (allowlist === MACOS_DESKTOP_FILES) {
+        predicate = (relPosix) => isAllowedUpdateFile(relPosix, 'macos');
+    } else if (allowlist === WINDOWS_DESKTOP_FILES) {
+        predicate = (relPosix) => isAllowedUpdateFile(relPosix, 'windows');
+    } else if (allowlist) {
+        const allowSet = new Set(allowlist);
+        predicate = (relPosix) => allowSet.has(relPosix);
+    }
     function walk(curSrc, curDst) {
         fs.mkdirSync(curDst, { recursive: true });
         for (const entry of fs.readdirSync(curSrc, { withFileTypes: true })) {
@@ -649,7 +696,7 @@ function copyDirContents(srcDir, dstDir, allowlist = null) {
                 walk(srcPath, dstPath);
             } else if (entry.isFile()) {
                 const relPosix = path.relative(srcDir, srcPath).split(path.sep).join('/');
-                if (allowSet && !allowSet.has(relPosix)) {
+                if (predicate && !predicate(relPosix)) {
                     throw new VerificationError(`拒绝复制平台白名单之外的文件: ${relPosix}`);
                 }
                 const isUnixExec = entry.name.endsWith('.sh') || entry.name.endsWith('.command');
@@ -812,7 +859,7 @@ function renameWithRetrySync(fromPath, toPath) {
  */
 function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform, onBeforeCommitFile } = {}) {
     assertSafeStagingTree(stagingDir);
-    const allowlist = getPlatformAllowlist(platform, { allowDefaultOnLinux: true });
+    getPlatformAllowlist(platform, { allowDefaultOnLinux: true });
     assertStagingAllowlist(stagingDir, platform, { allowDefaultOnLinux: true });
 
     const stagedManifestPath = path.join(stagingDir, 'manifest.json');
@@ -833,11 +880,10 @@ function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform, onBeforeCo
         }
     }
 
-    const allowSet = new Set(allowlist);
     const relFiles = listRelativeFiles(stagingDir).sort();
     const ops = [];
     for (const rel of relFiles) {
-        if (!allowSet.has(rel)) {
+        if (!isAllowedUpdateFile(rel, platform, { allowDefaultOnLinux: true })) {
             throw new VerificationError(`拒绝复制平台白名单之外的文件: ${rel}`);
         }
         if (rel === 'manifest.json') continue;
@@ -1123,6 +1169,7 @@ if (require.main === module) {
         assertSafeZipArchive,
         assertSafeStagingTree,
         validateUpdateManifest,
+        isAllowedUpdateFile,
         assertStagingAllowlist,
         httpGetBuffer,
         atomicCopyFile,
