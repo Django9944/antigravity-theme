@@ -1762,3 +1762,29 @@ describe('Biome Suppression Count & New-File Gate (OPT-06)', () => {
     expect(newFileRes.errors.some((e) => e.includes('Newly added file'))).toBe(true);
   });
 });
+
+describe('Dual-Line Test Summary Formatter (OPT-07 / TS-23)', () => {
+  it('parses Vitest & ASAR counts and formats two separate summary lines', async () => {
+    const mod = (await import(pathToFileURL(resolve(ROOT_DIR, 'scripts/test-summary.mjs')).href)) as {
+      parseVitestCount: (out: string) => number;
+      parseAsarCount: (out: string) => number;
+      formatTestSummary: (counts: { vitestTests: number; asarChecks: number }) => string;
+    };
+
+    const sampleVitest = [' Test Files  5 passed (5)', '      Tests  465 passed (465)', '   Duration  1.52s'].join(
+      '\n',
+    );
+    const sampleAsar = ['[PASS] check 1', 'All 53 tests passed!', '[PASS] neg 1', 'All 3 negative tests passed!'].join(
+      '\n',
+    );
+
+    const vitestTests = mod.parseVitestCount(sampleVitest);
+    const asarChecks = mod.parseAsarCount(sampleAsar);
+    expect(vitestTests).toBe(465);
+    expect(asarChecks).toBe(56);
+
+    const rendered = mod.formatTestSummary({ vitestTests, asarChecks });
+    expect(rendered).toBe('vitest: 465 tests\nasar-script: 56 checks');
+    expect(rendered.split('\n')).toHaveLength(2);
+  });
+});
