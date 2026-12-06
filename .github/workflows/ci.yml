@@ -234,6 +234,7 @@ jobs:
         run: |
           node tests/test-asar-patcher.mjs
           node tests/asar/negative.test.mjs
+          node tests/asar/parity.test.mjs
 
       - name: Run ASAR & Installer Sandbox Tests (PowerShell 7)
         if: runner.os == 'Windows'

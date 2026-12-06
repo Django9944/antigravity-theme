@@ -4743,7 +4743,7 @@ try {
         const stockHash = sha256(stockBuf);
         const work = fs.mkdtempSync(path.join(tmpDir, 'ts16-'));
 
-        for (const markerVer of ['v3', 'v4 (proto=4)', 'v5 (proto=5)']) {
+        for (const markerVer of ['v2', 'v3', 'v4 (proto=3)', 'v4 (proto=4)']) {
             const oldCode = stockCode.replace(
                 'void loadHubWindowUrl(win, url, { skipBootstrapMint });',
                 `void loadHubWindowUrl(win, url, { skipBootstrapMint });\n/* === Antigravity Custom Theme Hook ${markerVer} === */\nconsole.log("${markerVer}");\n/* === End Antigravity Custom Theme Hook === */`
@@ -4762,6 +4762,17 @@ try {
             assert.equal(runPatcher(['strip', upAsar, strAsar]).status, 0);
             assert.equal(sha256(fs.readFileSync(strAsar)), stockHash, `stripping upgraded ${markerVer} must restore exact stock bytes`);
         }
+        // Future v5 (proto=5) matches wildcard strip pattern but rejects CLI writes under SUPPORTED_PROTOCOL=4 (OPT-04)
+        const patcher = require(PATCHER);
+        const cfg = patcher.getEngineConfig(MANIFEST_PATH);
+        const v5Code = stockCode.replace(
+            'void loadHubWindowUrl(win, url, { skipBootstrapMint });',
+            `void loadHubWindowUrl(win, url, { skipBootstrapMint });\n/* === Antigravity Custom Theme Hook v5 (proto=5) === */\nconsole.log("v5");\n/* === End Antigravity Custom Theme Hook === */`
+        );
+        assert.equal(patcher.stripHooksFromText(v5Code, cfg), stockCode);
+        const v5Asar = path.join(work, 'v5_proto5.asar');
+        fs.writeFileSync(v5Asar, createSyntheticAsar(v5Code));
+        assert.equal(runPatcher(['inject', v5Asar, `${v5Asar}.up.asar`]).status, 5);
 
         if (python3Available()) {
             const v3Asar = path.join(work, 'v3.asar');
@@ -5436,6 +5447,108 @@ try {
         assert.ok(!outline.includes('User Secret Text'));
         assert.ok(!outline.includes('data-secret'));
     });
+
+    test('TS-16 (OPT-04): SUPPORTED_PROTOCOL & detectHookProtocol reject proto>4 writes (exit 5) and keep reads open', () => {
+        const patcher = require(PATCHER);
+        assert.equal(patcher.SUPPORTED_PROTOCOL, 4);
+        assert.equal(patcher.detectHookProtocol('clean js'), null);
+        assert.equal(patcher.detectHookProtocol('/* === Antigravity Custom Theme Hook v3 === */'), 3);
+        assert.equal(patcher.detectHookProtocol('/* === Antigravity Custom Theme Hook v4 (proto=4) === */'), 4);
+        assert.equal(patcher.detectHookProtocol('/* === Antigravity Custom Theme Hook v9 (proto=99) === */'), 99);
+
+        const work = fs.mkdtempSync(path.join(tmpDir, 'ts16-proto-'));
+        const protoAsar = path.join(work, 'proto99.asar');
+        const outAsar = path.join(work, 'out.asar');
+        const cfg = patcher.getEngineConfig(MANIFEST_PATH);
+        fs.writeFileSync(
+            protoAsar,
+            createSyntheticAsar(
+                `void loadHubWindowUrl(win, url, { skipBootstrapMint });\n/* === Antigravity Custom Theme Hook v99 (proto=99) === */\n// future\n${cfg.hookEndMarker}\n`
+            )
+        );
+        for (const wAct of ['inject', 'strip']) {
+            const res = runPatcher([wAct, protoAsar, outAsar]);
+            assert.equal(res.status, 5, `${wAct} must fail with exit 5 on proto mismatch`);
+            assert.match(res.stderr, /PROTOCOL_MISMATCH expected=4 actual=99 resolution=run-install-from-newer-release/);
+            assert.ok(!fs.existsSync(outAsar));
+        }
+        const docRes = runPatcher(['doctor', protoAsar, '--json']);
+        assert.equal(docRes.status, 0);
+        assert.match(docRes.stderr, /PROTOCOL_MISMATCH expected=4 actual=99 resolution=run-install-from-newer-release/);
+        assert.ok(!docRes.stdout.trim().includes('\n'), 'doctor --json must emit compact JSON');
+    });
+
+    if (process.platform !== 'win32') {
+        test('TS-18 (Unix): install.sh propagates engine exit code 5 untouched on protocol mismatch', () => {
+            const patcher = require(PATCHER);
+            const work = fs.mkdtempSync(path.join(tmpDir, 'ts18-unix-'));
+            const fakeApp = path.join(work, 'Antigravity.app');
+            const fakeRes = path.join(fakeApp, 'Contents', 'Resources');
+            const fakeUserData = path.join(work, 'UserData');
+            const backupDir = path.join(work, 'Backups');
+            const cfg = patcher.getEngineConfig(MANIFEST_PATH);
+            fs.mkdirSync(fakeRes, { recursive: true });
+            fs.mkdirSync(fakeUserData, { recursive: true });
+            fs.mkdirSync(backupDir, { recursive: true });
+            const protoAsar = path.join(fakeRes, 'app.asar');
+            fs.writeFileSync(
+                protoAsar,
+                createSyntheticAsar(
+                    `void loadHubWindowUrl(win, url, { skipBootstrapMint });\n/* === Antigravity Custom Theme Hook v99 (proto=99) === */\n// future\n${cfg.hookEndMarker}\n`
+                )
+            );
+            const protoSha = sha256(fs.readFileSync(protoAsar));
+            const res = spawnSync('bash', [path.join(ROOT, 'install.sh'), '--app-path', fakeApp, '--non-interactive', '--install'], {
+                encoding: 'utf8',
+                env: {
+                    ...process.env,
+                    AG_USER_DATA_DIR: fakeUserData,
+                    AG_BACKUP_DIR: backupDir
+                }
+            });
+            assert.equal(res.status, 5, `install.sh must propagate exit 5, got ${res.status}:\n${res.stdout}\n${res.stderr}`);
+            assert.equal(sha256(fs.readFileSync(protoAsar)), protoSha, 'app.asar must remain untouched on exit 5');
+        });
+    } else {
+        test('TS-18 (Windows): install.ps1 propagates engine exit code 5 untouched on protocol mismatch', () => {
+            const patcher = require(PATCHER);
+            const work = fs.mkdtempSync(path.join(tmpDir, 'ts18-win-'));
+            const fakeApp = path.join(work, 'Antigravity');
+            const fakeRes = path.join(fakeApp, 'resources');
+            const fakeUserData = path.join(work, 'WinUserData');
+            const cfg = patcher.getEngineConfig(MANIFEST_PATH);
+            fs.mkdirSync(fakeRes, { recursive: true });
+            fs.mkdirSync(fakeUserData, { recursive: true });
+            const protoAsar = path.join(fakeRes, 'app.asar');
+            fs.writeFileSync(
+                protoAsar,
+                createSyntheticAsar(
+                    `void loadHubWindowUrl(win, url, { skipBootstrapMint });\n/* === Antigravity Custom Theme Hook v99 (proto=99) === */\n// future\n${cfg.hookEndMarker}\n`
+                )
+            );
+            const protoSha = sha256(fs.readFileSync(protoAsar));
+            const psExe = resolveWindowsPowerShellExe();
+            const res = spawnSync(
+                psExe,
+                [
+                    '-NoProfile',
+                    '-ExecutionPolicy',
+                    'Bypass',
+                    '-File',
+                    path.join(ROOT, 'install.ps1'),
+                    '-AppPath',
+                    fakeApp,
+                    '-NonInteractive'
+                ],
+                {
+                    encoding: 'utf8',
+                    env: { ...process.env, AG_USER_DATA_DIR: fakeUserData, AG_AUTOHEAL_RETRY_DELAY: '0' }
+                }
+            );
+            assert.equal(res.status, 5, `install.ps1 must propagate exit 5, got ${res.status}:\n${res.stdout}\n${res.stderr}`);
+            assert.equal(sha256(fs.readFileSync(protoAsar)), protoSha, 'app.asar must remain untouched on exit 5');
+        });
+    }
 } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
 }

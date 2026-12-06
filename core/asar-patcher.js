@@ -15,6 +15,7 @@ const { execFileSync } = require('child_process');
 
 const MANIFEST_PATH = path.resolve(__dirname, '..', 'manifest.json');
 const HOOK_BODY_PATH = path.resolve(__dirname, 'hook-body.js');
+const SUPPORTED_PROTOCOL = 4;
 const FUSE_SENTINEL_BUF = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii');
 const ASAR_ERROR_CODES = Object.freeze({
     HEADER_LENGTH_INVALID: 'HEADER_LENGTH_INVALID',
@@ -36,6 +37,31 @@ class AsarError extends Error {
 
 function escapeRegExp(text) {
     return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Extracts the highest embedded hook protocol version from utils content.
+ * Legacy v3 hooks without an explicit `(proto=N)` marker are treated as `3`.
+ * @param {string} text
+ * @param {{ legacyMarker?: string } | null} [cfg]
+ * @returns {number | null}
+ */
+function detectHookProtocol(text, cfg = null) {
+    if (!text) return null;
+    const re = /Antigravity Custom Theme Hook v(\d+)(?:\s*\(proto=(\d+)\))?/g;
+    let maxProto = null;
+    for (const m of String(text).matchAll(re)) {
+        const rawProto = m[2] || m[1];
+        const proto = rawProto ? Number.parseInt(rawProto, 10) : Number.NaN;
+        if (!Number.isNaN(proto) && (maxProto === null || proto > maxProto)) {
+            maxProto = proto;
+        }
+    }
+    if (maxProto !== null) return maxProto;
+    if (cfg && cfg.legacyMarker && String(text).includes(cfg.legacyMarker)) {
+        return 1;
+    }
+    return null;
 }
 
 function loadManifest(manifestPath = MANIFEST_PATH) {
@@ -869,6 +895,13 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
         }
 
         const parsed = parseAsar(targetAsar, cfg);
+        const detectedProto = detectHookProtocol(parsed.content, cfg);
+        const protocolMismatch = detectedProto !== null && detectedProto > SUPPORTED_PROTOCOL;
+        const mismatchLine = `PROTOCOL_MISMATCH expected=${SUPPORTED_PROTOCOL} actual=${detectedProto} resolution=run-install-from-newer-release`;
+        if (protocolMismatch && (action === 'inject' || action === 'strip')) {
+            io.error(mismatchLine);
+            return 5;
+        }
         const hasCurrentHook = parsed.content.includes(cfg.hookStartMarker) && parsed.content.includes(cfg.hookEndMarker);
         const hasOutdatedHook = !hasCurrentHook && cfg.outdatedHookRe.test(parsed.content);
         const hasLegacyHook = parsed.content.includes(cfg.legacyMarker);
@@ -883,6 +916,7 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
                 : 'CLEAN';
 
         if (action === 'inspect') {
+            if (protocolMismatch) io.error(mismatchLine);
             if (outputAsar === '--json') {
                 // Exit 0 whenever the archive parses; callers decide from the hook markers, not the anchor.
                 io.log(JSON.stringify({ status, hasCurrentHook, hasOutdatedHook, hasLegacyHook, hasAnchor }));
@@ -903,6 +937,7 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
         }
 
         if (action === 'doctor') {
+            if (protocolMismatch) io.error(mismatchLine);
             const docOpts = parseDoctorOptions(argv.slice(2));
             const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
             const boundsOk = verifyAllBounds(parsed, parsed.tree);
@@ -933,7 +968,7 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
                 report.injectionSurface = userDataInfo.injectionSurface;
             }
             if (docOpts.json) {
-                io.log(JSON.stringify(report, null, 2));
+                io.log(JSON.stringify(report));
             } else {
                 const runAsNodeLabel =
                     fuses.runAsNodeEnabled === true ? 'Enabled' : fuses.runAsNodeEnabled === false ? 'Disabled' : 'Unavailable';
@@ -982,6 +1017,7 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
         }
 
         if (action === 'verify-patched') {
+            if (protocolMismatch) io.error(mismatchLine);
             const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
             const boundsOk = verifyAllBounds(parsed, parsed.tree);
             const hasCandidates =
@@ -999,6 +1035,7 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
         }
 
         if (action === 'verify-clean') {
+            if (protocolMismatch) io.error(mismatchLine);
             const integrityOk = verifyNodeIntegrity(parsed, parsed.utilsNode);
             const boundsOk = verifyAllBounds(parsed, parsed.tree);
             if (!hasCurrentHook && !hasOutdatedHook && !hasLegacyHook && hasAnchor && integrityOk && boundsOk) {
@@ -1072,8 +1109,10 @@ if (require.main === module) {
 module.exports = {
     MANIFEST_PATH,
     HOOK_BODY_PATH,
+    SUPPORTED_PROTOCOL,
     ASAR_ERROR_CODES,
     AsarError,
+    detectHookProtocol,
     loadManifest,
     loadHookBody,
     buildHookBlock,

@@ -132,6 +132,25 @@ Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$en
 - **`ANCHOR_MISSING` (exit code `2`)**: A host Antigravity update changed the window bootstrap anchor. Run `--update` / `-Update` to pull an updated compatible theme release, or check [Releases](https://github.com/Django9944/antigravity-theme/releases).
 - **`Fuse Integrity: Enabled (BLOCKED)`**: Upstream enabled Electron ASAR integrity validation fuse; the installer refuses to patch to avoid crashing the host app. Uninstall/wait for an upstream-compatible strategy.
 - **Signature / checksum verification failed (exit code `4`)**: Do not apply partial/unverified downloads; re-download the matching platform ZIP, `SHA256SUMS.txt`, and `SHA256SUMS.txt.sig` from official [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and verify manually per [`SECURITY.md`](./SECURITY.md#release-signing-keys).
+- **ASAR hook protocol mismatch (`PROTOCOL_MISMATCH`, exit code `5`)**: The host `app.asar` contains a newer hook protocol (`proto > SUPPORTED_PROTOCOL`) than this installer supports. Upgrade/uninstall using a matching newer release; read-only `--doctor` / `inspect` continue reporting diagnostics fail-open.
+- **Payload integrity blocked (`block` policy, exit code `6`)**: `current.css` or `current.js` failed SHA-256 verification against `<themeDir>/integrity.json` under `--payload-policy=block` (`-PayloadPolicy block`); the installer aborted and rolled back payloads before touching `app.asar`.
+
+#### Python Fallback Engine (`core/asar_patcher.py`) Support Scope
+
+- **macOS (`install.sh`)**: Automatically uses Node.js when available (system `node` or Antigravity's embedded Electron binary via `ELECTRON_RUN_AS_NODE=1`) and falls back to `python3` running `core/asar_patcher.py` for offline ASAR operations (`inspect`, `inject`, `strip`, `verify-patched`, `verify-clean`, `doctor`). Online self-update and Ed25519 signature verification (`--update`) always require Node.js (`core/updater.js`).
+- **Windows (`install.ps1`)**: Uses Antigravity's embedded Node.js runtime or system `node`. `core/asar_patcher.py` is not bundled in the Windows release archive; cross-implementation parity checks skip cleanly when `python3` is not installed.
+
+#### Installer & ASAR Engine Exit Codes
+
+| Exit Code | Meaning | Typical Cause |
+| :---: | :--- | :--- |
+| `0` | Success | Operation (or read-only check) succeeded |
+| `1` | General failure | Invalid CLI argument, missing required file, or write-lock timeout (`30s`) |
+| `2` | Doctor check failed / Anchor missing | Host ASAR missing bootstrap anchor, Fuse integrity enabled, or invalid ASAR integrity bounds |
+| `3` | Permission failure | macOS TCC `EPERM`, read-only DMG (`EROFS`), or file/ACL lock (`EACCES`) |
+| `4` | Remote bundle verification failed | Ed25519 signature, `SHA256SUMS.txt`, or release allowlist validation error |
+| `5` | Protocol mismatch | Write action (`inject`/`strip`) encountered `proto > SUPPORTED_PROTOCOL` |
+| `6` | Local payload integrity failure | `block` policy detected tampered or missing payload against `integrity.json` before `app.asar` injection |
 
 ## Theme Families (7 Families × Dark / Light = 14 Variants + `Stock`)
 

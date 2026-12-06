@@ -132,6 +132,25 @@ Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$en
 - **宿主升级后提示 `ANCHOR_MISSING`（退出码 `2`）**：说明新版 Antigravity 修改了窗口启动锚点。请运行 `--update` / `-Update` 更新适配版本，或查看 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases)。
 - **诊断输出 `Fuse Integrity: Enabled (BLOCKED)`**：说明官方客户端已启用 Electron ASAR 完整性 Fuse；为防止修改后应用闪退，安装器会主动拒绝注入。
 - **签名或校验和验证失败（退出码 `4`）**：系统会安全中止且不覆盖本地文件。请从官方 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 重新下载对应 ZIP、`SHA256SUMS.txt` 与 `SHA256SUMS.txt.sig`，并参照 [`SECURITY.md`](./SECURITY.md#release-signing-keys) 手动核验。
+- **ASAR 协议版本不匹配（`PROTOCOL_MISMATCH`，退出码 `5`）**：当前 `app.asar` 内置 Hook 协议版本高于本安装器上限（`proto > SUPPORTED_PROTOCOL`），写操作（注入/剥离）已安全拒写并透传退出码 `5`，请使用新版发布包升级或卸载；只读 `--doctor` / `inspect` 仍可继续输出诊断信息。
+- **本地载荷完整性校验阻断（`block` 策略，退出码 `6`）**：在 `--payload-policy=block`（`-PayloadPolicy block`）下，`current.css` 或 `current.js` 与 `<themeDir>/integrity.json` 的 SHA-256 不一致，安装器或更新器已在修改 `app.asar` 前回滚并终止。
+
+#### Python 回退引擎（`core/asar_patcher.py`）支持范围
+
+- **macOS（`install.sh`）**：优先使用系统 `node` 或客户端内置 Electron 运行时（`ELECTRON_RUN_AS_NODE=1`），无可用 Node.js 时自动回退至 `python3 core/asar_patcher.py` 完成全部离线 ASAR 操作（`inspect`、`inject`、`strip`、`verify-patched`、`verify-clean`、`doctor`）；在线更新与 Ed25519 验签（`--update`）强制依赖 Node.js（`core/updater.js`）。
+- **Windows（`install.ps1`）**：使用宿主内置 Electron 运行时或系统 `node`，Windows 发布包不携带 `core/asar_patcher.py`；CI 双实现一致性测试在 Windows 缺少 `python3` 时显式标记跳过（`skipped`）。
+
+#### 安装器与补丁引擎退出码说明
+
+| 退出码 | 含义 | 常见触发原因 |
+| :---: | :--- | :--- |
+| `0` | 成功 | 安装/更新/卸载或只读诊断正常完成 |
+| `1` | 通用失败 | 参数错误、依赖文件缺失或写路径互斥锁等待超时（`30s`） |
+| `2` | 诊断不通过 / 锚点缺失 | `app.asar` 找不到启动锚点、宿主启用 ASAR Integrity Fuse 或完整性越界 |
+| `3` | 权限受限 | macOS TCC `EPERM`、只读 DMG 卷（`EROFS`）或文件锁/ACL 受限（`EACCES`） |
+| `4` | 远端发布包验证失败 | Ed25519 签名、`SHA256SUMS.txt` 或平台文件白名单校验未通过 |
+| `5` | 协议版本不匹配 | 写操作（`inject`/`strip`）遇到 `proto > SUPPORTED_PROTOCOL` |
+| `6` | 本地载荷完整性校验失败 | `block` 策略下在修改 `app.asar` 前发现载荷被篡改或缺失 |
 
 ## 主题色系矩阵（7 大色系 × Dark / Light = 14 款变体 + `Stock`）
 

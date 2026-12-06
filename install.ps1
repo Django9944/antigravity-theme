@@ -151,6 +151,7 @@ $Script:MessagesEn = @{
     warn_uninst_strip_verify = 'Stripped result failed clean verification: {0}'
     warn_uninst_strip_failed = 'Failed to strip hook from current app.asar: {0}'
     err_replace_asar = 'Failed to replace app.asar: {0}'
+    err_protocol_mismatch = 'ASAR hook protocol is newer than this installer supports; install from a newer release of antigravity-theme.'
     ok_uninst_stripped = 'Stripped theme hook from app.asar (kept current client version) and cleaned stock backup'
     warn_uninst_checking_bak = 'Checking whether stock backup matches current host version...'
     err_uninst_no_safe_bak = 'Cannot safely restore app.asar: strip failed and no stock backup matches current host version. Left app.asar untouched; reinstall Antigravity.'
@@ -293,6 +294,7 @@ $Script:MessagesZh = @{
     warn_uninst_strip_verify = '剥离结果未通过纯净校验：{0}'
     warn_uninst_strip_failed = '逆向剥离当前 app.asar 失败：{0}'
     err_replace_asar = '替换 app.asar 失败：{0}'
+    err_protocol_mismatch = '检测到 app.asar 内置 Hook 协议版本高于当前安装器支持上限，请使用最新版 antigravity-theme 重新安装或卸载。'
     ok_uninst_stripped = '已从当前 app.asar 无损剥离主题钩子（保留当前客户端版本），并清理原厂备份'
     warn_uninst_checking_bak = '正在检查原厂备份是否属于当前客户端版本...'
     err_uninst_no_safe_bak = '无法安全还原 app.asar：剥离失败，且没有与当前客户端版本一致的原厂备份。已保持 app.asar 不变，请重新安装 Antigravity 客户端。'
@@ -1952,6 +1954,11 @@ if ($Uninstall) {
         if (Test-Path -LiteralPath $tmpRestore) { Remove-Item -LiteralPath $tmpRestore -Force -ErrorAction SilentlyContinue }
         $stripped = $false
         $stripRes = Invoke-AsarEngine -Runtime $Runtime -Action 'strip' -TargetAsar $AsarPath -OutputAsar $tmpRestore
+        if ($stripRes.ExitCode -eq 5) {
+            if (Test-Path -LiteralPath $tmpRestore) { Remove-Item -LiteralPath $tmpRestore -Force -ErrorAction SilentlyContinue }
+            Write-Host "[X] $(Get-Msg 'err_protocol_mismatch')" -ForegroundColor Red
+            exit 5
+        }
         if ($stripRes.ExitCode -eq 0) {
             $vStrip = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-clean' -TargetAsar $tmpRestore
             if ($vStrip.ExitCode -eq 0) {
@@ -2134,6 +2141,11 @@ if ($asarState -eq 'CLEAN') {
         $tmpStock = "$BackupPath.tmp.$PID"
         if (Test-Path -LiteralPath $tmpStock) { Remove-Item -LiteralPath $tmpStock -Force -ErrorAction SilentlyContinue }
         $healRes = Invoke-AsarEngine -Runtime $Runtime -Action 'strip' -TargetAsar $AsarPath -OutputAsar $tmpStock
+        if ($healRes.ExitCode -eq 5) {
+            if (Test-Path -LiteralPath $tmpStock) { Remove-Item -LiteralPath $tmpStock -Force -ErrorAction SilentlyContinue }
+            Write-Host "[X] $(Get-Msg 'err_protocol_mismatch')" -ForegroundColor Red
+            exit 5
+        }
         if ($healRes.ExitCode -eq 0) {
             $vClean = Invoke-AsarEngine -Runtime $Runtime -Action 'verify-clean' -TargetAsar $tmpStock
             if ($vClean.ExitCode -ne 0) {
@@ -2292,6 +2304,10 @@ if (Test-Path -LiteralPath $TmpPath) { Remove-Item -LiteralPath $TmpPath -Force 
 $asarTouched = $false
 try {
     $injectRes = Invoke-AsarEngine -Runtime $Runtime -Action 'inject' -TargetAsar $AsarPath -OutputAsar $TmpPath
+    if ($injectRes.ExitCode -eq 5) {
+        Write-Host "[X] $(Get-Msg 'err_protocol_mismatch')" -ForegroundColor Red
+        exit 5
+    }
     if ($injectRes.ExitCode -ne 0) {
         throw (Get-Msg 'err_inject_build' $injectRes.Stderr)
     }
