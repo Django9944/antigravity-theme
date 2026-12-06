@@ -18,6 +18,36 @@ function Set-ThemeDirOwnerOnlyAcl([string]$DirPath) {
     }
 }
 
+function Read-PrefsOrderedMap([string]$PrefsPath) {
+    $data = [ordered]@{}
+    if (Test-Path -LiteralPath $PrefsPath -PathType Leaf) {
+        try {
+            $existing = Get-Content -LiteralPath $PrefsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($existing) {
+                foreach ($prop in $existing.PSObject.Properties) {
+                    $data[$prop.Name] = $prop.Value
+                }
+            }
+        } catch { [void]$_ }
+    }
+    if (-not $data.Contains('schema') -or -not ($data['schema'] -is [int] -or $data['schema'] -is [long])) {
+        $data['schema'] = 1
+    }
+    return $data
+}
+
+function Write-PrefsOrderedMap([string]$ThemeDir, [System.Collections.IDictionary]$Data) {
+    if (-not (Test-Path -LiteralPath $ThemeDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $ThemeDir -Force | Out-Null
+    }
+    Set-ThemeDirOwnerOnlyAcl $ThemeDir
+    $prefsPath = Join-Path $ThemeDir 'prefs.json'
+    $tmpPrefs = Join-Path $ThemeDir ".prefs.$PID.tmp"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
+    [System.IO.File]::WriteAllText($tmpPrefs, (($Data | ConvertTo-Json -Depth 10) + "`n"), $utf8NoBom)
+    Move-FileAtomically -SourceTmp $tmpPrefs -TargetPath $prefsPath
+}
+
 function Read-PrefsPayloadPolicy([string]$ThemeDir) {
     $prefsPath = Join-Path $ThemeDir 'prefs.json'
     if (-not (Test-Path -LiteralPath $prefsPath -PathType Leaf)) { return 'record' }
@@ -31,27 +61,7 @@ function Read-PrefsPayloadPolicy([string]$ThemeDir) {
 }
 
 function Write-PrefsPayloadPolicy([string]$ThemeDir, [string]$Policy) {
-    if (-not (Test-Path -LiteralPath $ThemeDir -PathType Container)) {
-        New-Item -ItemType Directory -Path $ThemeDir -Force | Out-Null
-    }
-    Set-ThemeDirOwnerOnlyAcl $ThemeDir
-    $prefsPath = Join-Path $ThemeDir 'prefs.json'
-    $tmpPrefs = Join-Path $ThemeDir ".prefs.$PID.tmp"
-    $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
-    $data = [ordered]@{}
-    if (Test-Path -LiteralPath $prefsPath -PathType Leaf) {
-        try {
-            $existing = Get-Content -LiteralPath $prefsPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($existing) {
-                foreach ($prop in $existing.PSObject.Properties) {
-                    $data[$prop.Name] = $prop.Value
-                }
-            }
-        } catch { [void]$_ }
-    }
-    if (-not $data.Contains('schema') -or -not ($data['schema'] -is [int] -or $data['schema'] -is [long])) {
-        $data['schema'] = 1
-    }
+    $data = Read-PrefsOrderedMap (Join-Path $ThemeDir 'prefs.json')
     $plData = [ordered]@{}
     if ($data.Contains('payload') -and $null -ne $data['payload']) {
         foreach ($prop in $data['payload'].PSObject.Properties) {
@@ -60,8 +70,51 @@ function Write-PrefsPayloadPolicy([string]$ThemeDir, [string]$Policy) {
     }
     $plData['policy'] = $Policy
     $data['payload'] = $plData
-    [System.IO.File]::WriteAllText($tmpPrefs, (($data | ConvertTo-Json -Depth 10) + "`n"), $utf8NoBom)
-    Move-FileAtomically -SourceTmp $tmpPrefs -TargetPath $prefsPath
+    Write-PrefsOrderedMap -ThemeDir $ThemeDir -Data $data
+}
+
+function Read-PrefsAutoHeal([string]$ThemeDir) {
+    $result = [pscustomobject]@{ Mode = ''; DisabledByUser = $null; AppPath = '' }
+    $prefsPath = Join-Path $ThemeDir 'prefs.json'
+    if (-not (Test-Path -LiteralPath $prefsPath -PathType Leaf)) { return $result }
+    try {
+        $obj = Get-Content -LiteralPath $prefsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $ah = Get-JsonProp $obj 'autoheal' $null
+        if ($null -eq $ah) { return $result }
+        $mode = [string](Get-JsonProp $ah 'mode' '')
+        if ($mode -in @('auto', 'notify')) { $result.Mode = $mode }
+        $dis = Get-JsonProp $ah 'disabledByUser' $null
+        if ($dis -is [bool]) { $result.DisabledByUser = [bool]$dis }
+        $appPath = [string](Get-JsonProp $ah 'appPath' '')
+        if ($appPath) { $result.AppPath = $appPath }
+    } catch { [void]$_ }
+    return $result
+}
+
+function Write-PrefsAutoHeal {
+    param(
+        [Parameter(Mandatory = $true)][string]$ThemeDir,
+        [string]$Mode = '',
+        [Nullable[bool]]$DisabledByUser = $null,
+        [ValidateSet('keep', 'set', 'clear')][string]$AppPathAction = 'keep',
+        [string]$AppPathValue = ''
+    )
+    $data = Read-PrefsOrderedMap (Join-Path $ThemeDir 'prefs.json')
+    $ahData = [ordered]@{}
+    if ($data.Contains('autoheal') -and $null -ne $data['autoheal']) {
+        foreach ($prop in $data['autoheal'].PSObject.Properties) {
+            $ahData[$prop.Name] = $prop.Value
+        }
+    }
+    if ($Mode) { $ahData['mode'] = $Mode }
+    if ($null -ne $DisabledByUser) { $ahData['disabledByUser'] = [bool]$DisabledByUser }
+    if ($AppPathAction -eq 'set' -and $AppPathValue) {
+        $ahData['appPath'] = $AppPathValue
+    } elseif ($AppPathAction -eq 'clear') {
+        $ahData['appPath'] = $null
+    }
+    $data['autoheal'] = $ahData
+    Write-PrefsOrderedMap -ThemeDir $ThemeDir -Data $data
 }
 
 function Restore-WinDeployedPayloads {

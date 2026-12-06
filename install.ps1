@@ -67,6 +67,8 @@ $Script:AutoHealLog = Join-Path $Script:UserDataDir 'custom-theme-autoheal.log'
 $Script:EngineDir = if ($env:AG_ENGINE_DIR) { $env:AG_ENGINE_DIR.TrimEnd('\', '/') } else { Join-Path $env:LOCALAPPDATA 'antigravity-theme\engine' }
 $Script:EngineScript = Join-Path $Script:EngineDir 'install.ps1'
 $Script:EngineMarker = '.antigravity-theme-engine'
+$Script:ThemeDirs = @((Join-Path $Script:UserDataDir 'custom-theme'))
+$Script:Runtime = $null
 $Script:ResDir = $null
 $Script:CurrentVersion = 'unknown'
 $Script:HookVersion = 'unknown'
@@ -111,6 +113,11 @@ if (-not (Test-Path -LiteralPath $Script:PatcherScript)) {
     Die (Get-Msg 'err_missing_patcher')
 }
 
+if ($AutoHeal -and (-not $Script:AppPath)) {
+    $savedAh = Read-PrefsAutoHeal $Script:ThemeDirs[0]
+    if ($savedAh.AppPath) { $Script:AppPath = $savedAh.AppPath }
+}
+
 $locations = @(Get-ClientResources)
 if (@($locations).Count -eq 0) {
     Die (Get-Msg 'err_app_not_found')
@@ -122,7 +129,6 @@ $Script:BackupPath = Join-Path $Script:BackupDir 'app.asar.stock'
 $Script:BackupMetaPath = "$Script:BackupPath.json"
 $Script:LegacyBackupPath = Join-Path $Script:ResDir 'app.asar.stock-backup'
 $Script:LegacyAppThemeDir = Join-Path $Script:ResDir 'custom-theme'
-$Script:ThemeDirs = @((Join-Path $Script:UserDataDir 'custom-theme'))
 $Script:IsSandbox = Test-IsSandboxPath $Script:ResDir
 $Script:EngineOpsAllowed = (-not $Script:IsSandbox) -or [bool]$env:AG_ENGINE_DIR
 

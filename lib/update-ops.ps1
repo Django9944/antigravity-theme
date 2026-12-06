@@ -104,6 +104,7 @@
         Write-Host (Get-Msg 'hint_open_browser') -ForegroundColor Gray
         Write-Host "    $Script:ReleasesUrl" -ForegroundColor Cyan
     }
+    Invoke-NotifyPendingCheck -Trigger 'check-update'
     exit 0
 }
 
@@ -187,7 +188,7 @@ function Invoke-UpdateAction {
                     Die (Get-Msg 'err_upd_hot_apply' $ap.Stderr)
                 }
                 foreach ($d in $Script:ThemeDirs) { Set-ThemeDirOwnerOnlyAcl $d }
-                Update-EngineAndTasks
+                Update-EngineAndTasks -AutoHealMode (Get-EffectiveAutoHealMode)
                 Ok (Get-Msg 'ok_upd_hot_done' $Script:CurrentVersion $dlRemoteTag)
                 exit 0
             }

@@ -75,7 +75,7 @@ msg() {
 }
 
 usage() {
-    printf '%s\n\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
+    printf '%s\n\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
         "$(msg usage_header "$(basename "$0")")" \
         "$(msg usage_options_title)" \
         "$(msg usage_opt_install)" \
@@ -85,6 +85,7 @@ usage() {
         "$(msg usage_opt_doctor)" \
         "$(msg usage_opt_enable_ah)" \
         "$(msg usage_opt_disable_ah)" \
+        "$(msg usage_opt_rebuild_helper)" \
         "$(msg usage_opt_auto_heal)" \
         "$(msg usage_opt_app_path)" \
         "$(msg usage_opt_payload_policy)" \

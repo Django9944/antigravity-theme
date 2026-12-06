@@ -61,6 +61,7 @@
         log_ah_perm_denied = '无法写入 {0}（{1}），请以管理员身份运行 install.bat 重新安装'
         warn_ah_perm_denied = '自动恢复无法写入 {0}，已保持 app.asar 不变。请右键 install.bat 选择「以管理员身份运行」重新安装。'
         info_ah_restoring = '检测到宿主升级覆盖了 app.asar ({0})，正在静默恢复主题注入...'
+        warn_ah_pending_notify = '当前自愈处于 notify 模式，检测到 app.asar 处于 {0} 状态（未自动修改）。请运行 install.ps1 -Install 恢复主题，或运行 -EnableAutoHeal 开启自动自愈。'
         err_missing_updater = '缺少更新引擎 core\updater.js —— 请在完整的主题包目录内运行本脚本。'
         info_upd_checking = '正在检查并拉取最新发行版 ({0})...'
         err_upd_check_failed = '检查更新失败：{0}'

@@ -14,9 +14,10 @@ msg_template_zh() {
         usage_opt_check_update) printf '%s' '  --check-update         检查 GitHub 最新发行版 ({0})，支持一键在线更新' ;;
         usage_opt_update) printf '%s' '  --update               自动下载校验最新 Release 并智能热更新/重注入' ;;
         usage_opt_doctor) printf '%s' '  --doctor               只读诊断当前 Antigravity 的 app.asar 兼容性与注入状态' ;;
-        usage_opt_enable_ah) printf '%s' '  --enable-auto-heal     启用 macOS LaunchAgent 监听 app.asar，宿主升级后自动恢复主题' ;;
-        usage_opt_disable_ah) printf '%s' '  --disable-auto-heal    停用并移除宿主升级自动恢复监听' ;;
-        usage_opt_auto_heal) printf '%s' '  --auto-heal            静默执行一次宿主升级检测与自愈重注入 (供 LaunchAgent 调用)' ;;
+        usage_opt_enable_ah) printf '%s' '  --enable-auto-heal     切换为 auto 模式，生成 macOS Helper App 并注册 LaunchAgent' ;;
+        usage_opt_disable_ah) printf '%s' '  --disable-auto-heal    切换回 notify 模式并移除 LaunchAgent（保留 Helper App 与日志）' ;;
+        usage_opt_rebuild_helper) printf '%s' '  --rebuild-auto-heal-helper  强制重建并重签 AntigravityThemeAutoHeal.app' ;;
+        usage_opt_auto_heal) printf '%s' '  --auto-heal            检测宿主升级：auto 模式静默重注入，notify 模式仅记录 pending' ;;
         usage_opt_app_path) printf '%s' '  --app-path <path>      指定 Antigravity.app 路径 (默认自动探测)' ;;
         usage_opt_payload_policy) printf '%s' '  --payload-policy=<val> 设置载荷完整性策略：record (默认) 或 block (--strict-payload)' ;;
         usage_opt_non_interactive) printf '%s' '  --non-interactive, -y  非交互静默模式 (跳过确认、不关闭或重启正在运行的客户端)' ;;
@@ -86,7 +87,13 @@ msg_template_zh() {
         ok_autoheal_enabled) printf '%s' '已启用宿主升级自动恢复监听 (LaunchAgent: {0})' ;;
         label_watch_target) printf '%s' '监听目标: {0}' ;;
         label_engine_script) printf '%s' '引擎脚本: {0}' ;;
+        label_helper_app) printf '%s' 'Helper App: {0}' ;;
+        label_tcc_app_management_hint) printf '%s' '请首次在「系统设置 -> 隐私与安全性 -> App 管理」中允许 AntigravityThemeAutoHeal.app。' ;;
         label_disable_cmd) printf '%s' '停用命令: ./install.sh --disable-auto-heal' ;;
+        err_helper_app_build) printf '%s' '生成或签名 AntigravityThemeAutoHeal.app 失败。' ;;
+        ok_helper_rebuilt) printf '%s' '已重建并签名 Helper App -> {0}' ;;
+        warn_unsafe_engine_dir) printf '%s' '拒绝自愈：引擎目录 {0} 权限或归属不安全（当前={1}，要求 0700）。' ;;
+        warn_ah_pending_notify) printf '%s' '当前自愈处于 notify 模式，检测到 app.asar 处于 {0} 状态（未自动修改）。请运行 ./install.sh --install 恢复主题，或运行 --enable-auto-heal 开启自动自愈。' ;;
         notify_autoheal_anchor_missing) printf '%s' 'Antigravity {0} 的注入锚点已变化，已跳过自动恢复。请运行 check-update.command 或 install.sh --update 更新主题包' ;;
         notify_autoheal_perm_denied) printf '%s' '自动恢复无法写入 Antigravity.app（「App 管理」权限或只读卷），请双击 install.command 重新安装主题' ;;
         notify_autoheal_generic) printf '%s' '自动恢复主题失败，请运行 install.sh --doctor 查看诊断信息' ;;

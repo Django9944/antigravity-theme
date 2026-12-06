@@ -55,12 +55,13 @@
 | `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
 
 ```bash
-./install.sh --install             # 备份原厂 app.asar、注入 Hook v3 并分发 current.css / current.js
-./install.sh --doctor              # 只读诊断当前 Antigravity 的锚点兼容性与 SHA-256 完整性
-./install.sh --enable-auto-heal    # 注册 LaunchAgent：宿主自动升级后静默恢复主题钩子
-./install.sh --disable-auto-heal   # 关闭并移除自动修复 LaunchAgent（保留已安装主题）
-./install.sh --update              # 拉取最新 Release、校验 SHA256SUMS.txt.sig，智能热更新或重注入
-./install.sh --uninstall           # 字节级还原原厂 app.asar 并移除 LaunchAgent、引擎与主题目录
+./install.sh --install                    # 备份原厂 app.asar、注入 Hook v4 并分发 current.{css,js}（默认 notify 模式）
+./install.sh --doctor                     # 只读诊断当前 Antigravity 的锚点兼容性与 SHA-256 完整性
+./install.sh --enable-auto-heal           # 切换至 auto 模式，本机生成 Helper App 并注册 LaunchAgent
+./install.sh --disable-auto-heal          # 切换回 notify 模式并移除 LaunchAgent（保留日志与 Helper App）
+./install.sh --rebuild-auto-heal-helper   # 强制重建并重签 AntigravityThemeAutoHeal.app（会变更 CDHash）
+./install.sh --update                     # 拉取最新 Release、校验 SHA256SUMS.txt.sig，智能热更新或重注入
+./install.sh --uninstall                  # 字节级还原原厂 app.asar 并移除 LaunchAgent、Helper App、引擎与主题目录
 ```
 
 **Windows（`install.ps1` — `Hook v3`）**
@@ -103,7 +104,8 @@ Antigravity Theme（`Hook v3`）仅写入以下位置，且绝不改动 `Info.pl
 | **主题运行时载荷（`current.{css,js}`）** | `~/Library/Application Support/Antigravity/custom-theme/` | `%APPDATA%\Antigravity\custom-theme\` |
 | **原厂纯净备份与元数据（`app.asar.stock{,.json}`）** | `~/Library/Application Support/Antigravity/custom-theme-backup/` | `%APPDATA%\Antigravity\custom-theme-backup\` |
 | **稳定自愈引擎副本（`engine/`）** | `~/Library/Application Support/antigravity-theme/engine/` | `%LOCALAPPDATA%\antigravity-theme\engine\` |
-| **后台自动恢复触发器** | `~/Library/LaunchAgents/com.django9944.antigravity-theme.autoheal.plist` | 计划任务：`AntigravityTheme-AutoHeal` 与 `AntigravityTheme-AutoHeal-Periodic` |
+| **macOS 自愈薄壳 Helper App** | `~/Library/Application Support/antigravity-theme/AntigravityThemeAutoHeal.app` | — |
+| **后台自动恢复触发器** | `~/Library/LaunchAgents/com.django9944.antigravity-theme.autoheal-helper.plist` | 计划任务：`AntigravityTheme-AutoHeal` 与 `AntigravityTheme-AutoHeal-Periodic` |
 | **自愈运行日志与通知状态** | `~/Library/Application Support/Antigravity/custom-theme-autoheal.{log,state}` | `%APPDATA%\Antigravity\custom-theme-autoheal.log` |
 
 运行 `--uninstall`（macOS）或 `-Uninstall`（Windows）会从当前 `app.asar` 剥离注入钩子（仅当 `app.asar.stock.json` 校验版本与 SHA-256 一致且剥离失败时才使用原厂备份回退，绝不用旧版备份覆盖新版客户端），同时自动清理 `custom-theme/`、自愈 `engine/` 目录以及新旧版 LaunchAgent / 计划任务。如需连同原厂备份与历史日志一并手动清除，可在卸载后执行：
@@ -134,6 +136,23 @@ Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$en
 - **签名或校验和验证失败（退出码 `4`）**：系统会安全中止且不覆盖本地文件。请从官方 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 重新下载对应 ZIP、`SHA256SUMS.txt` 与 `SHA256SUMS.txt.sig`，并参照 [`SECURITY.md`](./SECURITY.md#release-signing-keys) 手动核验。
 - **ASAR 协议版本不匹配（`PROTOCOL_MISMATCH`，退出码 `5`）**：当前 `app.asar` 内置 Hook 协议版本高于本安装器上限（`proto > SUPPORTED_PROTOCOL`），写操作（注入/剥离）已安全拒写并透传退出码 `5`，请使用新版发布包升级或卸载；只读 `--doctor` / `inspect` 仍可继续输出诊断信息。
 - **本地载荷完整性校验阻断（`block` 策略，退出码 `6`）**：在 `--payload-policy=block`（`-PayloadPolicy block`）下，`current.css` 或 `current.js` 与 `<themeDir>/integrity.json` 的 SHA-256 不一致，安装器或更新器已在修改 `app.asar` 前回滚并终止。
+
+#### 四种自愈模式说明与 macOS Helper App 授权指南
+
+新装默认采用 **`notify`（通知提醒）模式**，不会擅自创建后台 `LaunchAgent` 或计划任务；此前已显式开启 `auto` 模式的旧用户升级重装时会自动保留 `auto`。
+
+| 展示模式（`Auto-Heal Mode`） | 语义与持久化状态 | 触发时机与行为 | 风险与取舍 |
+| :--- | :--- | :--- | :--- |
+| **`notify`** | 安装后写入 `<themeDir>/prefs.json`（`autoheal.mode = "notify"`） | 运行 `--check-update` / `-CheckUpdate` 或手动 `--auto-heal` / `-AutoHeal` 检测到宿主被重置（`CLEAN` / `PATCHED_LEGACY`）时，写入 `event=autoheal.pending` 日志并提示一键重装命令，**不修改 `app.asar`**；`--doctor` / `-Doctor` 严格只读展示状态 | 无后台驻留与静默写入；宿主大版本更新后需手动运行一次安装恢复 |
+| **`notify (on-demand)`** | 未生成 `prefs.json` 且无后台任务/LaunchAgent 时的默认展示态 | 与 `notify` 一致，仅在显式检查或手动调用时触发诊断与 pending 记录 | 零后台进程、零预建触发器 |
+| **`auto`** | `prefs.json` 为 `auto`（或重装时检测到既有已开启的 LaunchAgent / 计划任务而保留） | macOS 通过 `AntigravityThemeAutoHeal.app` + `LaunchAgent`（`WatchPaths`），Windows 通过登录 + 每 4 小时计划任务，在宿主升级覆盖 `app.asar` 后自动重新注入 | 会在后台自动修改 `app.asar`；若 macOS 未授予「App 管理」权限则会安全报错并退出（`PERMISSION_DENIED`，退出码 `3`） |
+| **`notify (legacy-off)`** | 执行 `--disable-auto-heal` / `-DisableAutoHeal` 后记录 `disabledByUser = true` | 卸载后台触发器并切回 `notify`，**保留历史日志与 `AntigravityThemeAutoHeal.app`** | 再次开启无需重新在 macOS「App 管理」中勾选授权 |
+
+- **模式切换命令**：开启自动修复请运行 `./install.sh --enable-auto-heal`（Windows：`install.ps1 -EnableAutoHeal`）；停用请运行 `./install.sh --disable-auto-heal`（Windows：`install.ps1 -DisableAutoHeal`）。
+- **macOS `AntigravityThemeAutoHeal.app` App Management 一次性授权步骤**：
+  1. 执行 `--enable-auto-heal` 时，安装器会在本机现场生成薄壳 `~/Library/Application Support/antigravity-theme/AntigravityThemeAutoHeal.app`（优先调用本机 Xcode CLT `clang` 编译极简启动器，未装 CLT 时自动回退 `/usr/bin/osacompile` 并以标识符 `com.django9944.antigravity-theme.autoheal-helper` 做本机 ad-hoc 签名），发布包内绝不包含预编译 Mach-O 二进制。
+  2. 前往 **系统设置 -> 隐私与安全性 -> App 管理**，勾选启用 **AntigravityThemeAutoHeal.app**（仅需首次授权一次）。
+  3. 后续 `--update` 与常规重装都会复用既有 `.app` 保持 CDHash 不变以保活授权；仅显式传入 `--rebuild-auto-heal-helper` 时才会重建重签。`--auto-heal` 执行前会校验 `engine/` 目录必须为 `0700` 且归属当前用户，否则拒绝执行（退出码 `3`，记录 `event=autoheal.unsafe_engine_dir`）。
 
 #### Python 回退引擎（`core/asar_patcher.py`）支持范围
 

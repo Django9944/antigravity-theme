@@ -54,71 +54,119 @@ iso_to_epoch() {
     printf '0\n'
 }
 
-read_prefs_payload_policy() {
-    local prefs_path="${USER_THEME_DIR:-}/prefs.json"
-    if [ ! -f "$prefs_path" ]; then
-        printf 'record\n'
-        return 0
+run_prefs_js_or_py() {
+    local js_code="$1" py_code="$2"
+    shift 2
+    if command -v python3 >/dev/null 2>&1 && python3 -c 'import json' >/dev/null 2>&1; then
+        python3 -c "$py_code" "$@"
+        return $?
+    elif [ -n "${NODE_BIN:-}" ] && [ "${NODE_BIN:-}" != "PYTHON3_FALLBACK" ]; then
+        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "$js_code" "$@"
+        return $?
+    elif probe_optional_js_runtime >/dev/null 2>&1; then
+        env "${OPT_NODE_ENV[@]}" "$OPT_NODE_BIN" -e "$js_code" "$@"
+        return $?
     fi
-    local pol=""
-    if [ -n "${NODE_BIN:-}" ] && [ "${NODE_BIN:-}" != "PYTHON3_FALLBACK" ]; then
-        pol="$(env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "try{const p=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));console.log(p&&p.payload&&p.payload.policy==='block'?'block':'record')}catch{console.log('record')}" "$prefs_path" 2>/dev/null || true)"
-    elif command -v python3 >/dev/null 2>&1; then
-        pol="$(python3 -c "import json,sys
+    return 1
+}
+
+commit_prefs_tmp() {
+    local tmp_prefs="$1" prefs_path="$2"
+    chmod 600 "$tmp_prefs" 2>/dev/null || true
+    mv -f "$tmp_prefs" "$prefs_path"
+    chmod 600 "$prefs_path" 2>/dev/null || true
+    fix_user_ownership "$prefs_path"
+}
+
+read_prefs_payload_policy() {
+    local prefs_path="${USER_THEME_DIR:-}/prefs.json" pol=""
+    [ -f "$prefs_path" ] || { printf 'record\n'; return 0; }
+    pol="$(run_prefs_js_or_py \
+        "try{const p=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));console.log(p&&p.payload&&p.payload.policy==='block'?'block':'record')}catch{console.log('record')}" \
+        "import json,sys
 try:
  d=json.load(open(sys.argv[1],encoding='utf-8'))
  print('block' if isinstance(d,dict) and isinstance(d.get('payload'),dict) and d['payload'].get('policy')=='block' else 'record')
 except Exception:
  print('record')" "$prefs_path" 2>/dev/null || true)"
-    fi
-    if [ "$pol" = "block" ]; then
-        printf 'block\n'
-    else
-        printf 'record\n'
-    fi
+    [ "$pol" = "block" ] && printf 'block\n' || printf 'record\n'
 }
 
 persist_prefs_payload_policy() {
-    local policy="$1"
-    local utdir="${USER_THEME_DIR:-}"
-    local prefs_path="${utdir}/prefs.json"
-    local tmp_prefs="${utdir}/.prefs.$$.tmp"
+    local policy="$1" utdir="${USER_THEME_DIR:-}"
+    local prefs_path="${utdir}/prefs.json" tmp_prefs="${utdir}/.prefs.$$.tmp"
     ensure_user_dir "$utdir" || return 1
     fix_user_ownership "$utdir"
     chmod 700 "$utdir" 2>/dev/null || true
-
-    if [ -n "${NODE_BIN:-}" ] && [ "${NODE_BIN:-}" != "PYTHON3_FALLBACK" ]; then
-        env "${NODE_ENV_ARGS[@]}" "$NODE_BIN" -e "
-const fs = require('fs');
-const p = process.argv[1], pol = process.argv[2], tmp = process.argv[3];
-let data = {};
-try { const raw = JSON.parse(fs.readFileSync(p, 'utf8')); if (raw && typeof raw === 'object' && !Array.isArray(raw)) data = raw; } catch {}
-if (typeof data.schema !== 'number') data.schema = 1;
-const payload = (data.payload && typeof data.payload === 'object' && !Array.isArray(data.payload)) ? data.payload : {};
-data.payload = { ...payload, policy: pol };
-fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
-" "$prefs_path" "$policy" "$tmp_prefs"
-    elif command -v python3 >/dev/null 2>&1; then
-        python3 -c "import json,sys
-p,pol,tmp=sys.argv[1],sys.argv[2],sys.argv[3]
-data={}
+    if ! run_prefs_js_or_py \
+        "const fs=require('fs'),[p,pol,t]=process.argv.slice(1);let d={};try{const r=JSON.parse(fs.readFileSync(p,'utf8'));if(r&&typeof r==='object'&&!Array.isArray(r))d=r;}catch{}if(typeof d.schema!=='number')d.schema=1;const pl=(d.payload&&typeof d.payload==='object'&&!Array.isArray(d.payload))?d.payload:{};d.payload={...pl,policy:pol};fs.writeFileSync(t,JSON.stringify(d,null,2)+'\n',{encoding:'utf8',mode:0o600});" \
+        "import json,sys
+p,pol,t=sys.argv[1:4]
+d={}
 try:
- raw=json.load(open(p,encoding='utf-8'))
- if isinstance(raw,dict): data=raw
+ r=json.load(open(p,encoding='utf-8'))
+ if isinstance(r,dict): d=r
 except Exception: pass
-if not isinstance(data.get('schema'),int): data['schema']=1
-pl=data.get('payload') if isinstance(data.get('payload'),dict) else {}
-pl['policy']=pol
-data['payload']=pl
-with open(tmp,'w',encoding='utf-8') as f: json.dump(data,f,indent=2,ensure_ascii=False); f.write('\n')
-" "$prefs_path" "$policy" "$tmp_prefs"
-    else
+if not isinstance(d.get('schema'),int): d['schema']=1
+pl=d.get('payload') if isinstance(d.get('payload'),dict) else {}
+pl['policy']=pol; d['payload']=pl
+with open(t,'w',encoding='utf-8') as f: json.dump(d,f,indent=2,ensure_ascii=False); f.write('\n')" \
+        "$prefs_path" "$policy" "$tmp_prefs" 2>/dev/null; then
         printf '{\n  "schema": 1,\n  "payload": {\n    "policy": "%s"\n  }\n}\n' "$policy" > "$tmp_prefs"
     fi
-    chmod 600 "$tmp_prefs" 2>/dev/null || true
-    mv -f "$tmp_prefs" "$prefs_path"
-    chmod 600 "$prefs_path" 2>/dev/null || true
-    fix_user_ownership "$prefs_path"
+    commit_prefs_tmp "$tmp_prefs" "$prefs_path"
+}
+
+read_prefs_autoheal_field() {
+    local field="$1" prefs_path="${USER_THEME_DIR:-}/prefs.json"
+    [ -f "$prefs_path" ] || return 0
+    if run_prefs_js_or_py \
+        "try{const p=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));const a=p&&p.autoheal&&typeof p.autoheal==='object'?p.autoheal:{};const k=process.argv[2],v=a[k];if(k==='disabledByUser')console.log(v===true?'true':(v===false?'false':''));else if(k==='mode')console.log(v==='auto'||v==='notify'?v:'');else console.log(typeof v==='string'&&v?v:'');}catch{}" \
+        "import json,sys
+try:
+ d=json.load(open(sys.argv[1],encoding='utf-8'))
+ a=d.get('autoheal') if isinstance(d,dict) and isinstance(d.get('autoheal'),dict) else {}
+ k=sys.argv[2]; v=a.get(k)
+ print(('true' if v is True else ('false' if v is False else '')) if k=='disabledByUser' else (v if k=='mode' and v in ('auto','notify') else (v if isinstance(v,str) and v else '')))
+except Exception: pass" "$prefs_path" "$field" 2>/dev/null; then
+        return 0
+    fi
+    case "$field" in
+        mode) sed -n -E 's/.*"mode"[[:space:]]*:[[:space:]]*"(auto|notify)".*/\1/p' "$prefs_path" | head -n 1 ;;
+        disabledByUser) sed -n -E 's/.*"disabledByUser"[[:space:]]*:[[:space:]]*(true|false).*/\1/p' "$prefs_path" | head -n 1 ;;
+        appPath) sed -n -E 's/.*"appPath"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$prefs_path" | head -n 1 ;;
+    esac
+}
+
+persist_prefs_autoheal() {
+    local mode="$1" disabled_flag="${2:-}" app_path_mode="${3:-keep}" app_path_val="${4:-}"
+    local utdir="${USER_THEME_DIR:-}"
+    local prefs_path="${utdir}/prefs.json" tmp_prefs="${utdir}/.prefs.$$.tmp"
+    ensure_user_dir "$utdir" || return 1
+    fix_user_ownership "$utdir"
+    chmod 700 "$utdir" 2>/dev/null || true
+    if ! run_prefs_js_or_py \
+        "const fs=require('fs'),[p,m,dis,apm,apv,t]=process.argv.slice(1);let d={};try{const r=JSON.parse(fs.readFileSync(p,'utf8'));if(r&&typeof r==='object'&&!Array.isArray(r))d=r;}catch{}if(typeof d.schema!=='number')d.schema=1;const ah=(d.autoheal&&typeof d.autoheal==='object'&&!Array.isArray(d.autoheal))?{...d.autoheal}:{};if(m)ah.mode=m;if(dis==='true')ah.disabledByUser=true;else if(dis==='false')ah.disabledByUser=false;if(apm==='set'&&apv)ah.appPath=apv;else if(apm==='clear')ah.appPath=null;d.autoheal=ah;fs.writeFileSync(t,JSON.stringify(d,null,2)+'\n',{encoding:'utf8',mode:0o600});" \
+        "import json,sys
+p,m,dis,apm,apv,t=sys.argv[1:7]
+d={}
+try:
+ r=json.load(open(p,encoding='utf-8'))
+ if isinstance(r,dict): d=r
+except Exception: pass
+if not isinstance(d.get('schema'),int): d['schema']=1
+ah=dict(d['autoheal']) if isinstance(d.get('autoheal'),dict) else {}
+if m: ah['mode']=m
+if dis=='true': ah['disabledByUser']=True
+elif dis=='false': ah['disabledByUser']=False
+if apm=='set' and apv: ah['appPath']=apv
+elif apm=='clear': ah['appPath']=None
+d['autoheal']=ah
+with open(t,'w',encoding='utf-8') as f: json.dump(d,f,indent=2,ensure_ascii=False); f.write('\n')" \
+        "$prefs_path" "$mode" "$disabled_flag" "$app_path_mode" "$app_path_val" "$tmp_prefs" 2>/dev/null; then
+        printf '{\n  "schema": 1,\n  "autoheal": {\n    "mode": "%s"\n  }\n}\n' "${mode:-notify}" > "$tmp_prefs"
+    fi
+    commit_prefs_tmp "$tmp_prefs" "$prefs_path"
 }
 
 verify_deployed_payloads() {

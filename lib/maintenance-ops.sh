@@ -55,10 +55,7 @@ cmd_check_update() {
         warn "$(msg warn_check_update_failed)"
         note_gray_indent "$(msg hint_open_browser)"
         printf '    '; note_cyan "$rel_url"
-        exit 0
-    fi
-
-    if [ "$has_update" = "1" ]; then
+    elif [ "$has_update" = "1" ]; then
         echo ""
         ok "$(msg ok_new_version "$remote_tag" "$cver")"
         note_gray_indent "$(msg label_published_at "${published_at:-$(msg label_recent)}")"
@@ -81,6 +78,7 @@ cmd_check_update() {
     else
         ok "$(msg ok_up_to_date "$cver")"
     fi
+    check_and_log_notify_pending "check-update" || true
     exit 0
 }
 
@@ -92,48 +90,19 @@ cmd_doctor() {
         app_ver="$(defaults read "$plist_path" CFBundleShortVersionString 2>/dev/null || echo "unknown")"
     fi
     info "$(msg info_doctor_header "$app_ver" "${NODE_BIN:-unknown}")"
-    local doctor_rc=0
+    local doctor_rc=0 asar_state=""
     run_asar_engine doctor "${ASAR_PATH:-}" --user-data-dir "${USER_DATA_DIR:-}" || doctor_rc=$?
-    print_autoheal_report || true
+    asar_state="$(run_asar_engine inspect "${ASAR_PATH:-}" 2>/dev/null || true)"
+    print_autoheal_report "$asar_state" || true
     exit "$doctor_rc"
-}
-
-cmd_disable_auto_heal() {
-    ensure_write_lock_for_session "disable-auto-heal"
-    if ! agent_ops_allowed; then
-        ok "$(msg ok_sandbox_skip_disable)"
-        exit 0
-    fi
-    if ! remove_launch_agents; then
-        ok "$(msg ok_agent_not_enabled)"
-    fi
-    exit 0
-}
-
-cmd_enable_auto_heal() {
-    ensure_write_lock_for_session "enable-auto-heal"
-    if engine_ops_allowed; then
-        sync_engine_dir || die "$(msg err_engine_sync_abort)"
-    fi
-    if ! agent_ops_allowed; then
-        ok "$(msg ok_sandbox_skip_enable)"
-        exit 0
-    fi
-    local escript="${ENGINE_SCRIPT:-}"
-    [ -f "$escript" ] || die "$(msg err_engine_script_missing "$escript")"
-    install_launch_agent || die "$(msg err_plist_write_abort "${LAUNCH_AGENT_PLIST:-}")"
-    if cleanup_legacy_launch_agent; then
-        ok "$(msg ok_agent_migrated_short "${LEGACY_LAUNCH_AGENT_LABEL:-}")"
-    fi
-    ok "$(msg ok_autoheal_enabled "${LAUNCH_AGENT_LABEL:-}")"
-    note_gray_indent "$(msg label_watch_target "${ASAR_PATH:-}")"
-    note_gray_indent "$(msg label_engine_script "$escript")"
-    note_gray_indent "$(msg label_disable_cmd)"
-    exit 0
 }
 
 cmd_auto_heal() {
     ensure_write_lock_for_session "auto-heal"
+    if { [ -e "${ENGINE_DIR:-}" ] || [ -L "${ENGINE_DIR:-}" ]; } && ! verify_engine_dir_secure; then
+        set_autoheal_result "UNSAFE_ENGINE_DIR"
+        exit 3
+    fi
     local retry_delay inspect_rc=0 asar_state="" attempt reason
     retry_delay="$(autoheal_retry_delay)"
     for attempt in 1 2 3; do
@@ -165,6 +134,10 @@ cmd_auto_heal() {
     fi
     if [ "$inspect_rc" -ne 0 ]; then
         die "$(msg err_ah_unparseable)"
+    fi
+    if [ "$(effective_autoheal_mode)" != "auto" ]; then
+        record_autoheal_pending "$asar_state" "auto-heal"
+        exit 0
     fi
     info "$(msg info_ah_restoring "$asar_state")"
     NON_INTERACTIVE=1
@@ -255,7 +228,7 @@ cmd_update() {
             [ -f "${utdir}/integrity.json" ] && chmod 600 "${utdir}/integrity.json" 2>/dev/null || true
             [ -f "${utdir}/prefs.json" ] && chmod 600 "${utdir}/prefs.json" 2>/dev/null || true
         fi
-        refresh_engine_and_agents
+        refresh_engine_and_agents "$(effective_autoheal_mode)"
         ok "$(msg ok_upd_hot_done "$cver" "$remote_tag")"
         exit 0
     fi

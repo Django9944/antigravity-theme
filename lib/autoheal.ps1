@@ -1,12 +1,7 @@
 ﻿$Script:AutoHealLogged = $false
 
-function Write-AutoHealLog {
-    param([string]$Result, [string]$Detail = '')
-    if (-not $Script:AutoHealMode -or $Script:AutoHealLogged) { return }
-    $Script:AutoHealLogged = $true
+function Add-AutoHealLogText([string]$Text) {
     try {
-        $hostVersion = 'unknown'
-        try { $hostVersion = Get-HostVersion } catch { $hostVersion = 'unknown' }
         $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
         if (-not (Test-Path -LiteralPath $Script:UserDataDir)) {
             New-Item -ItemType Directory -Path $Script:UserDataDir -Force | Out-Null
@@ -18,15 +13,34 @@ function Write-AutoHealLog {
                 [System.IO.File]::WriteAllText($Script:AutoHealLog, (($tail -join "`n") + "`n"), $utf8NoBom)
             }
         }
-        $text = ''
-        if ($Detail) {
-            $prefix = if ($Result -eq 'ERROR') { '[X]' } else { '[!]' }
-            $text += $prefix + ' ' + ($Detail -replace '\s*\r?\n\s*', ' ').Trim() + "`n"
-        }
-        $ts = (Get-Date).ToString("yyyy-MM-dd'T'HH:mm:sszzz", [System.Globalization.CultureInfo]::InvariantCulture)
-        $text += "$ts $Result host=$hostVersion hook=$(ConvertTo-SafeVersionToken $Script:HookVersion) theme=$(ConvertTo-SafeVersionToken $Script:CurrentVersion)`n"
-        [System.IO.File]::AppendAllText($Script:AutoHealLog, $text, $utf8NoBom)
+        [System.IO.File]::AppendAllText($Script:AutoHealLog, $Text, $utf8NoBom)
     } catch { [void]$_ }
+}
+
+function Write-AutoHealLog {
+    param([string]$Result, [string]$Detail = '')
+    if (-not $Script:AutoHealMode -or $Script:AutoHealLogged) { return }
+    $Script:AutoHealLogged = $true
+    $hostVersion = 'unknown'
+    try { $hostVersion = Get-HostVersion } catch { $hostVersion = 'unknown' }
+    $text = ''
+    if ($Detail) {
+        $prefix = if ($Result -eq 'ERROR') { '[X]' } else { '[!]' }
+        $text += $prefix + ' ' + ($Detail -replace '\s*\r?\n\s*', ' ').Trim() + "`n"
+    }
+    $ts = (Get-Date).ToString("yyyy-MM-dd'T'HH:mm:sszzz", [System.Globalization.CultureInfo]::InvariantCulture)
+    $text += "$ts $Result host=$hostVersion hook=$(ConvertTo-SafeVersionToken $Script:HookVersion) theme=$(ConvertTo-SafeVersionToken $Script:CurrentVersion)`n"
+    Add-AutoHealLogText $text
+}
+
+function Write-AutoHealPendingLog {
+    param([string]$State, [string]$Trigger)
+    $hostVersion = 'unknown'
+    try { $hostVersion = Get-HostVersion } catch { $hostVersion = 'unknown' }
+    $ts = (Get-Date).ToString("yyyy-MM-dd'T'HH:mm:sszzz", [System.Globalization.CultureInfo]::InvariantCulture)
+    $line = "$ts event=autoheal.pending state=$State trigger=$Trigger host=$hostVersion hook=$(ConvertTo-SafeVersionToken $Script:HookVersion) theme=$(ConvertTo-SafeVersionToken $Script:CurrentVersion)`n"
+    Add-AutoHealLogText $line
+    Warn (Get-Msg 'warn_ah_pending_notify' $State)
 }
 
 function Remove-ScheduledTaskIfExists([string]$TaskName) {
@@ -203,10 +217,41 @@ function Update-AutoHealTasks {
     }
 }
 
+function Test-HasAnyAutoHealTask {
+    if ($Script:IsSandbox) { return ($env:AG_TEST_HAS_AUTOHEAL_TASK -eq '1') }
+    foreach ($name in @($Script:AutoHealTaskName, $Script:AutoHealPeriodicTask, $Script:LegacyAutoHealTask)) {
+        if ($null -ne (Get-ScheduledTaskXml $name)) { return $true }
+    }
+    return $false
+}
+
+function Get-EffectiveAutoHealMode {
+    $ah = Read-PrefsAutoHeal $Script:ThemeDirs[0]
+    if ($ah.Mode -in @('auto', 'notify')) { return $ah.Mode }
+    if (Test-HasAnyAutoHealTask) { return 'auto' }
+    return 'notify'
+}
+
+function Get-DisplayAutoHealMode {
+    $ah = Read-PrefsAutoHeal $Script:ThemeDirs[0]
+    if ($ah.Mode -eq 'auto') { return 'auto' }
+    if ($ah.Mode -eq 'notify') {
+        if ($ah.DisabledByUser -eq $true) { return 'notify (legacy-off)' }
+        return 'notify'
+    }
+    if (Test-HasAnyAutoHealTask) { return 'auto' }
+    return 'notify (on-demand)'
+}
+
 function Write-AutoHealDoctorReport {
+    param([string]$AsarState = '')
     Write-Host '--- Auto-Heal Status ---'
     $engineState = if (Test-Path -LiteralPath $Script:EngineScript -PathType Leaf) { 'install.ps1 present' } else { 'install.ps1 missing' }
     Write-Host ("{0,-15}: {1} ({2})" -f 'Engine Dir', $Script:EngineDir, $engineState)
+    Write-Host ("{0,-15}: {1}" -f 'Auto-Heal Mode', (Get-DisplayAutoHealMode))
+    if (((Get-EffectiveAutoHealMode) -eq 'notify') -and ($AsarState -in @('CLEAN', 'PATCHED_LEGACY'))) {
+        Write-Host ("{0,-15}: yes ({1}; run install.ps1 -Install)" -f 'Pending Heal', $AsarState)
+    }
     foreach ($name in @($Script:AutoHealTaskName, $Script:AutoHealPeriodicTask, $Script:LegacyAutoHealTask)) {
         $xml = Get-ScheduledTaskXml $name
         if (-not $xml) {

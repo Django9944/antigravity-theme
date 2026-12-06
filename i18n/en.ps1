@@ -61,6 +61,7 @@
         log_ah_perm_denied = 'Cannot write {0} ({1}); right-click install.bat and Run as administrator to reinstall'
         warn_ah_perm_denied = 'Auto-heal cannot write {0}; left app.asar untouched. Right-click install.bat -> Run as administrator to reinstall.'
         info_ah_restoring = 'Detected host update overwrote app.asar ({0}); silently restoring theme hook...'
+        warn_ah_pending_notify = 'Detected {0} app.asar while auto-heal is in notify mode (no changes applied). Run install.ps1 -Install to re-apply or -EnableAutoHeal for automatic mode.'
         err_missing_updater = 'Missing updater engine core\updater.js -- run from the complete theme package directory.'
         info_upd_checking = 'Checking and fetching latest release ({0})...'
         err_upd_check_failed = 'Update check failed: {0}'

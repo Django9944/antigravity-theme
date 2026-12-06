@@ -55,12 +55,13 @@ For terminal power users, CI verification, or enabling silent auto-reapply after
 | `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
 
 ```bash
-./install.sh --install             # Backup stock app.asar, inject Hook v3, deploy dist/runtime/current.{css,js}
-./install.sh --doctor              # Read-only ASAR compatibility, anchor & SHA-256 block integrity check
-./install.sh --enable-auto-heal    # Enable LaunchAgent (re-injects automatically after host app upgrades)
-./install.sh --disable-auto-heal   # Disable & unload LaunchAgent without removing the installed theme
-./install.sh --update              # Download latest release, verify SHA256SUMS.txt.sig, hot-patch if hook unchanged
-./install.sh --uninstall           # Byte-exact stock restore & remove LaunchAgent, engine dir, and theme dir
+./install.sh --install                    # Backup stock app.asar, inject Hook v4, deploy current.{css,js} (defaults to notify mode)
+./install.sh --doctor                     # Read-only ASAR compatibility, anchor & SHA-256 block integrity check
+./install.sh --enable-auto-heal           # Switch to auto mode, build AntigravityThemeAutoHeal.app, register LaunchAgent
+./install.sh --disable-auto-heal          # Switch back to notify mode & unload LaunchAgent (keeps Helper App & logs)
+./install.sh --rebuild-auto-heal-helper   # Force rebuild and ad-hoc re-sign AntigravityThemeAutoHeal.app (changes CDHash)
+./install.sh --update                     # Download latest release, verify SHA256SUMS.txt.sig, hot-patch if hook unchanged
+./install.sh --uninstall                  # Byte-exact stock restore & remove LaunchAgent, Helper App, engine dir, and theme dir
 ```
 
 **Windows (`install.ps1` — `Hook v3`)**
@@ -103,7 +104,8 @@ Antigravity Theme (`Hook v3`) writes only to the locations below and never modif
 | **Theme Runtime Payloads (`current.{css,js}`)** | `~/Library/Application Support/Antigravity/custom-theme/` | `%APPDATA%\Antigravity\custom-theme\` |
 | **Stock Backup & Metadata (`app.asar.stock{,.json}`)** | `~/Library/Application Support/Antigravity/custom-theme-backup/` | `%APPDATA%\Antigravity\custom-theme-backup\` |
 | **Stable Auto-Heal Engine (`engine/`)** | `~/Library/Application Support/antigravity-theme/engine/` | `%LOCALAPPDATA%\antigravity-theme\engine\` |
-| **Auto-Heal Trigger** | `~/Library/LaunchAgents/com.django9944.antigravity-theme.autoheal.plist` | Scheduled Tasks: `AntigravityTheme-AutoHeal` & `AntigravityTheme-AutoHeal-Periodic` |
+| **macOS Auto-Heal Helper App** | `~/Library/Application Support/antigravity-theme/AntigravityThemeAutoHeal.app` | — |
+| **Auto-Heal Trigger** | `~/Library/LaunchAgents/com.django9944.antigravity-theme.autoheal-helper.plist` | Scheduled Tasks: `AntigravityTheme-AutoHeal` & `AntigravityTheme-AutoHeal-Periodic` |
 | **Auto-Heal Logs & Alert State** | `~/Library/Application Support/Antigravity/custom-theme-autoheal.{log,state}` | `%APPDATA%\Antigravity\custom-theme-autoheal.log` |
 
 Running `--uninstall` (macOS) or `-Uninstall` (Windows) strips the hook cleanly from the current `app.asar` (falling back to `app.asar.stock` only when `app.asar.stock.json` confirms the matching host version and SHA-256), deletes the `custom-theme/` payloads, removes the `engine/` copy, and unregisters/deletes both current and legacy LaunchAgents / Scheduled Tasks. To also wipe leftover backups and logs manually after uninstalling:
@@ -134,6 +136,23 @@ Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$en
 - **Signature / checksum verification failed (exit code `4`)**: Do not apply partial/unverified downloads; re-download the matching platform ZIP, `SHA256SUMS.txt`, and `SHA256SUMS.txt.sig` from official [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and verify manually per [`SECURITY.md`](./SECURITY.md#release-signing-keys).
 - **ASAR hook protocol mismatch (`PROTOCOL_MISMATCH`, exit code `5`)**: The host `app.asar` contains a newer hook protocol (`proto > SUPPORTED_PROTOCOL`) than this installer supports. Upgrade/uninstall using a matching newer release; read-only `--doctor` / `inspect` continue reporting diagnostics fail-open.
 - **Payload integrity blocked (`block` policy, exit code `6`)**: `current.css` or `current.js` failed SHA-256 verification against `<themeDir>/integrity.json` under `--payload-policy=block` (`-PayloadPolicy block`); the installer aborted and rolled back payloads before touching `app.asar`.
+
+#### Auto-Heal Modes & macOS Helper App
+
+Fresh installations default to **`notify` mode** (no unsolicited background LaunchAgent or Scheduled Task is registered). Users who previously opted in keep `auto` mode across upgrades and reinstalls.
+
+| Mode (`Auto-Heal Mode`) | Meaning & Persistence | Trigger Timing | Trade-offs / Risk |
+| :--- | :--- | :--- | :--- |
+| **`notify`** | Persisted in `<themeDir>/prefs.json` (`autoheal.mode = "notify"`) after install | `--check-update` / `-CheckUpdate` and manual `--auto-heal` / `-AutoHeal` detect `CLEAN` or `PATCHED_LEGACY`, log `event=autoheal.pending`, and prompt to re-apply without modifying `app.asar`; `--doctor` displays status read-only | Lowest background footprint; requires running install manually after a host upgrade resets `app.asar` |
+| **`notify (on-demand)`** | Effective fallback when no `prefs.json` `autoheal.mode` and no background trigger exist yet | Same explicit on-demand inspection path (`--check-update`, manual `--auto-heal`, read-only `--doctor`) | Zero background agents or tasks created until you opt in |
+| **`auto`** | Persisted `autoheal.mode = "auto"` (or existing enabled LaunchAgent / Scheduled Task preserved across upgrade) | Background `LaunchAgent` (`WatchPaths` via `AntigravityThemeAutoHeal.app` on macOS) or Scheduled Task (Windows logon + 4h periodic) automatically re-injects when a host update overwrites `app.asar` | Modifies `app.asar` automatically in the background; fails cleanly (`PERMISSION_DENIED` exit `3`) if App Management permission is missing |
+| **`notify (legacy-off)`** | Explicit opt-out via `--disable-auto-heal` / `-DisableAutoHeal` (`disabledByUser = true`) | Same read-only `--doctor` reporting and explicit pending log checks; preserves `custom-theme-autoheal.log` and `AntigravityThemeAutoHeal.app` | Keeps logs and macOS App Management CDHash intact so re-enabling later needs no re-authorization |
+
+- **Switching modes**: Enable automatic background recovery with `./install.sh --enable-auto-heal` (`install.ps1 -EnableAutoHeal` on Windows); disable it while retaining logs and the macOS Helper App with `./install.sh --disable-auto-heal` (`install.ps1 -DisableAutoHeal`).
+- **macOS `AntigravityThemeAutoHeal.app` App Management one-time authorization**:
+  1. When `--enable-auto-heal` runs, macOS builds a minimal local bundle `~/Library/Application Support/antigravity-theme/AntigravityThemeAutoHeal.app` (using Xcode CLT `clang` or system `/usr/bin/osacompile`, ad-hoc signed with identifier `com.django9944.antigravity-theme.autoheal-helper`) — no prebuilt Mach-O binary is shipped in release ZIPs.
+  2. Open **System Settings -> Privacy & Security -> App Management** and toggle on **AntigravityThemeAutoHeal.app** once.
+  3. Upgrades and reinstalls reuse the existing `.app` without rebuilding so its CDHash and macOS permission stay intact; only `--rebuild-auto-heal-helper` forces a rebuild (requiring re-authorization), and `--auto-heal` refuses execution (exit `3`, `event=autoheal.unsafe_engine_dir`) unless the `engine/` directory has mode `0700` owned by you.
 
 #### Python Fallback Engine (`core/asar_patcher.py`) Support Scope
 

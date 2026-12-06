@@ -81,8 +81,11 @@ cmd_uninstall() {
     if agent_ops_allowed; then
         remove_launch_agents || true
     fi
-    if engine_ops_allowed && remove_engine_dir; then
-        ok "$(msg ok_deleted_engine "${ENGINE_DIR:-}")"
+    if engine_ops_allowed; then
+        remove_autoheal_helper_app || true
+        if remove_engine_dir; then
+            ok "$(msg ok_deleted_engine "${ENGINE_DIR:-}")"
+        fi
     fi
 
     echo ""
@@ -176,12 +179,17 @@ cmd_install() {
         persist_prefs_payload_policy "$PAYLOAD_POLICY_ARG" || die "$(msg err_persist_prefs)"
     fi
     local eff_policy="${PAYLOAD_POLICY_ARG:-$(read_prefs_payload_policy)}"
+    local eff_ah_mode
+    eff_ah_mode="$(effective_autoheal_mode)"
 
     prepare_install_stock_backup
 
     ensure_user_dir "$utdir" || die "$(msg err_payload_stage_fail)"
     fix_user_ownership "$udata"
     chmod 700 "$utdir" 2>/dev/null || true
+    if [ "${AUTO_HEAL_RUN:-0}" -eq 0 ]; then
+        persist_prefs_autoheal "$eff_ah_mode" "" "keep" || die "$(msg err_persist_prefs)"
+    fi
 
     STAGING_PAYLOAD_DIR="${utdir}/.staging.$$"
     ROLLBACK_PAYLOAD_DIR="${utdir}/.rollback.$$"
@@ -245,7 +253,7 @@ cmd_install() {
     fi
 
     if [ "${AUTO_HEAL_RUN:-0}" -eq 0 ]; then
-        refresh_engine_and_agents
+        refresh_engine_and_agents "$eff_ah_mode"
     fi
     set_autoheal_result "HEALED"
 

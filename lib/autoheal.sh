@@ -75,6 +75,9 @@ record_autoheal_result() {
 autoheal_on_exit_record() {
     local rc="$1"
     local result="${AUTOHEAL_RESULT:-}"
+    case "$result" in
+        PENDING_NOTIFY|UNSAFE_ENGINE_DIR) return 0 ;;
+    esac
     if [ "$rc" -ne 0 ]; then
         case "$result" in
             ANCHOR_MISSING|PERMISSION_DENIED) ;;
@@ -86,11 +89,118 @@ autoheal_on_exit_record() {
     record_autoheal_result "$result"
 }
 
+effective_autoheal_mode() {
+    local pref_mode
+    pref_mode="$(read_prefs_autoheal_field "mode")"
+    if [ "$pref_mode" = "auto" ] || [ "$pref_mode" = "notify" ]; then
+        printf '%s\n' "$pref_mode"
+        return 0
+    fi
+    if has_any_autoheal_launch_agent; then
+        printf 'auto\n'
+    else
+        printf 'notify\n'
+    fi
+}
+
+display_autoheal_mode() {
+    local pref_mode disabled_flag
+    pref_mode="$(read_prefs_autoheal_field "mode")"
+    disabled_flag="$(read_prefs_autoheal_field "disabledByUser")"
+    if [ "$pref_mode" = "auto" ]; then
+        printf 'auto\n'
+    elif [ "$pref_mode" = "notify" ]; then
+        if [ "$disabled_flag" = "true" ]; then
+            printf 'notify (legacy-off)\n'
+        else
+            printf 'notify\n'
+        fi
+    elif has_any_autoheal_launch_agent; then
+        printf 'auto\n'
+    else
+        printf 'notify (on-demand)\n'
+    fi
+}
+
+engine_dir_mode_summary() {
+    local edir="${ENGINE_DIR:-}" mode="unknown"
+    if [ ! -e "$edir" ]; then
+        printf '%s (missing)\n' "$edir"
+        return 0
+    elif [ -L "$edir" ]; then
+        printf 'symlink (expected 0700)\n'
+        return 0
+    fi
+    if stat -f '%Lp' "$edir" >/dev/null 2>&1; then
+        mode="$(stat -f '%Lp' "$edir" 2>/dev/null || echo unknown)"
+    else
+        mode="$(stat -c '%a' "$edir" 2>/dev/null || echo unknown)"
+    fi
+    if [[ $mode =~ ^[0-7]{3}$ ]]; then
+        mode="0${mode}"
+    fi
+    printf '%s (expected 0700)\n' "$mode"
+}
+
+helper_app_status_summary() {
+    local app
+    app="$(helper_app_path)"
+    if [ ! -e "$app" ]; then
+        printf '%s (not installed)\n' "$app"
+    elif helper_app_is_valid "$app"; then
+        printf '%s (codesign valid)\n' "$app"
+    else
+        printf '%s (codesign invalid)\n' "$app"
+    fi
+}
+
+record_autoheal_pending() {
+    local state="$1" trigger="$2" host="" line=""
+    host="$(read_host_version)"
+    line="$(autoheal_timestamp) event=autoheal.pending state=${state} trigger=${trigger} host=${host} hook=$(version_token_or_unknown "${HOOK_VERSION:-}") theme=$(version_token_or_unknown "${CURRENT_VERSION:-}")"
+    if ensure_user_dir "${USER_DATA_DIR:-}" 2>/dev/null; then
+        rotate_autoheal_log
+        printf '%s\n' "$line" >> "${AUTOHEAL_LOG:-}" 2>/dev/null || true
+        fix_user_ownership "${AUTOHEAL_LOG:-}"
+    fi
+    set_autoheal_result "PENDING_NOTIFY"
+    warn "$(msg warn_ah_pending_notify "$state")"
+}
+
+check_and_log_notify_pending() {
+    local trigger="$1"
+    [ "$(effective_autoheal_mode)" = "notify" ] || return 0
+    if [ -z "${ASAR_PATH:-}" ]; then
+        local saved_ni="${NON_INTERACTIVE:-0}" found_app=""
+        NON_INTERACTIVE=1
+        found_app="$(find_antigravity_app 2>/dev/null || true)"
+        NON_INTERACTIVE="$saved_ni"
+        [ -n "$found_app" ] || return 0
+        APP_PATH="$found_app"
+        ASAR_PATH="${found_app}/Contents/Resources/app.asar"
+    fi
+    [ -f "${ASAR_PATH:-}" ] || return 0
+    if [ -z "${NODE_BIN:-}" ]; then
+        (select_asar_runtime) >/dev/null 2>&1 || return 0
+        select_asar_runtime >/dev/null 2>&1 || return 0
+    fi
+    local asar_state=""
+    asar_state="$(run_asar_engine inspect "${ASAR_PATH:-}" 2>/dev/null || true)"
+    case "$asar_state" in
+        CLEAN|PATCHED_LEGACY)
+            record_autoheal_pending "$asar_state" "$trigger"
+            ;;
+    esac
+}
+
 print_autoheal_report() {
+    local asar_state="${1:-}"
     local escript="${ENGINE_SCRIPT:-}"
     local edir="${ENGINE_DIR:-}"
     local llabel="${LAUNCH_AGENT_LABEL:-}"
     local lplist="${LAUNCH_AGENT_PLIST:-}"
+    local hlabel="${LAUNCH_AGENT_HELPER_LABEL:-}"
+    local hplist="${LAUNCH_AGENT_HELPER_PLIST:-}"
     local leg_label="${LEGACY_LAUNCH_AGENT_LABEL:-}"
     local leg_plist="${LEGACY_LAUNCH_AGENT_PLIST:-}"
     local alog="${AUTOHEAL_LOG:-}"
@@ -100,9 +210,20 @@ print_autoheal_report() {
     else
         printf '%-15s: %s (install.sh missing)\n' "Engine Dir" "$edir"
     fi
-    print_agent_status "LaunchAgent" "Agent Script" "Last Exit Code" "$llabel" "$lplist"
+    printf '%-15s: %s\n' "Engine Dir Mode" "$(engine_dir_mode_summary)"
+    printf '%-15s: %s\n' "Auto-Heal Mode" "$(display_autoheal_mode)"
+    printf '%-15s: %s\n' "Helper App" "$(helper_app_status_summary)"
+    if [ "$(effective_autoheal_mode)" = "notify" ]; then
+        case "$asar_state" in
+            CLEAN|PATCHED_LEGACY)
+                printf '%-15s: yes (%s; run ./install.sh --install)\n' "Pending Heal" "$asar_state"
+                ;;
+        esac
+    fi
+    print_agent_status "Helper Agent" "Helper Binary" "Helper Exit" "$hlabel" "$hplist" 0
+    print_agent_status "LaunchAgent" "Agent Script" "Last Exit Code" "$llabel" "$lplist" 1
     if [ -f "$leg_plist" ]; then
-        print_agent_status "Legacy Agent" "Legacy Script" "Legacy Exit" "$leg_label" "$leg_plist"
+        print_agent_status "Legacy Agent" "Legacy Script" "Legacy Exit" "$leg_label" "$leg_plist" 1
     else
         printf '%-15s: %s (not installed)\n' "Legacy Agent" "$leg_label"
     fi
@@ -122,4 +243,47 @@ autoheal_retry_delay() {
     else
         printf '10\n'
     fi
+}
+
+cmd_disable_auto_heal() {
+    ensure_write_lock_for_session "disable-auto-heal"
+    persist_prefs_autoheal "notify" "true" "keep" || die "$(msg err_persist_prefs)"
+    if ! agent_ops_allowed; then
+        ok "$(msg ok_sandbox_skip_disable)"
+        exit 0
+    fi
+    if ! remove_launch_agents; then
+        ok "$(msg ok_agent_not_enabled)"
+    fi
+    exit 0
+}
+
+cmd_enable_auto_heal() {
+    ensure_write_lock_for_session "enable-auto-heal"
+    local app_mode="clear" app_val=""
+    if [ -n "${CUSTOM_APP_PATH:-}" ] && [ "${APP_PATH:-}" != "/Applications/Antigravity.app" ]; then
+        app_mode="set"
+        app_val="${APP_PATH:-}"
+    fi
+    persist_prefs_autoheal "auto" "false" "$app_mode" "$app_val" || die "$(msg err_persist_prefs)"
+    if engine_ops_allowed; then
+        sync_engine_dir || die "$(msg err_engine_sync_abort)"
+    fi
+    if ! agent_ops_allowed; then
+        ok "$(msg ok_sandbox_skip_enable)"
+        exit 0
+    fi
+    local escript="${ENGINE_SCRIPT:-}"
+    [ -f "$escript" ] || die "$(msg err_engine_script_missing "$escript")"
+    ensure_autoheal_helper_app 0 || die "$(msg err_helper_app_build)"
+    install_launch_agent || die "$(msg err_plist_write_abort "${LAUNCH_AGENT_HELPER_PLIST:-}")"
+    if cleanup_legacy_launch_agent; then
+        ok "$(msg ok_agent_migrated_short "${LEGACY_LAUNCH_AGENT_LABEL:-}")"
+    fi
+    ok "$(msg ok_autoheal_enabled "${LAUNCH_AGENT_HELPER_LABEL:-}")"
+    note_gray_indent "$(msg label_watch_target "${ASAR_PATH:-}")"
+    note_gray_indent "$(msg label_helper_app "$(helper_app_path)")"
+    note_gray_indent "$(msg label_tcc_app_management_hint)"
+    note_gray_indent "$(msg label_disable_cmd)"
+    exit 0
 }
