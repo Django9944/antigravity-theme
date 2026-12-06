@@ -20,9 +20,29 @@ except ImportError:
 CORE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_MANIFEST_PATH = os.path.join(os.path.dirname(CORE_DIR), "manifest.json")
 DEFAULT_HOOK_BODY_PATH = os.path.join(CORE_DIR, "hook-body.js")
+SUPPORTED_PROTOCOL = 4
 FUSE_SENTINEL = b"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX"
 
 _CONFIG_CACHE = {}
+
+
+def detect_hook_protocol(text, cfg=None):
+    if not text:
+        return None
+    max_proto = None
+    for m in re.finditer(r"Antigravity Custom Theme Hook v(\d+)(?:\s*\(proto=(\d+)\))?", str(text)):
+        raw_proto = m.group(2) or m.group(1)
+        try:
+            proto = int(raw_proto)
+        except ValueError:
+            continue
+        if max_proto is None or proto > max_proto:
+            max_proto = proto
+    if max_proto is not None:
+        return max_proto
+    if isinstance(cfg, dict) and cfg.get("legacy_marker") and cfg["legacy_marker"] in str(text):
+        return 1
+    return None
 
 
 def load_manifest(manifest_path=DEFAULT_MANIFEST_PATH):
@@ -616,6 +636,14 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
             return 1
 
         buf, data_start, json_len, tree, u_path, u_node, off, sz, content = parse_asar(target_asar, cfg)
+        detected_proto = detect_hook_protocol(content, cfg)
+        protocol_mismatch = detected_proto is not None and detected_proto > SUPPORTED_PROTOCOL
+        mismatch_line = (
+            f"PROTOCOL_MISMATCH expected={SUPPORTED_PROTOCOL} actual={detected_proto} resolution=run-install-from-newer-release"
+        )
+        if protocol_mismatch and action in ("inject", "strip"):
+            print(mismatch_line, file=sys.stderr)
+            return 5
         has_current = cfg["hook_start"] in content and cfg["hook_end"] in content
         has_outdated = (not has_current) and bool(cfg["outdated_hook_re"].search(content))
         has_legacy = cfg["legacy_marker"] in content
@@ -632,6 +660,8 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
         )
 
         if action == "inspect":
+            if protocol_mismatch:
+                print(mismatch_line, file=sys.stderr)
             if output_asar == "--json":
                 # Keep byte-identical with core/asar-patcher.js: compact JSON, same key order, exit 0 whenever it parses.
                 print(
@@ -644,6 +674,7 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
                             "hasAnchor": has_anchor,
                         },
                         separators=(",", ":"),
+                        ensure_ascii=False,
                     )
                 )
                 return 0
@@ -658,6 +689,8 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
             return 0
 
         if action == "doctor":
+            if protocol_mismatch:
+                print(mismatch_line, file=sys.stderr)
             doc_json, doc_user_data_dir = parse_doctor_options(rest[2:])
             integ_ok = verify_integrity(buf, data_start, u_node)
             bounds_ok = verify_all_bounds(buf, data_start, tree)
@@ -687,7 +720,7 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
                 if user_data_info is not None:
                     doc_report["runtimeHealth"] = user_data_info["runtimeHealth"]
                     doc_report["injectionSurface"] = user_data_info["injectionSurface"]
-                print(json.dumps(doc_report, indent=2))
+                print(json.dumps(doc_report, separators=(",", ":"), ensure_ascii=False))
             else:
                 run_as_node_flag = fuses.get("runAsNodeEnabled")
                 run_as_node_label = "Enabled" if run_as_node_flag is True else ("Disabled" if run_as_node_flag is False else "Unavailable")
@@ -729,6 +762,8 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
             return 0 if (has_anchor and integ_ok and bounds_ok and fuse_safe) else 2
 
         if action == "verify-patched":
+            if protocol_mismatch:
+                print(mismatch_line, file=sys.stderr)
             integ_ok = verify_integrity(buf, data_start, u_node)
             bounds_ok = verify_all_bounds(buf, data_start, tree)
             has_candidates = (
@@ -746,6 +781,8 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
             return 1
 
         if action == "verify-clean":
+            if protocol_mismatch:
+                print(mismatch_line, file=sys.stderr)
             integ_ok = verify_integrity(buf, data_start, u_node)
             bounds_ok = verify_all_bounds(buf, data_start, tree)
             if not has_current and not has_outdated and not has_legacy and has_anchor and integ_ok and bounds_ok:
@@ -811,7 +848,7 @@ def main(argv=None):
 
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
     if hasattr(sys.stderr, "reconfigure"):
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace", newline="\n")
     sys.exit(main(sys.argv[1:]))

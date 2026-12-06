@@ -109,6 +109,7 @@ msg_template_en() {
         err_invalid_payload_policy) printf '%s' 'Invalid payload policy: {0} (expected record or block)' ;;
         err_write_lock_timeout) printf '%s' 'Timed out waiting for write lock: {0}' ;;
         err_payload_block_verify) printf '%s' 'Payload integrity verification failed under block policy; aborted before patching app.asar.' ;;
+        err_protocol_mismatch) printf '%s' 'ASAR hook protocol is newer than this installer supports; install from a newer release of antigravity-theme.' ;;
         err_payload_stage_fail) printf '%s' 'Failed to stage or verify theme payloads; rolled back previous files.' ;;
         err_unknown_arg) printf '%s' 'Unknown option: {0} (run --help for usage)' ;;
         warn_engine_foreign) printf '%s' 'Engine directory exists and was not created by this theme; skipped sync: {0}' ;;
@@ -267,6 +268,7 @@ msg_template_zh() {
         err_invalid_payload_policy) printf '%s' '无效的载荷策略: {0} (仅支持 record 或 block)' ;;
         err_write_lock_timeout) printf '%s' '等待写锁超时: {0}' ;;
         err_payload_block_verify) printf '%s' 'block 策略下写后载荷完整性校验失败，已在修改 app.asar 前终止并回滚。' ;;
+        err_protocol_mismatch) printf '%s' '检测到 app.asar 内置 Hook 协议版本高于当前安装器支持上限，请使用最新版 antigravity-theme 重新安装或卸载。' ;;
         err_payload_stage_fail) printf '%s' '暂存或替换载荷文件失败，已回滚原有文件。' ;;
         err_unknown_arg) printf '%s' '未知参数: {0} (使用 --help 查看用法)' ;;
         warn_engine_foreign) printf '%s' '引擎目录已存在且不是本主题创建的，已跳过同步：{0}' ;;
@@ -2172,7 +2174,14 @@ if [ "$MODE" = "uninstall" ]; then
     if [ "$ASAR_HAS_HOOK" -eq 1 ]; then
         TMP_RESTORE="${ASAR_PATH}.restore.tmp"
         rm -f "$TMP_RESTORE"
-        if run_asar_engine strip "$ASAR_PATH" "$TMP_RESTORE" >/dev/null \
+        STRIP_RC=0
+        run_asar_engine strip "$ASAR_PATH" "$TMP_RESTORE" >/dev/null || STRIP_RC=$?
+        if [ "$STRIP_RC" -eq 5 ]; then
+            rm -f "$TMP_RESTORE"
+            printf '%b[X] %s%b\n' "${C_RED:-}" "$(msg err_protocol_mismatch)" "${C_RESET:-}" >&2
+            exit 5
+        fi
+        if [ "$STRIP_RC" -eq 0 ] \
             && run_asar_engine verify-clean "$TMP_RESTORE" >/dev/null; then
             replace_asar_atomically "$TMP_RESTORE"
             remove_stock_backup
@@ -2275,7 +2284,14 @@ else
         info "$(msg info_bak_healing)"
         TMP_STOCK="${BACKUP_PATH}.tmp.$$"
         rm -f "$TMP_STOCK"
-        if run_asar_engine strip "$ASAR_PATH" "$TMP_STOCK" >/dev/null \
+        HEAL_STRIP_RC=0
+        run_asar_engine strip "$ASAR_PATH" "$TMP_STOCK" >/dev/null || HEAL_STRIP_RC=$?
+        if [ "$HEAL_STRIP_RC" -eq 5 ]; then
+            rm -f "$TMP_STOCK"
+            printf '%b[X] %s%b\n' "${C_RED:-}" "$(msg err_protocol_mismatch)" "${C_RESET:-}" >&2
+            exit 5
+        fi
+        if [ "$HEAL_STRIP_RC" -eq 0 ] \
             && run_asar_engine verify-clean "$TMP_STOCK" >/dev/null; then
             if ! mv -f "$TMP_STOCK" "$BACKUP_PATH"; then
                 rm -f "$TMP_STOCK"
@@ -2400,7 +2416,14 @@ ok "$(msg ok_payloads_deployed "$USER_THEME_DIR")"
 TMP_ASAR="${ASAR_PATH}.tmp.$$"
 rm -f "$TMP_ASAR"
 
-if INJECT_OUT="$(run_asar_engine inject "$ASAR_PATH" "$TMP_ASAR")"; then
+INJECT_RC=0
+INJECT_OUT="$(run_asar_engine inject "$ASAR_PATH" "$TMP_ASAR")" || INJECT_RC=$?
+if [ "$INJECT_RC" -eq 5 ]; then
+    rm -f "$TMP_ASAR"
+    printf '%b[X] %s%b\n' "${C_RED:-}" "$(msg err_protocol_mismatch)" "${C_RESET:-}" >&2
+    exit 5
+fi
+if [ "$INJECT_RC" -eq 0 ]; then
     if run_asar_engine verify-patched "$TMP_ASAR" >/dev/null 2>&1; then
         if mv -f "$TMP_ASAR" "$ASAR_PATH"; then
             DELTA_BYTES="${INJECT_OUT#INJECT_OK:}"

@@ -1788,3 +1788,16 @@ describe('Dual-Line Test Summary Formatter (OPT-07 / TS-23)', () => {
     expect(rendered.split('\n')).toHaveLength(2);
   });
 });
+
+describe('Documentation Support Scope & Exit Codes (OPT-04 / TS-28)', () => {
+  it('documents Python fallback scope and exit codes 0-6 in both README.md and README.zh-CN.md', () => {
+    for (const rel of ['README.md', 'README.zh-CN.md']) {
+      const content = readFileSync(resolve(ROOT_DIR, rel), 'utf8');
+      expect(content).toContain('core/asar_patcher.py');
+      expect(content).toContain('PROTOCOL_MISMATCH');
+      for (const code of ['`0`', '`1`', '`2`', '`3`', '`4`', '`5`', '`6`']) {
+        expect(content).toContain(code);
+      }
+    }
+  });
+});
