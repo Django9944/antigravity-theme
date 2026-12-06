@@ -59,6 +59,9 @@ jobs:
       - name: Run Schema, Contrast, Shiki & Script Tests
         run: pnpm test
 
+      - name: Check governance docs & signature claims
+        run: pnpm check:docs
+
       - name: Lint Unix shell scripts (shellcheck v0.11.0)
         run: |
           SC_VERSION="v0.11.0"
@@ -150,6 +153,45 @@ jobs:
       - name: Verify Unix shell script syntax
         if: runner.os != 'Windows'
         run: bash -n install.sh install.command uninstall.command 检查更新.command check-update.command
+
+      - name: Verify macOS synthetic .app codesign seal impact
+        if: runner.os == 'macOS'
+        run: |
+          app_dir="${RUNNER_TEMP}/SyntheticHost.app"
+          rm -rf "$app_dir"
+          mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
+          printf 'int main(void) { return 0; }\n' > "${RUNNER_TEMP}/synthetic_main.c"
+          clang "${RUNNER_TEMP}/synthetic_main.c" -o "$app_dir/Contents/MacOS/SyntheticHost"
+          cat > "$app_dir/Contents/Info.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key>
+            <string>SyntheticHost</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.example.synthetic</string>
+            <key>CFBundleName</key>
+            <string>SyntheticHost</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleVersion</key>
+            <string>1</string>
+          </dict>
+          </plist>
+          EOF
+          printf 'original-asar-bytes\n' > "$app_dir/Contents/Resources/app.asar"
+          codesign --force --deep -s - --identifier com.example.synthetic "$app_dir"
+          codesign --verify --deep --strict "$app_dir"
+          printf 'tampered-asar-bytes\n' > "$app_dir/Contents/Resources/app.asar"
+          set +e
+          verify_out=$(codesign --verify --deep --strict --verbose=2 "$app_dir" 2>&1)
+          verify_rc=$?
+          set -e
+          rm -rf "$app_dir" "${RUNNER_TEMP}/synthetic_main.c"
+          echo "$verify_out"
+          test "$verify_rc" -ne 0
+          echo "$verify_out" | grep -Fq "sealed resource is missing or invalid"
 
       - name: Lint Windows PowerShell script (PSScriptAnalyzer 1.24.0)
         if: runner.os == 'Windows'

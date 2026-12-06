@@ -3,7 +3,8 @@ node_modules/
 .dist-staging/
 _site/
 coverage/
-docs/
+docs/*
+!docs/disallowed-terms.json
 release/
 test-results/
 playwright-report/

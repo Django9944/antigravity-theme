@@ -12,7 +12,7 @@
 >
 > **[产品愿景 (Vision)](./VISION.md) · [Agent 协作指南 (Agents)](./AGENTS.md) · [贡献指南 (Contributing)](./CONTRIBUTING.md) · [安全策略 (Security)](./SECURITY.md) · [行为准则 (Code of Conduct)](./CODE_OF_CONDUCT.md) · [社区讨论 (Discussions)](https://github.com/Django9944/antigravity-theme/discussions)**
 
-**Antigravity Theme**（`@django9944/antigravity-theme`）是一套专为 **Antigravity 2.0 Agent 桌面端应用** 打造的开源 **OKLCH 磨砂与极光玻璃主题系统 + 零重签跨平台桌面安装器**（覆盖 **7 大主题色系 × Dark/Light 共 14 款变体 + 一键还原 `Stock` 原版**，支持 `macOS` 与 `Windows`）。双击脚本即可无损安装，**不改动 `Info.plist` 与 `_CodeSignature`，保留 macOS TCC 系统权限**，并可在应用右上角悬浮胶囊菜单随时实时切换色系或导出一整套标准 Design Token。
+**Antigravity Theme**（`@django9944/antigravity-theme`）是一套专为 **Antigravity 2.0 Agent 桌面端应用** 打造的开源 **OKLCH 磨砂与极光玻璃主题系统 + 跨平台免重签桌面安装器**（覆盖 **7 大主题色系 × Dark/Light 共 14 款变体 + 一键还原 `Stock` 原版**，支持 `macOS` 与 `Windows`）。双击脚本即可安装，**不改动主二进制、`Info.plist` 与 `_CodeSignature`，依托宿主 `designated requirement` 保留 macOS TCC 系统权限与正常启动**（修改 `app.asar` 会使整包 `CodeResources` 封印校验失效，卸载可恢复；详见 [代码签名影响](./SECURITY.md#code-signature-impact)），并可在应用右上角悬浮胶囊菜单随时实时切换色系或导出一整套标准 Design Token。
 
 > [!NOTE]
 > **适用范围边界**：本项目仅面向 **Antigravity 2.0 Agent 桌面端应用**（左侧边栏 · 对话画布 · 右侧辅助面板），并非代码编辑器主题（不包含 Antigravity IDE、VS Code 及其他编辑器）。
@@ -47,6 +47,13 @@
 
 **macOS（`install.sh` — `Hook v3`）**
 
+### 已知可用版本矩阵
+
+| 宿主版本 | 主题版本 | 最低可直升版本 | 验证日期 | 来源 |
+| :--- | :--- | :--- | :--- | :--- |
+| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | macOS 真机实测 + `antigravity-watch.yml` |
+| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
+
 ```bash
 ./install.sh --install             # 备份原厂 app.asar、注入 Hook v3 并分发 current.css / current.js
 ./install.sh --doctor              # 只读诊断当前 Antigravity 的锚点兼容性与 SHA-256 完整性
@@ -73,7 +80,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 ### 首次运行说明
 
 - **macOS Gatekeeper 隔离属性**：从网络下载并解压的压缩包带有 `com.apple.quarantine` 标记。首次双击 `install.command` 可通过「右键 -> 打开」确认运行，或在终端对解压目录执行：
-  ```bash
+  ### 已知可用版本矩阵
+
+| 宿主版本 | 主题版本 | 最低可直升版本 | 验证日期 | 来源 |
+| :--- | :--- | :--- | :--- | :--- |
+| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | macOS 真机实测 + `antigravity-watch.yml` |
+| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
+
+```bash
   xattr -dr com.apple.quarantine ./antigravity-theme-*-macos
   ```
 - **macOS「App 管理」权限与后台自愈说明**：修改 `/Applications/Antigravity.app` 需要在 **系统设置 -> 隐私与安全性 -> App 管理** 中允许终端（或启动器）。此外，macOS 会限制后台 `LaunchAgent` 直接写入 `/Applications/*.app`：当 Antigravity 升级覆盖 `app.asar` 后，后台自愈若受限会在日志记录 `PERMISSION_DENIED`；此时重新双击 `install.command` 或运行 `./install.sh --install` 即可恢复。
@@ -93,6 +107,13 @@ Antigravity Theme（`Hook v3`）仅写入以下位置，且绝不改动 `Info.pl
 | **自愈运行日志与通知状态** | `~/Library/Application Support/Antigravity/custom-theme-autoheal.{log,state}` | `%APPDATA%\Antigravity\custom-theme-autoheal.log` |
 
 运行 `--uninstall`（macOS）或 `-Uninstall`（Windows）会从当前 `app.asar` 剥离注入钩子（仅当 `app.asar.stock.json` 校验版本与 SHA-256 一致且剥离失败时才使用原厂备份回退，绝不用旧版备份覆盖新版客户端），同时自动清理 `custom-theme/`、自愈 `engine/` 目录以及新旧版 LaunchAgent / 计划任务。如需连同原厂备份与历史日志一并手动清除，可在卸载后执行：
+
+### 已知可用版本矩阵
+
+| 宿主版本 | 主题版本 | 最低可直升版本 | 验证日期 | 来源 |
+| :--- | :--- | :--- | :--- | :--- |
+| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | macOS 真机实测 + `antigravity-watch.yml` |
+| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
 
 ```bash
 # macOS 可选：清理原厂备份目录与自愈日志
@@ -130,10 +151,20 @@ Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$en
 ## 为什么选择 Antigravity Theme？（核心架构与安全亮点）
 
 - **科学对比度门禁（`OKLCH` + `APCA`/`WCAG 2.1`）**：全部 14 套变体均在纯白 `#FFFFFF` 与纯黑 `#000000` 极端壁纸下通过自动化 `APCA`（`L1 ≥ 75`、`L2 ≥ 60`、`L3 ≥ 45`）与 `WCAG 2.1` 校验，并提供不透明 `@media (prefers-reduced-transparency: reduce)` 降级保护。
-- **跨平台零重签 ASAR 引擎（`core/asar-patcher.js`，`Hook v3`）**：精确重算 ASAR 头部 JSON 偏移与文件级 / 4 MB 分块 `SHA-256` 校验和，绝不触碰 `Info.plist` 与 `_CodeSignature`，完整保留 macOS 辅助功能与录屏等 TCC 权限。
+- **跨平台免重签 ASAR 引擎（`core/asar-patcher.js`，`Hook v3`）**：精确重算 ASAR 头部 JSON 偏移与文件级 / 4 MB 分块 `SHA-256` 校验和，不改动主二进制、`Info.plist` 与 `_CodeSignature`，依托宿主 `designated requirement` 保留正常启动与 macOS 辅助功能、录屏等 TCC 权限；完整应用包 `CodeResources` 封印校验（seal verification）在补丁期间会提示资源已修改，运行 `--uninstall` 可字节级恢复。
 - **自动自愈与安全热更新（`core/updater.js`）**：更新前强制核验 `SHA256SUMS.txt`；当 `hookVersion` 不变时执行免重启热替换 `current.{css,js}`；执行 `--uninstall` 可字节级还原 `app.asar.stock`。
 - **双路官方上游自动巡检**：`.github/workflows/upstream-sync.yml` 每周监测官方更新日志 CSS 变量，`.github/workflows/antigravity-watch.yml` 每日拉取官方 Electron 安装包实测真实 `app.asar` 注入兼容性。
 - **单一管线多端 Design Token 导出（`@django9944/antigravity-theme`）**：同一份 TypeScript `SemanticIR` 确定性编译生成 `theme.json`（W3C DTCG）、`variables.css`（`--color-*` 与 `--agy-*`）、`code-theme.json`（Shiki）、`mermaid.json` 与桌面端运行时 `dist/runtime/current.{css,js}`。
+
+### 代码签名影响与受影响部署场景
+
+修改 `app.asar` 会使宿主应用包 `Contents/_CodeSignature/CodeResources` 封印校验（seal verification）报告资源变更（详见 [`SECURITY.md#code-signature-impact`](./SECURITY.md#code-signature-impact)）。以下三类受严格签名校验约束的场景不建议部署 ASAR 注入：
+
+| 受影响部署场景 | 影响与说明 |
+| :--- | :--- |
+| **MDM 管控设备** | 强制执行 `codesign --verify --deep --strict` 合规策略的 MDM 环境会将 `app.asar` 变更判为封印校验失败。 |
+| **依赖签名校验的安全软件** | 对完整应用包执行 `CodeResources` 完整性巡检的 EDR / 安全代理可能会拦截或隔离已打补丁的应用。 |
+| **需公证分发的二次分发** | Apple 公证（Notarization）要求整包密封签名完整，修改后的 `.app` 无法直接通过公证或二次分发。 |
 
 ## Release 三端产物与 NPM 子路径导出
 
@@ -174,6 +205,13 @@ gh attestation verify antigravity-theme-v<ver>-macos.zip --repo Django9944/antig
 - **当前版本**：`v0.3.5`
 - **发布渠道**：[GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) 与 [npm（`@django9944/antigravity-theme`）](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **开源协议**：[MIT License](./LICENSE)
+
+### 已知可用版本矩阵
+
+| 宿主版本 | 主题版本 | 最低可直升版本 | 验证日期 | 来源 |
+| :--- | :--- | :--- | :--- | :--- |
+| `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | macOS 真机实测 + `antigravity-watch.yml` |
+| `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
 
 ```bash
 pnpm install
@@ -289,7 +327,8 @@ pnpm preview          # 在 http://127.0.0.1:4173/preview/ 启动三栏交互仿
 | 产品愿景与不合并边界（`What We Will Not Merge`） | [`VISION.md`](./VISION.md) |
 | AI Agent 协作与架构分层守则 | [`AGENTS.md`](./AGENTS.md) |
 | 贡献指南与人类所有权签字规范（Human Ownership Policy） | [`CONTRIBUTING.md`](./CONTRIBUTING.md) |
-| 安全模型、零重签 ASAR 信任边界与漏洞上报 | [`SECURITY.md`](./SECURITY.md) |
+| 安全模型、ASAR 信任边界与漏洞上报 | [`SECURITY.md`](./SECURITY.md) |
+| 维护者职责与交接清单 | [`MAINTAINERS.md`](./MAINTAINERS.md) |
 | 社区行为准则（Contributor Covenant v2.1） | [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md) |
 | 第三方开源组件声明 | [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) |
 

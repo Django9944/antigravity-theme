@@ -37,7 +37,7 @@ jobs:
             --timeout 20
             --max-concurrency 3
             --no-progress
-            README.md README.zh-CN.md VISION.md AGENTS.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md THIRD_PARTY_NOTICES.md CHANGELOG.md
+            README.md README.zh-CN.md VISION.md AGENTS.md CONTRIBUTING.md SECURITY.md MAINTAINERS.md CODE_OF_CONDUCT.md THIRD_PARTY_NOTICES.md CHANGELOG.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
