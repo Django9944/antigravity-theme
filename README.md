@@ -30,7 +30,7 @@
 
 ### 3-Step Desktop Onboarding
 
-1. **Download**: Grab **`antigravity-theme-v0.3.5-macos.zip`** or **`antigravity-theme-v0.3.5-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
+1. **Download**: Grab **`antigravity-theme-v0.3.6-macos.zip`** or **`antigravity-theme-v0.3.6-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
 2. **One-Click Install (Double-Click Launchers)**:
 
 | Action | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -202,7 +202,7 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 
 ## Project Status & Local Development
 
-- **Current Version**: `v0.3.5`
+- **Current Version**: `v0.3.6`
 - **Distribution**: [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) (`ZIP` bundles + `SHA256SUMS.txt`) & [npm (`@django9944/antigravity-theme`)](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **License**: [MIT License](./LICENSE)
 
@@ -232,7 +232,11 @@ pnpm preview          # Launch interactive 3-pane preview at http://127.0.0.1:41
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.3.5](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.5) (Latest Release)
+### [v0.3.6](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.6) (Latest Release)
+
+- 99c2896: Allow transitional `engine-files.json`, single-level `lib/*.{sh,ps1}`, and `i18n/*.{sh,ps1}` files across all updater allowlist checkpoints (`assertStagingAllowlist`, `applyUpdate`, and `copyDirContents`) so `>= v0.3.5` installations can self-update cleanly to `v0.5.0`.
+
+### [v0.3.5](https://github.com/Django9944/antigravity-theme/releases/tag/v0.3.5)
 
 - 8d91671: Prevent floating portal rules from painting transparent Settings dropdown backdrops, overlays, and positioner wrappers opaque while keeping dropdown menus and submenus 100% opaque.
 
