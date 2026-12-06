@@ -357,8 +357,20 @@ function writeFuseBlockedFramework(appDir) {
     );
 }
 
+const TEST_SCOPE = process.env.AGT_ASAR_TEST_SCOPE || 'all';
+const WINDOWS_PS_TEST_RE =
+    /^(?:Windows |install\.sh and install\.ps1 |TS-04, TS-06, TS-07 & TS-27 \(install\.ps1\)|TS-18 \(Windows\)|TS-19 \(OPT-05\)|TS-24 \(OPT-08\))/;
+
+function shouldRunTest(name) {
+    if (TEST_SCOPE === 'windows-ps') {
+        return WINDOWS_PS_TEST_RE.test(name);
+    }
+    return true;
+}
+
 let passed = 0;
 function test(name, fn) {
+    if (!shouldRunTest(name)) return;
     try {
         fn();
         passed++;
@@ -371,6 +383,7 @@ function test(name, fn) {
 }
 
 async function testAsync(name, fn) {
+    if (!shouldRunTest(name)) return;
     try {
         await fn();
         passed++;
@@ -6215,6 +6228,14 @@ try {
     );
 } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
+if (TEST_SCOPE === 'windows-ps') {
+    const minExpected = process.platform === 'win32' ? 12 : 1;
+    if (passed < minExpected) {
+        console.error(`AGT_ASAR_TEST_SCOPE=windows-ps matched only ${passed} test(s); expected at least ${minExpected}.`);
+        process.exitCode = 1;
+    }
 }
 
 if (process.exitCode && process.exitCode !== 0) {
