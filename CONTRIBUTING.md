@@ -46,7 +46,8 @@ Automated `pnpm preview` and unit tests do not cover every host Portal or modal 
    - All color changes must pass `APCA` (`L1 >= 75`, `L2 >= 60`, `L3 >= 45`) and `WCAG 2.1` checks across worst-case `#FFFFFF` / `#000000` glass compositing (`tests/contrast.test.ts`) and `@media (prefers-reduced-transparency: reduce)` opaque fallback checks (`tests/schema.test.ts`).
    - All desktop installer or `core/` changes must preserve macOS `_CodeSignature` / `Info.plist`, pass 4 MB block SHA-256 integrity checks, and pass `pnpm test:asar`.
 5. **Release & Bilingual README Sync**: Add a Changeset (`pnpm changeset`) for user-facing changes. Version bumps (`pnpm ci:version` / `pnpm sync:readme`) automatically synchronize iteration history into `CHANGELOG.md`, [README.md](README.md), and [README.zh-CN.md](README.zh-CN.md).
-6. **Allow Maintainer Edits**: Keep **Allow edits by maintainers** enabled on fork PRs so maintainers can assist with final verification.
+6. **Token-First Host CSS**: When adapting new Antigravity surfaces, prefer extending Tailwind/Radix/`--ag-*` bridge tokens in `src/adapters/runtime-bundle.ts` over duplicating selector blocks across `src/runtime/styles/host-surfaces.css` and `src/runtime/styles/host-dark-overrides.css`. Broad floating portal selectors without backdrop/positioner exclusions are forbidden and gated by `pnpm audit:css`.
+7. **Allow Maintainer Edits**: Keep **Allow edits by maintainers** enabled on fork PRs so maintainers can assist with final verification.
 
 ## AI-Assisted Contributions (Human Ownership Policy)
 
