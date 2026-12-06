@@ -176,15 +176,33 @@ function assertStockBackupMetadata(metaPath, stockBuf, expectedHostVersion) {
 // HEAL-01..04 / WIN-03 fixtures: the stable engine directory, auto-heal agents and the result log.
 const LAUNCH_AGENT_LABEL = 'com.django9944.antigravity-theme.autoheal';
 const LEGACY_LAUNCH_AGENT_LABEL = 'com.django9944.antigravity-custom-themes.autoheal';
-const ENGINE_SHARED_FILES = [
-    'manifest.json',
-    'core/asar-patcher.js',
-    'core/hook-body.js',
-    'core/updater.js',
-    'core/package.json',
-    'dist/runtime/current.css',
-    'dist/runtime/current.js'
-];
+const ENGINE_FILES_PATH = path.join(ROOT, 'engine-files.json');
+
+function loadEngineFilesManifest() {
+    return JSON.parse(fs.readFileSync(ENGINE_FILES_PATH, 'utf8'));
+}
+
+function getEngineSyncFilesForPlatform(platform) {
+    const manifest = loadEngineFilesManifest();
+    return manifest.entries
+        .filter((e) => (e.role === 'engine' || e.role === 'dist') && (e.platform === 'all' || e.platform === platform))
+        .map((e) => e.path);
+}
+
+function copyInstallerSandboxBundle(destDir, installScript) {
+    const platform = installScript === 'install.sh' ? 'macos' : 'windows';
+    for (const rel of getEngineSyncFilesForPlatform(platform)) {
+        const src = path.join(ROOT, ...rel.split('/'));
+        const dst = path.join(destDir, ...rel.split('/'));
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.copyFileSync(src, dst);
+        if (rel.endsWith('.sh')) {
+            try {
+                fs.chmodSync(dst, 0o755);
+            } catch {}
+        }
+    }
+}
 const AUTOHEAL_RESULT_RE =
     /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}([+-]\d{2}:\d{2})) (OK|HEALED|DEFERRED|ANCHOR_MISSING|PERMISSION_DENIED|ERROR) host=(\S+) hook=(\S+) theme=(\S+)$/;
 const INSPECT_ATTEMPT_RE = /inspect [1-3]\/3/g;
@@ -223,10 +241,8 @@ function assertAutoHealResults(logPath, expected) {
 
 /** The engine dir holds byte-identical copies of the running bundle and the swap leaves no temp siblings. */
 function assertEngineDir(engineDir, installScript) {
-    const files =
-        installScript === 'install.sh'
-            ? [installScript, 'core/asar_patcher.py', ...ENGINE_SHARED_FILES]
-            : [installScript, ...ENGINE_SHARED_FILES];
+    const platform = installScript === 'install.sh' ? 'macos' : 'windows';
+    const files = getEngineSyncFilesForPlatform(platform);
     for (const rel of files) {
         const copy = path.join(engineDir, ...rel.split('/'));
         assert.ok(fs.existsSync(copy), `engine dir must contain ${rel}`);
@@ -595,23 +611,25 @@ try {
             return m[1];
         };
 
-        const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
-        const shEnRegion = extractRegion(shText, '#region I18nEn', '#endregion I18nEn', 'install.sh');
-        const shZhRegion = extractRegion(shText, '#region I18nZh', '#endregion I18nZh', 'install.sh');
+        const shEnText = fs.readFileSync(path.join(ROOT, 'i18n', 'en.sh'), 'utf8');
+        const shZhText = fs.readFileSync(path.join(ROOT, 'i18n', 'zh.sh'), 'utf8');
+        const shEnRegion = extractRegion(shEnText, '#region I18nEn', '#endregion I18nEn', 'i18n/en.sh');
+        const shZhRegion = extractRegion(shZhText, '#region I18nZh', '#endregion I18nZh', 'i18n/zh.sh');
         const parseShKeys = (block) => [...block.matchAll(/^\s*([a-z0-9_]+)\)\s*printf/gm)].map((m) => m[1]).sort();
         const shEnKeys = parseShKeys(shEnRegion);
         const shZhKeys = parseShKeys(shZhRegion);
-        assert.ok(shEnKeys.length >= 20, `expected >= 20 i18n keys in install.sh, got ${shEnKeys.length}`);
-        assert.deepEqual(shEnKeys, shZhKeys, 'install.sh en and zh message tables must have identical keys');
+        assert.ok(shEnKeys.length >= 20, `expected >= 20 i18n keys in i18n/*.sh, got ${shEnKeys.length}`);
+        assert.deepEqual(shEnKeys, shZhKeys, 'i18n/en.sh and i18n/zh.sh message tables must have identical keys');
 
-        const ps1Text = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
-        const psEnRegion = extractRegion(ps1Text, '#region I18nEn', '#endregion I18nEn', 'install.ps1');
-        const psZhRegion = extractRegion(ps1Text, '#region I18nZh', '#endregion I18nZh', 'install.ps1');
+        const psEnText = fs.readFileSync(path.join(ROOT, 'i18n', 'en.ps1'), 'utf8');
+        const psZhText = fs.readFileSync(path.join(ROOT, 'i18n', 'zh.ps1'), 'utf8');
+        const psEnRegion = extractRegion(psEnText, '#region I18nEn', '#endregion I18nEn', 'i18n/en.ps1');
+        const psZhRegion = extractRegion(psZhText, '#region I18nZh', '#endregion I18nZh', 'i18n/zh.ps1');
         const parsePsKeys = (block) => [...block.matchAll(/^\s*([a-z0-9_]+)\s*=/gm)].map((m) => m[1]).sort();
         const psEnKeys = parsePsKeys(psEnRegion);
         const psZhKeys = parsePsKeys(psZhRegion);
-        assert.ok(psEnKeys.length >= 20, `expected >= 20 i18n keys in install.ps1, got ${psEnKeys.length}`);
-        assert.deepEqual(psEnKeys, psZhKeys, 'install.ps1 en and zh message tables must have identical keys');
+        assert.ok(psEnKeys.length >= 20, `expected >= 20 i18n keys in i18n/*.ps1, got ${psEnKeys.length}`);
+        assert.deepEqual(psEnKeys, psZhKeys, 'i18n/en.ps1 and i18n/zh.ps1 message tables must have identical keys');
 
         if (process.platform === 'darwin' || process.platform === 'linux') {
             const cleanLocaleEnv = { ...process.env };
@@ -684,42 +702,53 @@ try {
 
     test('install.ps1 enforces StrictMode, current PowerShell relaunch, Y-default close prompt, and safe uninstall order (Task 40)', () => {
         const ps1Text = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
-        const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+        const psPathsText = fs.readFileSync(path.join(ROOT, 'lib', 'paths.ps1'), 'utf8');
+        const psRuntimeText = fs.readFileSync(path.join(ROOT, 'lib', 'runtime.ps1'), 'utf8');
+        const psUpdateOpsText = fs.readFileSync(path.join(ROOT, 'lib', 'update-ops.ps1'), 'utf8');
+        const shRuntimeText = fs.readFileSync(path.join(ROOT, 'lib', 'runtime.sh'), 'utf8');
         assert.match(ps1Text, /^\s*Set-StrictMode\s+-Version\s+Latest\b/m, 'install.ps1 must enable Set-StrictMode -Version Latest');
-        assert.match(ps1Text, /function\s+Get-CurrentPowerShellExe\b/, 'install.ps1 must define Get-CurrentPowerShellExe');
+        assert.match(psPathsText, /function\s+Get-CurrentPowerShellExe\b/, 'lib/paths.ps1 must define Get-CurrentPowerShellExe');
         assert.doesNotMatch(
-            ps1Text,
+            `${ps1Text}\n${psUpdateOpsText}`,
             /&\s+powershell\.exe\s+@reArgs/,
             'self-relaunches must use Get-CurrentPowerShellExe rather than hardcoded powershell.exe'
         );
         assert.match(
-            shText,
-            /\[\s+-z\s+"\$QUIT_ANS"\s+\]\s*\|\|\s*\[\[\s+"\$QUIT_ANS"\s*=~\s*\^\[Yy\]\s*\]\]/,
-            'install.sh must default quit prompt to Y'
+            shRuntimeText,
+            /\[\s+-z\s+"\$quit_ans"\s+\]\s*\|\|\s*\[\[\s+"\$quit_ans"\s*=~\s*\^\[Yy\]\s*\]\]/,
+            'lib/runtime.sh must default quit prompt to Y'
         );
         assert.match(
-            ps1Text,
+            psRuntimeText,
             /\[string\]::IsNullOrWhiteSpace\(\$ans\)\s*-or\s*\(\$ans\s*-match\s*'\^\[Yy\]'\)/,
-            'install.ps1 must also default quit prompt to Y'
+            'lib/runtime.ps1 must also default quit prompt to Y'
         );
     });
 
     test('installers preserve platform encodings, auto-heal labels, and legacy cleanup hooks', () => {
+        const manifest = loadEngineFilesManifest();
+        for (const entry of manifest.entries) {
+            if (entry.path.endsWith('.sh')) {
+                const sh = fs.readFileSync(path.join(ROOT, ...entry.path.split('/')), 'utf8');
+                assert.ok(!sh.includes('\r\n'), `${entry.path} must use LF line endings`);
+            } else if (entry.path.endsWith('.ps1')) {
+                const psRaw = fs.readFileSync(path.join(ROOT, ...entry.path.split('/')));
+                assert.equal(psRaw[0], 0xef, `${entry.path} must begin with UTF-8 BOM`);
+                assert.equal(psRaw[1], 0xbb, `${entry.path} must begin with UTF-8 BOM`);
+                assert.equal(psRaw[2], 0xbf, `${entry.path} must begin with UTF-8 BOM`);
+            }
+        }
         const sh = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
-        assert.ok(!sh.includes('\r\n'), 'install.sh must use LF line endings');
         assert.ok(sh.includes('core/asar-patcher.js'));
         assert.ok(sh.includes('Django9944/antigravity-theme'));
         assert.ok(sh.includes('com.django9944.antigravity-theme.autoheal'));
         assert.ok(sh.includes('com.django9944.antigravity-custom-themes.autoheal'));
 
-        const ps1Raw = fs.readFileSync(path.join(ROOT, 'install.ps1'));
-        assert.equal(ps1Raw[0], 0xef, 'install.ps1 must begin with UTF-8 BOM');
-        assert.equal(ps1Raw[1], 0xbb, 'install.ps1 must begin with UTF-8 BOM');
-        assert.equal(ps1Raw[2], 0xbf, 'install.ps1 must begin with UTF-8 BOM');
-        const ps1 = ps1Raw.toString('utf8');
+        const ps1 = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+        const psAutoHeal = fs.readFileSync(path.join(ROOT, 'lib', 'autoheal.ps1'), 'utf8');
         assert.ok(ps1.includes('AntigravityTheme-AutoHeal'));
         assert.ok(ps1.includes('AntigravityTheme-AutoHeal-Periodic'));
-        assert.ok(ps1.includes('-RepetitionInterval (New-TimeSpan -Hours 4)'));
+        assert.ok(psAutoHeal.includes('-RepetitionInterval (New-TimeSpan -Hours 4)'));
         assert.ok(ps1.includes('AntigravityCustomThemes-AutoHeal'));
 
         for (const bat of ['install.bat', 'uninstall.bat', '检查更新.bat', 'check-update.bat']) {
@@ -1391,9 +1420,9 @@ try {
             assertAutoHealResults(log, ['OK host=unknown', 'HEALED host=unknown', 'ANCHOR_MISSING host=unknown', 'ERROR host=unknown']);
 
             // The task-target decision runs on the XML that `schtasks /Query /XML` prints.
-            const ps1Text = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+            const ps1Text = fs.readFileSync(path.join(ROOT, 'lib', 'autoheal.ps1'), 'utf8');
             const region = ps1Text.match(/#region AutoHealTaskTarget\r?\n([\s\S]*?)\r?\n#endregion AutoHealTaskTarget/);
-            assert.ok(region, 'install.ps1 must keep the self-contained AutoHealTaskTarget region');
+            assert.ok(region, 'lib/autoheal.ps1 must keep the self-contained AutoHealTaskTarget region');
             const enginePs1 = 'C:\\Users\\Example User\\AppData\\Local\\antigravity-theme\\engine\\install.ps1';
             const taskXml = (args) =>
                 [
@@ -1500,11 +1529,11 @@ try {
 
         test('Windows install.ps1 builds Register-ScheduledTask specs with user logon + 4h triggers, battery/timeout settings, and conhost headless support (HEAL-02, Task 17)', () => {
             const psExe = resolveWindowsPowerShellExe(true);
-            const ps1Text = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+            const ps1Text = fs.readFileSync(path.join(ROOT, 'lib', 'autoheal.ps1'), 'utf8');
             const targetRegion = ps1Text.match(/#region AutoHealTaskTarget\r?\n([\s\S]*?)\r?\n#endregion AutoHealTaskTarget/);
             const regRegion = ps1Text.match(/#region AutoHealTaskRegistration\r?\n([\s\S]*?)\r?\n#endregion AutoHealTaskRegistration/);
-            assert.ok(targetRegion, 'install.ps1 must keep AutoHealTaskTarget region');
-            assert.ok(regRegion, 'install.ps1 must define self-contained AutoHealTaskRegistration region');
+            assert.ok(targetRegion, 'lib/autoheal.ps1 must keep AutoHealTaskTarget region');
+            assert.ok(regRegion, 'lib/autoheal.ps1 must define self-contained AutoHealTaskRegistration region');
 
             const enginePs1 = 'C:\\Users\\Example User\\AppData\\Local\\antigravity-theme\\engine\\install.ps1';
             const appDir = 'C:\\Users\\Example User\\AppData\\Local\\Programs\\Antigravity';
@@ -1561,15 +1590,15 @@ try {
         });
 
         test('Windows install.ps1 checks target write permissions before downloading during -Update (UPD-04)', () => {
-            const ps1Path = path.join(ROOT, 'install.ps1');
-            const ps1Text = fs.readFileSync(ps1Path, 'utf8');
-            const region = ps1Text.match(/#region UpdatePermissionHelpers\r?\n([\s\S]*?)\r?\n#endregion UpdatePermissionHelpers/);
-            assert.ok(region, 'install.ps1 must define self-contained UpdatePermissionHelpers region');
-            const checkIdx = ps1Text.indexOf('Test-DirectoryWritable');
-            const dlIdx = ps1Text.indexOf("'download'");
+            const lockText = fs.readFileSync(path.join(ROOT, 'lib', 'lock.ps1'), 'utf8');
+            const updOpsText = fs.readFileSync(path.join(ROOT, 'lib', 'update-ops.ps1'), 'utf8');
+            const region = lockText.match(/#region UpdatePermissionHelpers\r?\n([\s\S]*?)\r?\n#endregion UpdatePermissionHelpers/);
+            assert.ok(region, 'lib/lock.ps1 must define self-contained UpdatePermissionHelpers region');
+            const checkIdx = updOpsText.indexOf('Test-DirectoryWritable');
+            const dlIdx = updOpsText.indexOf("'download'");
             assert.ok(
                 checkIdx > -1 && dlIdx > -1 && checkIdx < dlIdx,
-                'install.ps1 must run pre-download write check before updater download'
+                'lib/update-ops.ps1 must run pre-download write check before updater download'
             );
 
             const permBox = path.join(tmpDir, 'WinUpdatePerm');
@@ -1609,9 +1638,9 @@ try {
             fs.writeFileSync(silentCmd, '@echo off\r\nexit /b 0\r\n', 'utf8');
 
             const ps1Path = path.join(ROOT, 'install.ps1');
-            const ps1Text = fs.readFileSync(ps1Path, 'utf8');
-            const region = ps1Text.match(/#region RuntimeProbeHelpers\r?\n([\s\S]*?)\r?\n#endregion RuntimeProbeHelpers/);
-            assert.ok(region, 'install.ps1 must keep the self-contained RuntimeProbeHelpers region');
+            const runtimePsText = fs.readFileSync(path.join(ROOT, 'lib', 'runtime.ps1'), 'utf8');
+            const region = runtimePsText.match(/#region RuntimeProbeHelpers\r?\n([\s\S]*?)\r?\n#endregion RuntimeProbeHelpers/);
+            assert.ok(region, 'lib/runtime.ps1 must keep the self-contained RuntimeProbeHelpers region');
 
             const probeHarness = path.join(probeDir, 'probe-harness.ps1');
             fs.writeFileSync(
@@ -1822,11 +1851,12 @@ try {
             async () => {
                 const psExe = resolveWindowsPowerShellExe(true);
                 const ps1Path = path.join(ROOT, 'install.ps1');
-                const ps1Text = fs.readFileSync(ps1Path, 'utf8');
-                const probeRegion = ps1Text.match(/#region RuntimeProbeHelpers\r?\n([\s\S]*?)\r?\n#endregion RuntimeProbeHelpers/);
-                assert.ok(probeRegion, 'install.ps1 must keep RuntimeProbeHelpers region');
-                const uninstRegion = ps1Text.match(/#region UninstallCleanup\r?\n([\s\S]*?)\r?\n#endregion UninstallCleanup/);
-                assert.ok(uninstRegion, 'install.ps1 must keep UninstallCleanup region');
+                const runtimePsText = fs.readFileSync(path.join(ROOT, 'lib', 'runtime.ps1'), 'utf8');
+                const uninstOpsText = fs.readFileSync(path.join(ROOT, 'lib', 'install-ops.ps1'), 'utf8');
+                const probeRegion = runtimePsText.match(/#region RuntimeProbeHelpers\r?\n([\s\S]*?)\r?\n#endregion RuntimeProbeHelpers/);
+                assert.ok(probeRegion, 'lib/runtime.ps1 must keep RuntimeProbeHelpers region');
+                const uninstRegion = uninstOpsText.match(/#region UninstallCleanup\r?\n([\s\S]*?)\r?\n#endregion UninstallCleanup/);
+                assert.ok(uninstRegion, 'lib/install-ops.ps1 must keep UninstallCleanup region');
 
                 const engines = [psExe];
                 const pwshCheck = spawnSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], {
@@ -1853,9 +1883,9 @@ try {
                             'function Get-Msg { param([string]$Key, [Parameter(ValueFromRemainingArguments = $true)][object[]]$Values) return ($Key + ":" + (@($Values) -join "|")) }',
                             'function Ok([string]$m) { $script:UninstallOrder += ("ok:" + $m) }',
                             'function Warn([string]$m) { $script:UninstallOrder += ("warn:" + $m) }',
-                            '$IsSandbox = $false',
-                            '$EngineOpsAllowed = $true',
-                            '$AutoHealTaskName = "T1"; $AutoHealPeriodicTask = "T2"; $LegacyAutoHealTask = "T3"',
+                            '$Script:IsSandbox = $false',
+                            '$Script:EngineOpsAllowed = $true',
+                            '$Script:AutoHealTaskName = "T1"; $Script:AutoHealPeriodicTask = "T2"; $Script:LegacyAutoHealTask = "T3"',
                             uninstRegion[1],
                             '$lockedDir = Join-Path $env:TEMP ("t40-locked-" + [guid]::NewGuid().ToString("N"))',
                             'New-Item -ItemType Directory -Path $lockedDir -Force | Out-Null',
@@ -1926,15 +1956,7 @@ try {
 
                 // Real-script final-verify rollback failure reporting (live verify-patched fails while read-only target blocks restore).
                 const pkgCopy = path.join(tmpDir, 'WinT40RollbackPkg');
-                fs.mkdirSync(path.join(pkgCopy, 'core'), { recursive: true });
-                fs.mkdirSync(path.join(pkgCopy, 'dist', 'runtime'), { recursive: true });
-                fs.copyFileSync(ps1Path, path.join(pkgCopy, 'install.ps1'));
-                fs.copyFileSync(path.join(ROOT, 'manifest.json'), path.join(pkgCopy, 'manifest.json'));
-                fs.copyFileSync(path.join(ROOT, 'core', 'hook-body.js'), path.join(pkgCopy, 'core', 'hook-body.js'));
-                fs.copyFileSync(path.join(ROOT, 'core', 'updater.js'), path.join(pkgCopy, 'core', 'updater.js'));
-                fs.copyFileSync(path.join(ROOT, 'core', 'package.json'), path.join(pkgCopy, 'core', 'package.json'));
-                fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.css'), path.join(pkgCopy, 'dist', 'runtime', 'current.css'));
-                fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.js'), path.join(pkgCopy, 'dist', 'runtime', 'current.js'));
+                copyInstallerSandboxBundle(pkgCopy, 'install.ps1');
                 fs.writeFileSync(
                     path.join(pkgCopy, 'core', 'asar-patcher.js'),
                     [
@@ -2141,13 +2163,7 @@ try {
             fs.mkdirSync(updCore, { recursive: true });
             fs.mkdirSync(updRuntime, { recursive: true });
             fs.mkdirSync(updStageRuntime, { recursive: true });
-            fs.copyFileSync(path.join(ROOT, 'install.sh'), path.join(updPkg, 'install.sh'));
-            fs.copyFileSync(path.join(ROOT, 'core', 'asar-patcher.js'), path.join(updCore, 'asar-patcher.js'));
-            fs.copyFileSync(path.join(ROOT, 'core', 'asar_patcher.py'), path.join(updCore, 'asar_patcher.py'));
-            fs.copyFileSync(path.join(ROOT, 'core', 'hook-body.js'), path.join(updCore, 'hook-body.js'));
-            fs.copyFileSync(path.join(ROOT, 'core', 'package.json'), path.join(updCore, 'package.json'));
-            fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.css'), path.join(updRuntime, 'current.css'));
-            fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.js'), path.join(updRuntime, 'current.js'));
+            copyInstallerSandboxBundle(updPkg, 'install.sh');
             fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.css'), path.join(updStageRuntime, 'current.css'));
             fs.copyFileSync(path.join(ROOT, 'dist', 'runtime', 'current.js'), path.join(updStageRuntime, 'current.js'));
             const manifestObj = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
@@ -2249,18 +2265,8 @@ try {
             assert.equal(runPatcher(['inject', cleanPath, fakeAsar]).status, 0);
             const patchedSha = sha256(fs.readFileSync(fakeAsar));
 
-            fs.copyFileSync(path.join(ROOT, 'install.sh'), path.join(pkgDir, 'install.sh'));
-            fs.chmodSync(path.join(pkgDir, 'install.sh'), 0o755);
-            for (const rel of [
-                'core/asar-patcher.js',
-                'core/asar_patcher.py',
-                'core/hook-body.js',
-                'core/package.json',
-                'dist/runtime/current.css',
-                'dist/runtime/current.js'
-            ]) {
-                fs.copyFileSync(path.join(ROOT, ...rel.split('/')), path.join(pkgDir, ...rel.split('/')));
-            }
+            copyInstallerSandboxBundle(pkgDir, 'install.sh');
+            copyInstallerSandboxBundle(stageDir, 'install.sh');
             const manifestObj = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
             fs.writeFileSync(
                 path.join(pkgDir, 'manifest.json'),
@@ -2270,11 +2276,6 @@ try {
                 path.join(stageDir, 'manifest.json'),
                 JSON.stringify({ ...manifestObj, version: 'v0.3.1', hookVersion: 'v3' }, null, 2)
             );
-            fs.copyFileSync(path.join(ROOT, 'install.sh'), path.join(stageDir, 'install.sh'));
-            fs.copyFileSync(path.join(ROOT, 'core', 'asar-patcher.js'), path.join(stageCore, 'asar-patcher.js'));
-            fs.copyFileSync(path.join(ROOT, 'core', 'asar_patcher.py'), path.join(stageCore, 'asar_patcher.py'));
-            fs.copyFileSync(path.join(ROOT, 'core', 'hook-body.js'), path.join(stageCore, 'hook-body.js'));
-            fs.copyFileSync(path.join(ROOT, 'core', 'package.json'), path.join(stageCore, 'package.json'));
             fs.writeFileSync(path.join(stageRuntime, 'current.css'), '/* v0.3.1 css */');
             fs.writeFileSync(path.join(stageRuntime, 'current.js'), '/* v0.3.1 js */');
             fs.writeFileSync(path.join(userThemeDir, 'current.css'), '/* v0.3.0 css */');
@@ -2410,8 +2411,12 @@ try {
 
             // F12: install.sh must preserve ORIG_ARGS across sudo re-exec safely under set -u
             const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+            const runtimeShText = fs.readFileSync(path.join(ROOT, 'lib', 'runtime.sh'), 'utf8');
             assert.ok(shText.includes('ORIG_ARGS=("$@")'), 'install.sh must capture ORIG_ARGS before shift loop');
-            assert.ok(shText.includes('${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}'), 'install.sh must guard empty ORIG_ARGS for macOS Bash 3.2');
+            assert.ok(
+                runtimeShText.includes('${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}'),
+                'lib/runtime.sh must guard empty ORIG_ARGS for macOS Bash 3.2'
+            );
 
             // F19: Python fallback matches JS patcher lifecycle, bounds checks, and read-back verify
             assert.ok(!shText.includes("<<'PY_EOF'"), 'install.sh must delegate Python fallback to core/asar_patcher.py');
@@ -2666,16 +2671,25 @@ try {
         });
 
         test('install.sh distinguishes EPERM, EACCES, EROFS with exit code 3 and covers full EACCES sandbox path (INS-04)', () => {
-            const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
-            assert.ok(!shText.includes('请检查 SIP 或文件系统只读状态'), 'install.sh must replace the old generic permission error prompt');
-            const region = shText.match(/#region WritePermissionHelpers\n([\s\S]*?)\n#endregion WritePermissionHelpers/);
-            assert.ok(region, 'install.sh must keep the self-contained WritePermissionHelpers region');
+            const lockShText = fs.readFileSync(path.join(ROOT, 'lib', 'lock.sh'), 'utf8');
+            assert.ok(
+                !lockShText.includes('请检查 SIP 或文件系统只读状态'),
+                'lib/lock.sh must replace the old generic permission error prompt'
+            );
+            const region = lockShText.match(/#region WritePermissionHelpers\n([\s\S]*?)\n#endregion WritePermissionHelpers/);
+            assert.ok(region, 'lib/lock.sh must keep the self-contained WritePermissionHelpers region');
 
             const helperPath = path.join(tmpDir, 'write-perm-helpers.sh');
             fs.writeFileSync(helperPath, `${region[1]}\n`, 'utf8');
+            const i18nLoad = [
+                `source ${shQuote(path.join(ROOT, 'i18n', 'en.sh'))}`,
+                `source ${shQuote(path.join(ROOT, 'i18n', 'zh.sh'))}`,
+                `source ${shQuote(path.join(ROOT, 'lib', 'i18n.sh'))}`,
+                `source ${shQuote(helperPath)}`
+            ].join('; ');
 
             const unitHarness = [
-                `source ${shQuote(helperPath)}`,
+                i18nLoad,
                 'e1="$(classify_write_error_code "mktemp: /Applications/Antigravity.app/Contents/Resources/.agt-write-probe.abc: Operation not permitted")"',
                 'e2="$(classify_write_error_code "mktemp: /Applications/Antigravity.app/Contents/Resources/.agt-write-probe.abc: Permission denied")"',
                 'e3="$(classify_write_error_code "mktemp: /Volumes/Antigravity/Antigravity.app/Contents/Resources/.agt-write-probe.abc: Read-only file system")"',
@@ -2694,8 +2708,8 @@ try {
             ]) {
                 const subRes = spawnSync(
                     'bash',
-                    ['-c', `source ${shQuote(helperPath)}; die_permission ${code} "/Applications/Antigravity.app/Contents/Resources"`],
-                    { encoding: 'utf8' }
+                    ['-c', `${i18nLoad}; die_permission ${code} "/Applications/Antigravity.app/Contents/Resources"`],
+                    { encoding: 'utf8', env: { ...process.env, AGT_LANG: 'zh' } }
                 );
                 assert.equal(subRes.status, 3, `${code}: die_permission must exit 3 (got ${subRes.status}):\n${output(subRes)}`);
                 for (const substr of checks) {
@@ -3811,6 +3825,42 @@ try {
                         assert.notEqual(fs.statSync(path.join(repoDst, 'lib', 'paths.sh')).mode & 0o111, 0);
                     }
 
+                    // TS-20 full 0.3.5 / 0.4.0 -> 0.5.0 simulation with all derived files from engine-files.json
+                    const fullEntries = platformConst.map((rel) => {
+                        if (rel === 'manifest.json') {
+                            return {
+                                name: rel,
+                                data: JSON.stringify({
+                                    version: 'v0.5.0',
+                                    hookVersion: INS01_MANIFEST.hookVersion,
+                                    payloadDir: 'dist/runtime',
+                                    payloads: ['current.css', 'current.js']
+                                })
+                            };
+                        }
+                        return { name: rel, data: fs.readFileSync(path.join(ROOT, ...rel.split('/'))) };
+                    });
+                    const fullWd = path.join(tmpDir, `ts20-full-${plat}`);
+                    fs.mkdirSync(fullWd, { recursive: true });
+                    const fullRoutes = makeSignedReleaseRoutes({
+                        tag: 'v0.5.0',
+                        zipName: `antigravity-theme-v0.5.0-${plat}.zip`,
+                        zipBuf: buildStoreZip(fullEntries),
+                        signingKey: kpPrimary
+                    });
+                    const fullDl = await updater.downloadRelease({
+                        workDir: fullWd,
+                        manifest: { ...localManifest, version: 'v0.3.5', hookVersion: 'v3' },
+                        platform: plat,
+                        requestFn: makeMockRequest(fullRoutes)
+                    });
+                    assert.equal(fullDl.newVersion, 'v0.5.0');
+                    const fullRepoDst = path.join(tmpDir, `ts20-full-repo-${plat}`);
+                    const fullThemeDst = path.join(tmpDir, `ts20-full-theme-${plat}`);
+                    updater.applyUpdate(fullDl.stagingDir, fullRepoDst, [fullThemeDst], { platform: plat });
+                    assert.ok(fs.existsSync(path.join(fullRepoDst, 'lib', `install-ops.${ext}`)));
+                    assert.ok(fs.existsSync(path.join(fullRepoDst, 'i18n', `zh.${ext}`)));
+
                     // Cross-platform or nested paths must still be rejected by all three checkpoints
                     const badRel = plat === 'macos' ? 'lib/win-only.ps1' : 'lib/mac-only.sh';
                     const badFile = path.join(dl.stagingDir, ...badRel.split('/'));
@@ -4038,8 +4088,12 @@ try {
         assert.ok(!patcherSrc.includes('custom-theme injection hook'), 'asar-patcher.js must not hardcode legacy marker fallbacks');
 
         const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+        const runtimeShText = fs.readFileSync(path.join(ROOT, 'lib', 'runtime.sh'), 'utf8');
         assert.ok(!shText.includes("<<'PY_EOF'"), 'install.sh must not inline Python fallback script');
-        assert.ok(shText.includes('xcode-select -p'), 'install.sh must check xcode-select -p before using /usr/bin/python3 on macOS');
+        assert.ok(
+            runtimeShText.includes('xcode-select -p'),
+            'lib/runtime.sh must check xcode-select -p before using /usr/bin/python3 on macOS'
+        );
 
         const patcher = require(PATCHER);
         for (const fn of [
@@ -5549,6 +5603,208 @@ try {
             assert.equal(sha256(fs.readFileSync(protoAsar)), protoSha, 'app.asar must remain untouched on exit 5');
         });
     }
+
+    test('TS-19 (OPT-05): Modular installers obey line bounds, no direct shell commands or literals, --help exits 0, and pre-runtime submodule check fails early', () => {
+        const shText = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+        const psText = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8').replace(/^\uFEFF/, '');
+        const shLines = shText.split(/\r?\n/).length - (shText.endsWith('\n') ? 1 : 0);
+        const psLines = psText.split(/\r?\n/).length - (psText.endsWith('\n') ? 1 : 0);
+        assert.ok(shLines <= 250, `install.sh line count must be <= 250, got ${shLines}`);
+        assert.ok(psLines <= 250, `install.ps1 line count must be <= 250, got ${psLines}`);
+
+        for (const f of fs.readdirSync(path.join(ROOT, 'lib'))) {
+            if (!f.endsWith('.sh') && !f.endsWith('.ps1')) continue;
+            const raw = fs.readFileSync(path.join(ROOT, 'lib', f), 'utf8');
+            const lines = raw.split(/\r?\n/).length - (raw.endsWith('\n') ? 1 : 0);
+            assert.ok(lines <= 300, `lib/${f} line count must be <= 300, got ${lines}`);
+            if (f.endsWith('.sh')) {
+                assert.doesNotMatch(raw, /#\s*shellcheck\s+disable=/i, `lib/${f} must not use inline shellcheck disable=`);
+                if (process.platform === 'darwin' || process.platform === 'linux') {
+                    const h = spawnSync('bash', [path.join(ROOT, 'lib', f), '--help'], { encoding: 'utf8' });
+                    assert.equal(h.status, 0, `lib/${f} --help must exit 0, got ${h.status}:\n${h.stderr}`);
+                    assert.match(h.stdout, /Usage:/i, `lib/${f} --help must print Usage`);
+                }
+            }
+        }
+        assert.doesNotMatch(shText, /#\s*shellcheck\s+disable=/i, 'install.sh must not use inline shellcheck disable=');
+        for (const cmdRe of [/^\s*cp\s/m, /^\s*chmod\s/m, /\bplutil\b/, /\blaunchctl\b/, /^\s*rm\s+-rf\b/m]) {
+            assert.doesNotMatch(shText, cmdRe, `install.sh must not invoke ${cmdRe} directly`);
+        }
+        assert.doesNotMatch(shText, /[\u4e00-\u9fff]/, 'install.sh must not contain Chinese output literals');
+        assert.doesNotMatch(psText, /[\u4e00-\u9fff]/, 'install.ps1 must not contain Chinese output literals');
+        assert.doesNotMatch(shText, /parseAsar|readUInt32LE/, 'install.sh must not parse ASAR headers');
+        assert.doesNotMatch(psText, /BitConverter|ReadUInt32/, 'install.ps1 must not parse ASAR headers');
+
+        if (process.platform === 'darwin' || process.platform === 'linux') {
+            const subBox = path.join(tmpDir, 'ts19-submod-unix');
+            fs.mkdirSync(subBox, { recursive: true });
+            copyInstallerSandboxBundle(subBox, 'install.sh');
+            fs.rmSync(path.join(subBox, 'lib', 'paths.sh'));
+            const r1 = spawnSync('bash', [path.join(subBox, 'install.sh'), '--install'], {
+                encoding: 'utf8',
+                env: { ...process.env, PATH: '/usr/bin:/bin' }
+            });
+            assert.equal(r1.status, 1, `missing lib/paths.sh must exit 1, got ${r1.status}`);
+            assert.ok(r1.stderr.includes('lib/paths.sh'), `stderr must identify missing lib/paths.sh:\n${r1.stderr}`);
+
+            fs.rmSync(path.join(subBox, 'lib', 'engine-files.sh'));
+            const r2 = spawnSync('bash', [path.join(subBox, 'install.sh'), '--install'], {
+                encoding: 'utf8',
+                env: { ...process.env, PATH: '/usr/bin:/bin' }
+            });
+            assert.equal(r2.status, 1);
+            assert.ok(r2.stderr.includes('lib/engine-files.sh'), `stderr must identify missing lib/engine-files.sh:\n${r2.stderr}`);
+
+            // AC-05.6: unknown extra files in engine dir are moved to .orphaned/<timestamp>/ rather than deleted
+            const orphanBase = path.join(tmpDir, 'ts19-orphan');
+            const fakeApp = path.join(orphanBase, 'Antigravity.app');
+            const fakeRes = path.join(fakeApp, 'Contents', 'Resources');
+            const fakeHome = path.join(orphanBase, 'Home');
+            const userData = path.join(orphanBase, 'UserData');
+            const engineDir = path.join(orphanBase, 'Application Support', 'antigravity-theme', 'engine');
+            const launchAgentsDir = path.join(fakeHome, 'Library', 'LaunchAgents');
+            fs.mkdirSync(fakeRes, { recursive: true });
+            fs.mkdirSync(fakeHome, { recursive: true });
+            fs.mkdirSync(path.join(engineDir, 'stale'), { recursive: true });
+            fs.writeFileSync(path.join(fakeRes, 'app.asar'), createSyntheticAsar(INS01_STOCK_UTILS));
+            fs.writeFileSync(path.join(engineDir, '.antigravity-theme-engine'), 'v0.4.0\n');
+            fs.writeFileSync(path.join(engineDir, 'stale', 'extra-legacy.sh'), '#!/bin/sh\necho old\n');
+            fs.writeFileSync(path.join(engineDir, '.DS_Store'), 'finder');
+            const orphanRes = spawnSync(
+                'bash',
+                [path.join(ROOT, 'install.sh'), '--enable-auto-heal', '--app-path', fakeApp, '--non-interactive'],
+                {
+                    encoding: 'utf8',
+                    env: {
+                        ...process.env,
+                        HOME: fakeHome,
+                        AG_USER_DATA_DIR: userData,
+                        AG_ENGINE_DIR: engineDir,
+                        AG_LAUNCH_AGENTS_DIR: launchAgentsDir,
+                        AG_LAUNCHCTL_BIN: writeLaunchctlStub(path.join(orphanBase, 'launchctl')).stubPath
+                    }
+                }
+            );
+            assert.equal(orphanRes.status, 0, `enable-auto-heal failed:\n${orphanRes.stdout}\n${orphanRes.stderr}`);
+            const orphanRoot = path.join(engineDir, '.orphaned');
+            assert.ok(fs.existsSync(orphanRoot), 'engine/.orphaned/ must exist after quarantining unknown files');
+            const stamps = fs.readdirSync(orphanRoot);
+            assert.equal(stamps.length, 1, `expected 1 timestamp folder under .orphaned, got ${stamps.join(', ')}`);
+            const quarantined = path.join(orphanRoot, stamps[0], 'stale', 'extra-legacy.sh');
+            assert.ok(fs.existsSync(quarantined), `unknown extra file must be quarantined at ${quarantined}`);
+            assert.ok(
+                !fs.existsSync(path.join(engineDir, 'stale', 'extra-legacy.sh')),
+                'original unknown file must be moved out of stale/'
+            );
+            assertEngineDir(engineDir, 'install.sh');
+        } else {
+            const subBox = path.join(tmpDir, 'ts19-submod-win');
+            fs.mkdirSync(subBox, { recursive: true });
+            copyInstallerSandboxBundle(subBox, 'install.ps1');
+            fs.rmSync(path.join(subBox, 'lib', 'paths.ps1'));
+            const psExe = resolveWindowsPowerShellExe();
+            const r1 = spawnSync(
+                psExe,
+                ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(subBox, 'install.ps1'), '-NonInteractive'],
+                {
+                    encoding: 'utf8'
+                }
+            );
+            assert.equal(r1.status, 1, `missing lib/paths.ps1 must exit 1, got ${r1.status}`);
+            assert.ok(r1.stderr.includes('lib/paths.ps1'), `stderr must identify missing lib/paths.ps1:\n${r1.stderr}`);
+        }
+    });
+
+    await testAsync(
+        'TS-20 (OPT-05): engine-files.json 28 baseline, bidirectional registration, derived views & 0.3.5->0.5.0 self-update',
+        async () => {
+            const manifest = loadEngineFilesManifest();
+            assert.equal(manifest.schema, 1);
+            assert.deepEqual(manifest.runtimeExempt, ['.antigravity-theme-engine', '.orphaned/', '.DS_Store', '._*']);
+
+            const baseline28 = [
+                'manifest.json',
+                'engine-files.json',
+                'core/package.json',
+                'core/asar-patcher.js',
+                'core/asar_patcher.py',
+                'core/hook-body.js',
+                'core/updater.js',
+                'install.sh',
+                'lib/engine-files.sh',
+                'i18n/en.sh',
+                'i18n/zh.sh',
+                'install.ps1',
+                'lib/engine-files.ps1',
+                'i18n/en.ps1',
+                'i18n/zh.ps1',
+                'dist/runtime/current.css',
+                'dist/runtime/current.js',
+                'LICENSE',
+                'README.md',
+                'README.zh-CN.md',
+                'install.command',
+                'uninstall.command',
+                'check-update.command',
+                '检查更新.command',
+                'install.bat',
+                'uninstall.bat',
+                'check-update.bat',
+                '检查更新.bat'
+            ];
+            const declaredSet = new Set(manifest.entries.map((e) => e.path));
+            assert.equal(declaredSet.size, manifest.entries.length, 'engine-files.json must not contain duplicate paths');
+            for (const base of baseline28) {
+                assert.ok(declaredSet.has(base), `engine-files.json missing frozen baseline entry: ${base}`);
+            }
+            for (const e of manifest.entries) {
+                assert.ok(fs.existsSync(path.join(ROOT, ...e.path.split('/'))), `declared path missing on disk: ${e.path}`);
+            }
+            // Bidirectional check: every file in lib/ and i18n/ must be declared in engine-files.json
+            for (const dirName of ['lib', 'i18n']) {
+                for (const f of fs.readdirSync(path.join(ROOT, dirName))) {
+                    if (f.endsWith('.sh') || f.endsWith('.ps1')) {
+                        assert.ok(declaredSet.has(`${dirName}/${f}`), `disk file ${dirName}/${f} missing from engine-files.json`);
+                    }
+                }
+            }
+
+            // Derived views in core/updater.js and generated lib/engine-files.{sh,ps1}
+            const updater = require(UPDATER);
+            const expectedMacBundle = manifest.entries.filter((e) => e.platform === 'all' || e.platform === 'macos').map((e) => e.path);
+            const expectedWinBundle = manifest.entries.filter((e) => e.platform === 'all' || e.platform === 'windows').map((e) => e.path);
+            assert.deepEqual([...updater.MACOS_DESKTOP_FILES], expectedMacBundle);
+            assert.deepEqual([...updater.WINDOWS_DESKTOP_FILES], expectedWinBundle);
+
+            if (process.platform === 'darwin' || process.platform === 'linux') {
+                const expectedMacEngine = manifest.entries
+                    .filter((e) => e.role === 'engine' && (e.platform === 'all' || e.platform === 'macos'))
+                    .map((e) => e.path);
+                const shOut = spawnSync('bash', ['-c', `source ${shQuote(path.join(ROOT, 'lib', 'engine-files.sh'))}; engine_files_list`], {
+                    encoding: 'utf8'
+                });
+                assert.equal(shOut.status, 0);
+                assert.deepEqual(shOut.stdout.trim().split('\n'), expectedMacEngine);
+            }
+        }
+    );
+
+    test('TS-21 (OPT-06 / T-06-03): CI derives shellcheck and PSScriptAnalyzer targets from engine-files.json cleanly', () => {
+        const ciText = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+        assert.ok(ciText.includes('engine-files.json'), 'ci.yml must derive shellcheck/PSScriptAnalyzer file sets from engine-files.json');
+        assert.doesNotMatch(ciText, /-e\s+SC2034|SC2034/, 'ci.yml should not globally ignore SC2034');
+        const scCheck = spawnSync('shellcheck', ['--version'], { encoding: 'utf8' });
+        if ((process.platform === 'darwin' || process.platform === 'linux') && scCheck.status === 0) {
+            const manifest = loadEngineFilesManifest();
+            const shellFiles = manifest.entries.map((e) => e.path).filter((p) => p.endsWith('.sh') || p.endsWith('.command'));
+            shellFiles.push('.github/scripts/apply-bot-change.sh');
+            const scRes = spawnSync('shellcheck', ['-s', 'bash', '-x', '-e', 'SC1091', ...shellFiles], {
+                cwd: ROOT,
+                encoding: 'utf8'
+            });
+            assert.equal(scRes.status, 0, `local shellcheck failed:\n${scRes.stdout}\n${scRes.stderr}`);
+        }
+    });
 } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
 }

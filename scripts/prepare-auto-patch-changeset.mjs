@@ -11,20 +11,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
 
-const RELEASABLE_PREFIXES = ['dist/', 'core/'];
-const RELEASABLE_FILES = new Set([
-    'manifest.json',
-    'install.sh',
-    'install.command',
-    'uninstall.command',
-    '检查更新.command',
-    'check-update.command',
-    'install.ps1',
-    'install.bat',
-    'uninstall.bat',
-    '检查更新.bat',
-    'check-update.bat'
-]);
+const RELEASABLE_PREFIXES = ['dist/', 'core/', 'lib/', 'i18n/'];
+const ENGINE_FILES_MANIFEST = JSON.parse(fs.readFileSync(path.join(DEFAULT_ROOT, 'engine-files.json'), 'utf8'));
+const RELEASABLE_FILES = new Set(
+    ENGINE_FILES_MANIFEST.entries
+        .filter((entry) => entry && entry.role !== 'docs' && typeof entry.path === 'string')
+        .map((entry) => entry.path)
+);
 
 /**
  * Canonicalizes a JSON value so object key order does not trigger false diffs.

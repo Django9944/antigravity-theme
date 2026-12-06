@@ -13,6 +13,7 @@ const { spawnSync } = require('child_process');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const MANIFEST_PATH = path.join(ROOT_DIR, 'manifest.json');
+const ENGINE_FILES_PATH = path.join(ROOT_DIR, 'engine-files.json');
 const TRUSTED_DOWNLOAD_HOSTS = new Set([
     'api.github.com',
     'github.com',
@@ -29,35 +30,51 @@ const TAG_VERSION_RE = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)
 const HOOK_VERSION_RE = /^v\d+$/;
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
-const DESKTOP_SHARED_FILES = Object.freeze([
-    'manifest.json',
-    'core/package.json',
-    'core/asar-patcher.js',
-    'core/hook-body.js',
-    'core/updater.js',
-    'dist/runtime/current.css',
-    'dist/runtime/current.js',
-    'LICENSE',
-    'README.md',
-    'README.zh-CN.md'
-]);
-const MACOS_DESKTOP_FILES = Object.freeze([
-    ...DESKTOP_SHARED_FILES,
-    'core/asar_patcher.py',
-    'install.sh',
-    'install.command',
-    'uninstall.command',
-    '检查更新.command',
-    'check-update.command'
-]);
-const WINDOWS_DESKTOP_FILES = Object.freeze([
-    ...DESKTOP_SHARED_FILES,
-    'install.ps1',
-    'install.bat',
-    'uninstall.bat',
-    '检查更新.bat',
-    'check-update.bat'
-]);
+const VALID_ENGINE_ROLES = new Set(['engine', 'dist', 'docs', 'wrapper']);
+const VALID_ENGINE_PLATFORMS = new Set(['all', 'macos', 'windows']);
+
+/**
+ * Loads and validates the single-source engine-files.json manifest.
+ * @param {string} [rootDir]
+ * @returns {{ schema: number, runtimeExempt: string[], entries: Array<{ path: string, role: string, platform: string }> }}
+ */
+function loadEngineFilesManifest(rootDir = ROOT_DIR) {
+    const targetPath = rootDir === ROOT_DIR ? ENGINE_FILES_PATH : path.join(rootDir, 'engine-files.json');
+    const parsed = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
+    if (!parsed || parsed.schema !== 1 || !Array.isArray(parsed.runtimeExempt) || !Array.isArray(parsed.entries)) {
+        throw new Error(`Invalid engine-files.json schema: ${targetPath}`);
+    }
+    for (const entry of parsed.entries) {
+        if (
+            !entry ||
+            typeof entry.path !== 'string' ||
+            !entry.path ||
+            !VALID_ENGINE_ROLES.has(entry.role) ||
+            !VALID_ENGINE_PLATFORMS.has(entry.platform)
+        ) {
+            throw new Error(`Invalid engine-files.json entry: ${JSON.stringify(entry)}`);
+        }
+    }
+    return parsed;
+}
+
+const ENGINE_FILES_MANIFEST = loadEngineFilesManifest(ROOT_DIR);
+
+function selectBundleFiles(manifest, platform) {
+    return Object.freeze(
+        manifest.entries
+            .filter(
+                (entry) =>
+                    VALID_ENGINE_ROLES.has(entry.role) &&
+                    (platform === 'all' ? entry.platform === 'all' : entry.platform === 'all' || entry.platform === platform)
+            )
+            .map((entry) => entry.path)
+    );
+}
+
+const DESKTOP_SHARED_FILES = selectBundleFiles(ENGINE_FILES_MANIFEST, 'all');
+const MACOS_DESKTOP_FILES = selectBundleFiles(ENGINE_FILES_MANIFEST, 'macos');
+const WINDOWS_DESKTOP_FILES = selectBundleFiles(ENGINE_FILES_MANIFEST, 'windows');
 const ALLOWED_PAYLOAD_DIR = 'dist/runtime';
 const ALLOWED_PAYLOAD_FILES = Object.freeze(['current.css', 'current.js']);
 const MACOS_DESKTOP_FILE_SET = new Set(MACOS_DESKTOP_FILES);
@@ -1427,6 +1444,8 @@ if (require.main === module) {
         TRUSTED_DOWNLOAD_HOSTS,
         DEFAULT_MAX_META_BYTES,
         DEFAULT_MAX_ARCHIVE_BYTES,
+        ENGINE_FILES_MANIFEST,
+        loadEngineFilesManifest,
         DESKTOP_SHARED_FILES,
         MACOS_DESKTOP_FILES,
         WINDOWS_DESKTOP_FILES,

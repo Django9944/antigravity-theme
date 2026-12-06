@@ -296,6 +296,11 @@ describe('Auto-Patch Releasable Scope & Package Diff Filtering (Task 35)', () =>
     expect(mod.isReleasableCommit('refactor(src): helper only', ['src/core/color.ts'])).toBe(false);
     expect(mod.isReleasableCommit('fix(runtime): shipped css', ['dist/runtime/current.css'])).toBe(true);
     expect(mod.isReleasableCommit('fix(core): atomic manifest', ['core/updater.js'])).toBe(true);
+    expect(mod.isReleasableCommit('feat(installer): add engine-files manifest', ['engine-files.json'])).toBe(true);
+    expect(mod.isReleasableCommit('fix(installer): fix macOS lib helper', ['lib/i18n.sh'])).toBe(true);
+    expect(mod.isReleasableCommit('fix(installer): fix macOS i18n copy', ['i18n/en.sh'])).toBe(true);
+    expect(mod.isReleasableCommit('fix(installer): fix Windows lib helper', ['lib/i18n.ps1'])).toBe(true);
+    expect(mod.isReleasableCommit('fix(installer): fix Windows i18n copy', ['i18n/en.ps1'])).toBe(true);
 
     const basePkg = JSON.stringify({
       name: '@django9944/antigravity-theme',
@@ -382,35 +387,15 @@ describe('Auto-Patch Releasable Scope & Package Diff Filtering (Task 35)', () =>
 const ZIP_AVAILABLE = !spawnSync('zip', ['-v'], { stdio: 'ignore' }).error;
 /** 2026-01-01T00:00:00Z: an even second, so the 2-second MS-DOS clock in ZIP stores it exactly. */
 const FIXED_SOURCE_DATE_EPOCH = 1767225600;
-const DESKTOP_SHARED_ENTRIES = [
-  'manifest.json',
-  'core/package.json',
-  'core/asar-patcher.js',
-  'core/hook-body.js',
-  'core/updater.js',
-  'dist/runtime/current.css',
-  'dist/runtime/current.js',
-  'LICENSE',
-  'README.md',
-  'README.zh-CN.md',
-];
-const MACOS_ARCHIVE_ENTRIES = [
-  ...DESKTOP_SHARED_ENTRIES,
-  'core/asar_patcher.py',
-  'install.sh',
-  'install.command',
-  'uninstall.command',
-  '检查更新.command',
-  'check-update.command',
-];
-const WINDOWS_ARCHIVE_ENTRIES = [
-  ...DESKTOP_SHARED_ENTRIES,
-  'install.ps1',
-  'install.bat',
-  'uninstall.bat',
-  '检查更新.bat',
-  'check-update.bat',
-];
+const ENGINE_FILES_MANIFEST = JSON.parse(readFileSync(resolve(ROOT_DIR, 'engine-files.json'), 'utf8')) as {
+  entries: Array<{ path: string; role: string; platform: string }>;
+};
+const MACOS_ARCHIVE_ENTRIES = ENGINE_FILES_MANIFEST.entries
+  .filter((entry) => entry.platform === 'all' || entry.platform === 'macos')
+  .map((entry) => entry.path);
+const WINDOWS_ARCHIVE_ENTRIES = ENGINE_FILES_MANIFEST.entries
+  .filter((entry) => entry.platform === 'all' || entry.platform === 'windows')
+  .map((entry) => entry.path);
 
 function byCodeUnit(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -491,9 +476,12 @@ describe('packRelease Purity & Version Enforcement', () => {
     const dir = makeTempDir('agy-pack-');
     cpSync(resolve(ROOT_DIR, 'dist'), resolve(dir, 'dist'), { recursive: true });
     cpSync(resolve(ROOT_DIR, 'core'), resolve(dir, 'core'), { recursive: true });
+    cpSync(resolve(ROOT_DIR, 'lib'), resolve(dir, 'lib'), { recursive: true });
+    cpSync(resolve(ROOT_DIR, 'i18n'), resolve(dir, 'i18n'), { recursive: true });
     for (const file of [
       'package.json',
       'manifest.json',
+      'engine-files.json',
       'LICENSE',
       'README.md',
       'README.zh-CN.md',
@@ -1562,6 +1550,20 @@ describe('Build Manifest Integrity & Atomic dist/ Swap (Task 34)', () => {
     expect(existsSync(join(sb.rootDir, '.dist-staging'))).toBe(false);
     expect(existsSync(join(sb.rootDir, '.dist-backup'))).toBe(false);
     expect(existsSync(join(sb.rootDir, 'manifest.json.tmp'))).toBe(false);
+  });
+
+  it('deterministically generates lib/engine-files.{sh,ps1} when engine-files.json is present', () => {
+    const sb = createBuildSandbox(readFileSync(resolve(ROOT_DIR, 'manifest.json'), 'utf8'));
+    cpSync(resolve(ROOT_DIR, 'engine-files.json'), join(sb.rootDir, 'engine-files.json'));
+    buildAllThemes({ rootDir: sb.rootDir });
+    expect(readFileSync(join(sb.rootDir, 'lib', 'engine-files.sh'), 'utf8')).toBe(
+      readFileSync(resolve(ROOT_DIR, 'lib', 'engine-files.sh'), 'utf8'),
+    );
+    expect(
+      readFileSync(join(sb.rootDir, 'lib', 'engine-files.ps1')).equals(
+        readFileSync(resolve(ROOT_DIR, 'lib', 'engine-files.ps1')),
+      ),
+    ).toBe(true);
   });
 });
 

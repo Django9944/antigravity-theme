@@ -69,7 +69,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm typecheck
           pnpm build
-          test -z "$(git status --porcelain dist/ manifest.json)"
+          test -z "$(git status --porcelain dist/ manifest.json lib/engine-files.sh lib/engine-files.ps1)"
           pnpm test
 
       - name: Detect pending changeset files & release state
@@ -157,7 +157,7 @@ jobs:
           pnpm ci:version
           NEXT_VER="$(node -p "require('./package.json').version")"
           echo "next_version=${NEXT_VER}" >> "$GITHUB_OUTPUT"
-          git add -- .changeset CHANGELOG.md package.json README.md README.zh-CN.md dist manifest.json
+          git add -- .changeset CHANGELOG.md package.json README.md README.zh-CN.md dist manifest.json lib/engine-files.sh lib/engine-files.ps1
           git diff --cached --binary > "$BOT_CHANGE_DIR/changes.patch"
           git diff --cached --name-only > "$BOT_CHANGE_DIR/files.txt"
           cat "$BOT_CHANGE_DIR/files.txt"
@@ -203,7 +203,7 @@ jobs:
           NEXT_VER: ${{ needs.auto_patch_prepare.outputs.next_version }}
         run: |
           echo "$NEXT_VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::Unexpected version: $NEXT_VER"; exit 1; }
-          bash .github/scripts/apply-bot-change.sh "$BOT_CHANGE_DIR" '^(\.changeset/[^/]+\.md|CHANGELOG\.md|package\.json|README\.md|README\.zh-CN\.md|manifest\.json|dist/.+)$'
+          bash .github/scripts/apply-bot-change.sh "$BOT_CHANGE_DIR" '^(\.changeset/[^/]+\.md|CHANGELOG\.md|package\.json|README\.md|README\.zh-CN\.md|manifest\.json|lib/engine-files\.(sh|ps1)|dist/.+)$'
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "chore(release): prepare v${NEXT_VER}"
 
@@ -412,7 +412,7 @@ jobs:
             const section = (next >= 0 ? rest.slice(0, next + 3) : rest).trim();
             fs.writeFileSync(process.argv[1], section + "\n");
           ' "$BOT_CHANGE_DIR/release-notes.md"
-          git add -- .changeset CHANGELOG.md package.json README.md README.zh-CN.md dist manifest.json
+          git add -- .changeset CHANGELOG.md package.json README.md README.zh-CN.md dist manifest.json lib/engine-files.sh lib/engine-files.ps1
           git diff --cached --binary > "$BOT_CHANGE_DIR/changes.patch"
           git diff --cached --name-only > "$BOT_CHANGE_DIR/files.txt"
           cat "$BOT_CHANGE_DIR/files.txt"
@@ -458,7 +458,7 @@ jobs:
           NEXT_VER: ${{ needs.version_prepare.outputs.next_version }}
         run: |
           echo "$NEXT_VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::Unexpected version: $NEXT_VER"; exit 1; }
-          bash .github/scripts/apply-bot-change.sh "$BOT_CHANGE_DIR" '^(\.changeset/[^/]+\.md|CHANGELOG\.md|package\.json|README\.md|README\.zh-CN\.md|manifest\.json|dist/.+)$'
+          bash .github/scripts/apply-bot-change.sh "$BOT_CHANGE_DIR" '^(\.changeset/[^/]+\.md|CHANGELOG\.md|package\.json|README\.md|README\.zh-CN\.md|manifest\.json|lib/engine-files\.(sh|ps1)|dist/.+)$'
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "chore(release): version packages"
 
@@ -689,7 +689,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm typecheck
           pnpm build
-          test -z "$(git status --porcelain dist/ manifest.json)"
+          test -z "$(git status --porcelain dist/ manifest.json lib/engine-files.sh lib/engine-files.ps1)"
           pnpm test
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$REPLAY_VERSION" ]; then
             # shellcheck disable=SC2016 # the single-quoted JS uses template literals
