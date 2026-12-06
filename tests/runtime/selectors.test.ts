@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { assembleRuntimeEngineTemplate, RUNTIME_ENGINE_MODULES } from '../../src/adapters/runtime-bundle.js';
 
 const require = createRequire(import.meta.url);
 const { sanitizeDomOutline } = require('../../core/asar-patcher.js') as {
@@ -11,7 +12,7 @@ const { sanitizeDomOutline } = require('../../core/asar-patcher.js') as {
 };
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const ENGINE_TEMPLATE = readFileSync(resolve(ROOT_DIR, 'src/runtime/engine-template.js'), 'utf8');
+const ENGINE_TEMPLATE = assembleRuntimeEngineTemplate();
 const RUNTIME_JS = readFileSync(resolve(ROOT_DIR, 'dist/runtime/current.js'), 'utf8');
 const HOST_SURFACES_CSS = readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/host-surfaces.css'), 'utf8');
 const HOST_DARK_CSS = readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/host-dark-overrides.css'), 'utf8');
@@ -114,6 +115,15 @@ describe('engine', () => {
     expect(mermaidBackdrop?.fragile).toBe(true);
     const settingsDialog = api.selectors.find((s) => s.id === 'settings.dialog');
     expect(settingsDialog?.selector).toContain('.settings-modal-backdrop');
+  });
+
+  it('keeps each runtime module under src/runtime/modules/ modular and <= 450 lines (OPT-13)', () => {
+    expect(RUNTIME_ENGINE_MODULES.length).toBeGreaterThanOrEqual(6);
+    for (const file of RUNTIME_ENGINE_MODULES) {
+      const content = readFileSync(resolve(ROOT_DIR, 'src/runtime/modules', file), 'utf8');
+      const lineCount = content.split('\n').length;
+      expect(lineCount, `${file} must stay <= 450 lines`).toBeLessThanOrEqual(450);
+    }
   });
 
   it('emits 11-field engine health snapshot with registryVersion=2 and pure semver themeVersion (TS-09)', async () => {

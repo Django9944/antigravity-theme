@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import { Ajv } from 'ajv';
 import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
+import { assembleRuntimeEngineTemplate, RUNTIME_ENGINE_MODULES } from '../src/adapters/runtime-bundle.js';
 import { RELEASE_SIGNING_KEYS } from '../src/release-signing-keys.js';
 import { THEME_FAMILIES, VARIANTS } from '../src/variants.js';
 
@@ -886,6 +887,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       'src/runtime/styles/host-dark-overrides.css',
       'src/runtime/styles/companion.css',
       'src/runtime/engine-template.js',
+      ...RUNTIME_ENGINE_MODULES.map((m) => `src/runtime/modules/${m}`),
     ] as const;
 
     const usedBlurVars = new Set<string>();
@@ -932,7 +934,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
 
   it('provides visible :focus-visible outline for #antigravity-theme-btn without inline outline:none (Task 27)', () => {
     const companionCss = readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/companion.css'), 'utf8');
-    const engineJs = readFileSync(resolve(ROOT_DIR, 'src/runtime/engine-template.js'), 'utf8');
+    const engineJs = assembleRuntimeEngineTemplate();
 
     const focusRuleMatch = /#antigravity-theme-btn:focus-visible\s*\{([^}]*)\}/.exec(companionCss);
     expect(focusRuleMatch, 'companion.css must define #antigravity-theme-btn:focus-visible').not.toBeNull();
@@ -1005,7 +1007,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       expect(parseRgbaAlpha(family.td![popoverIdx]), `${family.id} dark --ag-surface-popover alpha`).toBe(1);
     }
 
-    const engineTemplate = readFileSync(resolve(ROOT_DIR, 'src/runtime/engine-template.js'), 'utf8');
+    const engineTemplate = assembleRuntimeEngineTemplate();
     expect(engineTemplate).toContain(
       "const fallbackBg = isDarkTheme ? 'rgba(18, 24, 34, 1)' : 'rgba(248, 251, 255, 1)';",
     );
