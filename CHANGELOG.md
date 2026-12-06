@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.0
+
+### Minor Changes
+
+- f356dcf: feat(runtime): add OS color-scheme auto-follow and lightweight appearance preferences (OPT-15)
+
 ## 0.4.2
 
 ### Patch Changes
