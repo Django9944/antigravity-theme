@@ -4,6 +4,7 @@ import { dirname, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { Ajv } from 'ajv';
+import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
 import { RELEASE_SIGNING_KEYS } from '../src/release-signing-keys.js';
 import { THEME_FAMILIES, VARIANTS } from '../src/variants.js';
@@ -1029,6 +1030,187 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       expect(css, `${rel} must define modal button :hover/:focus-visible feedback`).toMatch(
         /\[role="alertdialog"\][\s\S]*?button[\s\S]*?:is\(:hover,\s*:focus-visible\)\s*\{[^}]*background-color:/,
       );
+    }
+  });
+
+  it('prevents floating portal rules from painting transparent Settings dropdown backdrops/positioners opaque while keeping menus opaque (TS-30)', () => {
+    function collectOpaqueFloatingSelectors(css: string): string[] {
+      const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+      const selectors: string[] = [];
+      const blockRe = /([^{}@]+)\{([^{}]+)\}/g;
+      for (const match of stripped.matchAll(blockRe)) {
+        const selectorText = match[1]?.trim() ?? '';
+        const body = match[2] ?? '';
+        if (!/background(?:-color)?\s*:\s*var\(--ag-surface-(?:popover|modal)\)/i.test(body)) {
+          continue;
+        }
+        // Split top-level comma-separated selectors (respecting parentheses)
+        let depth = 0;
+        let current = '';
+        for (const ch of selectorText) {
+          if (ch === '(') depth++;
+          else if (ch === ')') depth = Math.max(0, depth - 1);
+          if (ch === ',' && depth === 0) {
+            const s = current.trim();
+            if (s) selectors.push(s);
+            current = '';
+          } else {
+            current += ch;
+          }
+        }
+        const last = current.trim();
+        if (last) selectors.push(last);
+      }
+      return selectors;
+    }
+
+    const win = new Window();
+    try {
+      win.document.body.innerHTML = `
+        <div data-base-ui-portal>
+          <div id="settings-backdrop-inline" class="settings-modal-backdrop" style="position: fixed; inset: 0px;"></div>
+          <div role="dialog" aria-label="Settings" class="settings-modal-container">
+            <div class="relative">
+              <button role="combobox" aria-expanded="true" data-popup-open>Gemini 4 Neon High</button>
+              <div role="presentation">
+                <div id="settings-inner-inline-overlay" style="position: fixed; top: 0px; right: 0px; bottom: 0px; left: 0px;"></div>
+              </div>
+              <div id="settings-inner-focusable-overlay" data-base-ui-focusable class="fixed top-0 left-0 right-0 bottom-0"></div>
+              <div id="settings-inline-listbox" role="listbox" data-select-popup data-open>Model option</div>
+            </div>
+          </div>
+        </div>
+
+        <div data-base-ui-portal>
+          <div role="presentation">
+            <div id="baseui-select-backdrop" data-select-backdrop style="position: fixed; inset: 0px;"></div>
+            <div id="baseui-menu-backdrop" data-menu-backdrop style="position: fixed; inset: 0px;"></div>
+            <div id="baseui-popover-backdrop" data-popover-backdrop style="position: fixed; inset: 0px;"></div>
+            <div id="baseui-combobox-backdrop" data-combobox-backdrop style="position: fixed; inset: 0px;"></div>
+            <div id="baseui-generic-backdrop" data-backdrop style="position: fixed; inset: 0px;"></div>
+            <div id="baseui-internal-backdrop" role="presentation" data-base-ui-inert style="position: fixed; inset: 0px; user-select: none;"></div>
+            <div id="baseui-aria-hidden-scrim" aria-hidden="true" style="position: fixed; inset: 0px;"></div>
+          </div>
+          <div id="baseui-focusable-fullscreen" data-base-ui-focusable style="position: fixed; inset: 0px;"></div>
+          <div id="baseui-viewport-focusable" data-base-ui-focusable data-viewport></div>
+          <div>
+            <div id="baseui-positioner-wrapper" data-select-positioner style="position: fixed; top: 0px; left: 0px; transform: translate3d(600px, 350px, 0px);">
+              <div id="baseui-select-popup" role="listbox" data-select-popup data-open data-side="bottom">Select menu</div>
+            </div>
+            <div id="baseui-unmarked-menu-wrapper" style="position: fixed; top: 0px; left: 0px;">
+              <div id="baseui-menu-popup" role="menu" data-menu-popup data-open>
+                <div id="baseui-submenu-popup" role="menu">Effort submenu</div>
+              </div>
+            </div>
+          </div>
+          <div role="presentation" style="position: fixed; top: 0px; left: 0px; transform: translate3d(120px, 40px, 0px);">
+            <div id="baseui-tooltip-popup" data-open data-side="top" class="rounded-md px-2 py-1">Copy message</div>
+          </div>
+        </div>
+
+        <div data-floating-ui-portal>
+          <div id="floating-ui-overlay" style="position: fixed; overflow: auto; inset: 0px;"></div>
+          <div id="floating-ui-menu-wrapper" style="position: fixed; top: 0px; left: 0px;">
+            <div role="menu">Floating menu</div>
+          </div>
+          <div id="floating-ui-popover" data-open style="position: fixed; left: 0px; top: 0px; transform: translate(100px, 80px);">Floating popover</div>
+        </div>
+
+        <div data-radix-popper-content-wrapper>
+          <div id="radix-wrapper-backdrop" data-backdrop style="position: fixed; inset: 0px;"></div>
+        </div>
+
+        <div id="inline-fullscreen-dialog-backdrop" role="dialog" style="position: fixed; inset: 0px;"></div>
+        <div id="inline-fullscreen-aria-modal-backdrop" aria-modal="true" style="position: fixed; inset: 0px;"></div>
+      `;
+
+      const mustStayTransparentIds = [
+        'settings-backdrop-inline',
+        'settings-inner-inline-overlay',
+        'settings-inner-focusable-overlay',
+        'baseui-select-backdrop',
+        'baseui-menu-backdrop',
+        'baseui-popover-backdrop',
+        'baseui-combobox-backdrop',
+        'baseui-generic-backdrop',
+        'baseui-internal-backdrop',
+        'baseui-aria-hidden-scrim',
+        'baseui-focusable-fullscreen',
+        'baseui-viewport-focusable',
+        'baseui-positioner-wrapper',
+        'baseui-unmarked-menu-wrapper',
+        'floating-ui-overlay',
+        'floating-ui-menu-wrapper',
+        'radix-wrapper-backdrop',
+        'inline-fullscreen-dialog-backdrop',
+        'inline-fullscreen-aria-modal-backdrop',
+      ];
+
+      const mustStayOpaqueIds = [
+        'settings-inline-listbox',
+        'baseui-select-popup',
+        'baseui-menu-popup',
+        'baseui-submenu-popup',
+        'baseui-tooltip-popup',
+        'floating-ui-popover',
+      ];
+
+      for (const rel of ['src/runtime/styles/host-surfaces.css', 'src/runtime/styles/host-dark-overrides.css']) {
+        const css = readFileSync(resolve(ROOT_DIR, rel), 'utf8');
+        const selectors = collectOpaqueFloatingSelectors(css);
+        expect(selectors.length, `${rel} should expose opaque floating surface selectors`).toBeGreaterThan(0);
+
+        const matchedBy = new Map<string, string[]>();
+        const invalidSelectors: string[] = [];
+        for (const selector of selectors) {
+          // Skip pseudo-classes unsupported by static DOM query (:popover-open, :hover, :focus-visible, :focus-within)
+          if (/:(?:popover-open|hover|focus-visible|focus-within|focus)\b/.test(selector)) {
+            if (selector.includes('[popover]:popover-open')) {
+              expect(selector, `${rel} [popover]:popover-open must exclude backdrops and inline inset-0`).toContain(
+                '[data-backdrop]',
+              );
+              expect(selector, `${rel} [popover]:popover-open must exclude backdrops and inline inset-0`).toContain(
+                '[style*="inset: 0"]',
+              );
+            }
+            continue;
+          }
+          let nodes: Iterable<{ id: string }>;
+          try {
+            nodes = win.document.querySelectorAll(selector);
+          } catch {
+            invalidSelectors.push(selector);
+            continue;
+          }
+          for (const el of nodes) {
+            if (!el.id) continue;
+            const list = matchedBy.get(el.id) ?? [];
+            list.push(selector);
+            matchedBy.set(el.id, list);
+          }
+        }
+        expect(invalidSelectors, `${rel} must not contain unparseable floating surface selectors`).toEqual([]);
+
+        for (const id of mustStayTransparentIds) {
+          expect(
+            matchedBy.get(id) ?? [],
+            `${rel} must NOT paint transparent backdrop/positioner #${id} opaque`,
+          ).toEqual([]);
+        }
+        for (const id of mustStayOpaqueIds) {
+          expect(
+            (matchedBy.get(id) ?? []).length,
+            `${rel} must keep popup surface #${id} opaque`,
+          ).toBeGreaterThan(0);
+        }
+      }
+
+      const contributing = readFileSync(resolve(ROOT_DIR, 'CONTRIBUTING.md'), 'utf8');
+      expect(contributing, 'CONTRIBUTING.md smoke checklist must cover Settings modal dropdowns').toMatch(
+        /Settings modal[\s\S]{0,260}dropdown/i,
+      );
+    } finally {
+      win.close();
     }
   });
 });
