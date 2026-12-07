@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { compactEmbeddedCss } from '../src/adapters/runtime-bundle.js';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RUNTIME_JS = readFileSync(resolve(ROOT_DIR, 'dist/runtime/current.js'), 'utf8');
@@ -1250,5 +1251,31 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(root.getAttribute('data-ag-color-scheme')).toBe('dark');
     expect(root.getAttribute('data-antigravity-theme')).toBe('antigravity-zenith-dark');
     expect(root.getAttribute('data-ag-glass')).toBe('subtle');
+  });
+
+  it('keeps dist/runtime/current.js <= 235 KB and expands embedded CSS losslessly (OPT-18)', () => {
+    const jsBytes = Buffer.byteLength(RUNTIME_JS, 'utf8');
+    expect(jsBytes).toBeLessThanOrEqual(235_000);
+
+    const expectedBase = compactEmbeddedCss(
+      readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/host-surfaces.css'), 'utf8'),
+    );
+    const expectedDark = compactEmbeddedCss(
+      readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/host-dark-overrides.css'), 'utf8'),
+    );
+
+    const win = createWindow((w) => {
+      w.document.documentElement.classList.add('dark');
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+    });
+
+    win.eval(RUNTIME_JS);
+
+    const baseEl = win.document.getElementById('antigravity-theme-base');
+    const darkEl = win.document.getElementById('antigravity-theme-dark');
+    expect(baseEl?.textContent).toBe(expectedBase);
+    expect(darkEl?.textContent).toBe(expectedDark);
+    expect(baseEl?.textContent).not.toContain('§');
+    expect(darkEl?.textContent).not.toContain('§');
   });
 });

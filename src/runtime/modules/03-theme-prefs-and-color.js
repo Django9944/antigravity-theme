@@ -1,8 +1,11 @@
 import { GLASS_INTENSITIES, isL2Enabled, normalizeAppearancePrefs, PANE_TOOLBAR_SELECTOR, rt } from './01-bootstrap-selectors.js';
 import { applyTheme } from './04-theme-styles-and-titlebar.js';
 
-export const BASE_CSS = __BASE_CSS__;
-export const DARK_DELTA_CSS = __DARK_DELTA_CSS__;
+const CSS_DICT = __CSS_DICT_JSON__;
+const expandEmbeddedCss = (raw) => raw.replace(/§([0-9a-z]+)§/g, (_, idx) => CSS_DICT[Number.parseInt(idx, 36)] ?? '');
+
+export const BASE_CSS = expandEmbeddedCss(__BASE_CSS__);
+export const DARK_DELTA_CSS = expandEmbeddedCss(__DARK_DELTA_CSS__);
 const SHARED_TOKENS = __SHARED_TOKENS_JSON__;
 const TOKEN_KEYS = __TOKEN_KEYS_JSON__;
 export const PRIMARY_TOKEN_IDX = TOKEN_KEYS.indexOf('--primary');
