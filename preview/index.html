@@ -64,11 +64,27 @@
         <option value="backdrop-white">Stress: Pure White (#FFFFFF)</option>
         <option value="backdrop-black">Stress: Pure Black (#000000)</option>
       </select>
+      <div class="segmented quick-backdrop-group" role="group" aria-label="Quick backdrop stress">
+        <button type="button" id="backdrop-aurora-btn" class="seg-btn is-active" data-quick-backdrop="backdrop-aurora" aria-pressed="true">Aurora</button>
+        <button type="button" id="backdrop-white-btn" class="seg-btn" data-quick-backdrop="backdrop-white" aria-pressed="false">#FFFFFF</button>
+        <button type="button" id="backdrop-black-btn" class="seg-btn" data-quick-backdrop="backdrop-black" aria-pressed="false">#000000</button>
+      </div>
 
       <label class="toolbar-toggle">
         <input type="checkbox" id="reduced-transparency-toggle" />
         <span>Reduced Transparency</span>
       </label>
+
+      <label class="toolbar-toggle">
+        <input type="checkbox" id="browser-hole-toggle" />
+        <span>Browser Hole</span>
+      </label>
+
+      <div class="toolbar-actions" role="group" aria-label="Host overlays">
+        <button type="button" id="open-settings-btn" class="toolbar-action-btn" aria-haspopup="dialog">Settings</button>
+        <button type="button" id="open-nested-menu-btn" class="toolbar-action-btn" aria-haspopup="menu">&hellip; Menu</button>
+        <button type="button" id="open-alertdialog-btn" class="toolbar-action-btn" aria-haspopup="dialog">AlertDialog</button>
+      </div>
     </div>
   </header>
 
@@ -110,7 +126,7 @@
             <span class="pill-count">2</span>
           </div>
           <div class="footer-item">Skills &amp; Customizations</div>
-          <div class="footer-item">Settings</div>
+          <button type="button" class="footer-item footer-btn" id="sidebar-settings-btn">Settings</button>
         </nav>
       </aside>
 
@@ -215,7 +231,7 @@
 
       <!-- 3. Right-hand Auxiliary Pane (Elevation 0 + Inner Elevation 2 Cards) -->
       <aside class="pane-aux">
-        <div class="aux-header">
+        <div class="aux-header" data-testid="pane-titlebar-toolbar">
           <div class="aux-tabs" role="tablist" aria-label="Auxiliary Pane">
             <button
               type="button"
@@ -273,6 +289,13 @@
           <div class="ghost-switcher-wrap" id="ghost-switcher-wrap">
             <button
               type="button"
+              class="pane-maximize-btn"
+              data-testid="toggle-maximize-pane"
+              aria-label="Maximize Pane"
+              title="Toggle auxiliary pane maximize"
+            >&#x26F6;</button>
+            <button
+              type="button"
               class="ghost-switcher-btn"
               id="ghost-switcher-btn"
               aria-haspopup="menu"
@@ -300,6 +323,15 @@
         </div>
 
         <div class="aux-body">
+          <section id="browser-hole-pane" class="browser-hole-card" hidden aria-label="Embedded browser split pane">
+            <div class="browser-hole-bar">
+              <span data-testid="browser-omnibox-pill" class="browser-omnibox-pill">https://localhost:5173/preview</span>
+              <span class="badge badge-running">WebContentsView Hole</span>
+            </div>
+            <div class="browser-hole-viewport">
+              Native Chromium WebContentsView cut-out (root stays translucent around hole while <code>[data-has-browser-hole="true"]</code> is active).
+            </div>
+          </section>
           <!-- Tab 1: Artifacts -->
           <section
             class="tab-panel is-active"
@@ -433,6 +465,78 @@
       </aside>
     </div>
   </main>
+
+  <!-- Simulated Host Overlays & Base UI Portals (OPT-16) -->
+  <div id="preview-settings-overlay" class="settings-modal-backdrop host-modal-overlay" hidden>
+    <div role="dialog" aria-modal="true" class="settings-modal-container host-dialog-card" aria-label="Settings">
+      <div class="host-dialog-header">
+        <div>
+          <div class="host-dialog-title">Settings</div>
+          <div class="host-dialog-subtitle">Agent Desktop Preferences &amp; Model Routing</div>
+        </div>
+        <button type="button" id="close-settings-btn" class="host-close-btn" aria-label="Close">&times;</button>
+      </div>
+      <div class="host-dialog-body">
+        <label class="host-field-label" for="settings-model-trigger">Default Reasoning Model</label>
+        <button
+          type="button"
+          id="settings-model-trigger"
+          class="host-combobox-btn"
+          role="combobox"
+          aria-expanded="false"
+          aria-controls="settings-model-listbox"
+        >
+          <span id="settings-model-value">Gemini 4 Pro</span>
+          <span aria-hidden="true">&#9662;</span>
+        </button>
+        <p class="host-dialog-note">
+          Opening the combobox mounts a <code>[data-base-ui-portal]</code> menu over a transparent <code>[data-select-backdrop]</code> (negative guard checks that backdrops remain clear).
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <div id="preview-select-portal" data-base-ui-portal hidden>
+    <div data-select-backdrop class="portal-transparent-backdrop"></div>
+    <div data-positioner class="portal-positioner portal-select-positioner">
+      <div id="settings-model-listbox" role="listbox" class="ag-select-menu host-portal-popup" aria-label="Model options">
+        <div role="option" class="host-menu-option is-selected" tabindex="0" aria-selected="true" data-model-opt="Gemini 4 Pro">Gemini 4 Pro</div>
+        <div role="option" class="host-menu-option" tabindex="-1" aria-selected="false" data-model-opt="Gemini 4 Flash">Gemini 4 Flash</div>
+        <div role="option" class="host-menu-option" tabindex="-1" aria-selected="false" data-model-opt="Claude Sonnet 4.5">Claude Sonnet 4.5</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="preview-nested-menu-portal" data-base-ui-portal hidden>
+    <div data-menu-backdrop class="portal-transparent-backdrop"></div>
+    <div data-positioner class="portal-positioner portal-menu-positioner">
+      <div role="menu" class="host-portal-popup ag-nested-menu" aria-label="More workspace actions">
+        <button type="button" role="menuitem" class="host-menu-option" data-nested-action>Copy Conversation Link</button>
+        <button type="button" role="menuitem" id="open-submenu-btn" class="host-menu-option host-submenu-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="preview-nested-submenu">
+          <span>Export Transcript</span>
+          <span aria-hidden="true">&rsaquo;</span>
+        </button>
+        <button type="button" role="menuitem" class="host-menu-option" data-nested-action>Reveal in Finder</button>
+        <div id="preview-nested-submenu" role="menu" data-submenu="true" class="host-portal-popup host-submenu-popup" aria-label="Export formats" hidden>
+          <button type="button" role="menuitem" class="host-menu-option" data-nested-action>Markdown (.md)</button>
+          <button type="button" role="menuitem" class="host-menu-option" data-nested-action>JSONL Transcript</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="preview-alertdialog-backdrop" data-alert-dialog-backdrop class="host-modal-overlay" hidden>
+    <div role="alertdialog" aria-modal="true" class="host-dialog-card host-alertdialog" aria-labelledby="alertdialog-title" aria-describedby="alertdialog-desc">
+      <div class="host-dialog-title" id="alertdialog-title">Delete Conversation History?</div>
+      <p class="host-dialog-note" id="alertdialog-desc">
+        Confirming deletes local workspace transcript snapshots and cannot be undone. Verify solid contrast on destructive actions over pure white/black backdrops.
+      </p>
+      <div class="host-alert-actions">
+        <button type="button" id="alertdialog-cancel-btn" class="host-btn-secondary">Cancel</button>
+        <button type="button" id="alertdialog-confirm-btn" class="host-btn-danger">Delete Permanently</button>
+      </div>
+    </div>
+  </div>
 
   <script src="./app.js"></script>
 </body>
