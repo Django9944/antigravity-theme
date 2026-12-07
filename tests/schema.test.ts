@@ -865,6 +865,100 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     }
   });
 
+  it('simulates real host modals, Base UI portals, nested submenus, alertdialog, and browser-hole in preview/ (OPT-16)', async () => {
+    const previewHtml = readFileSync(resolve(ROOT_DIR, 'preview/index.html'), 'utf8');
+    const previewApp = readFileSync(resolve(ROOT_DIR, 'preview/app.js'), 'utf8');
+    const previewCss = readFileSync(resolve(ROOT_DIR, 'preview/styles.css'), 'utf8');
+
+    for (const token of [
+      'class="settings-modal-backdrop',
+      'aria-label="Settings"',
+      'data-base-ui-portal',
+      'data-select-backdrop',
+      'role="listbox"',
+      'data-submenu="true"',
+      'role="alertdialog"',
+      'aria-modal="true"',
+      'data-testid="browser-omnibox-pill"',
+      'data-testid="pane-titlebar-toolbar"',
+      'data-testid="toggle-maximize-pane"',
+      'id="browser-hole-toggle"',
+      'id="backdrop-white-btn"',
+      'id="backdrop-black-btn"',
+    ]) {
+      expect(previewHtml, `preview/index.html missing ${token}`).toContain(token);
+    }
+    expect(previewCss).toMatch(/\.portal-transparent-backdrop\s*\{[^}]*background:\s*transparent\s*!important/);
+
+    const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(previewHtml);
+    expect(bodyMatch).not.toBeNull();
+    const bodyHtml = bodyMatch![1]!.replace(/<script[\s\S]*?<\/script>/gi, '');
+
+    const win = new Window({ url: 'https://127.0.0.1/preview/' });
+    try {
+      win.document.body.className = 'backdrop-aurora';
+      win.document.body.innerHTML = bodyHtml;
+      win.eval(previewApp);
+
+      const clickById = (id: string) => {
+        const el = win.document.getElementById(id) as unknown as { click(): void } | null;
+        expect(el, `missing #${id}`).not.toBeNull();
+        el!.click();
+      };
+
+      // Quick #FFFFFF / #000000 backdrop buttons sync body classes
+      clickById('backdrop-white-btn');
+      expect(win.document.body.classList.contains('backdrop-white')).toBe(true);
+      clickById('backdrop-black-btn');
+      expect(win.document.body.classList.contains('backdrop-black')).toBe(true);
+
+      // Browser hole toggle sets data-has-browser-hole="true" and reveals omnibox pane
+      const holeToggle = win.document.getElementById('browser-hole-toggle') as unknown as {
+        checked: boolean;
+        dispatchEvent(ev: unknown): boolean;
+      };
+      const holePane = win.document.getElementById('browser-hole-pane')!;
+      expect(holePane.hasAttribute('hidden')).toBe(true);
+      holeToggle.checked = true;
+      holeToggle.dispatchEvent(new win.Event('change', { bubbles: true }));
+      expect(win.document.documentElement.getAttribute('data-has-browser-hole')).toBe('true');
+      expect(holePane.hasAttribute('hidden')).toBe(false);
+
+      // Settings modal + Base UI portal model listbox
+      const settingsOverlay = win.document.getElementById('preview-settings-overlay')!;
+      const selectPortal = win.document.getElementById('preview-select-portal')!;
+      clickById('open-settings-btn');
+      expect(settingsOverlay.hasAttribute('hidden')).toBe(false);
+      clickById('settings-model-trigger');
+      expect(selectPortal.hasAttribute('hidden')).toBe(false);
+      const flashOpt = win.document.querySelector('[data-model-opt="Gemini 4 Flash"]') as unknown as { click(): void };
+      flashOpt.click();
+      expect(win.document.getElementById('settings-model-value')?.textContent).toBe('Gemini 4 Flash');
+      expect(selectPortal.hasAttribute('hidden')).toBe(true);
+      clickById('close-settings-btn');
+      expect(settingsOverlay.hasAttribute('hidden')).toBe(true);
+
+      // Base UI nested submenu
+      const nestedPortal = win.document.getElementById('preview-nested-menu-portal')!;
+      const nestedSub = win.document.getElementById('preview-nested-submenu')!;
+      clickById('open-nested-menu-btn');
+      expect(nestedPortal.hasAttribute('hidden')).toBe(false);
+      clickById('open-submenu-btn');
+      expect(nestedSub.hasAttribute('hidden')).toBe(false);
+      win.document.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(nestedPortal.hasAttribute('hidden')).toBe(true);
+
+      // AlertDialog confirmation modal
+      const alertBackdrop = win.document.getElementById('preview-alertdialog-backdrop')!;
+      clickById('open-alertdialog-btn');
+      expect(alertBackdrop.hasAttribute('hidden')).toBe(false);
+      clickById('alertdialog-cancel-btn');
+      expect(alertBackdrop.hasAttribute('hidden')).toBe(true);
+    } finally {
+      await win.happyDOM.close();
+    }
+  });
+
   it('routes every non-none backdrop-filter through blur variables cleared under prefers-reduced-transparency (Task 26)', () => {
     const extractMediaBlock = (css: string, mediaNeedle: string): string => {
       const idx = css.indexOf(mediaNeedle);

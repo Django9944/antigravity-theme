@@ -2,7 +2,27 @@ const htmlEl = document.documentElement;
 const bodyEl = document.body;
 const familySelect = document.getElementById('family-select');
 const backdropSelect = document.getElementById('backdrop-select');
+const quickBackdropBtns = Array.from(document.querySelectorAll('[data-quick-backdrop]'));
 const reducedToggle = document.getElementById('reduced-transparency-toggle');
+const browserHoleToggle = document.getElementById('browser-hole-toggle');
+const browserHolePane = document.getElementById('browser-hole-pane');
+const maximizePaneBtn = document.querySelector('[data-testid="toggle-maximize-pane"]');
+const openSettingsBtn = document.getElementById('open-settings-btn');
+const sidebarSettingsBtn = document.getElementById('sidebar-settings-btn');
+const settingsOverlay = document.getElementById('preview-settings-overlay');
+const closeSettingsBtn = document.getElementById('close-settings-btn');
+const settingsModelTrigger = document.getElementById('settings-model-trigger');
+const settingsModelValue = document.getElementById('settings-model-value');
+const selectPortal = document.getElementById('preview-select-portal');
+const selectOptions = Array.from(document.querySelectorAll('[data-model-opt]'));
+const openNestedMenuBtn = document.getElementById('open-nested-menu-btn');
+const nestedMenuPortal = document.getElementById('preview-nested-menu-portal');
+const openSubmenuBtn = document.getElementById('open-submenu-btn');
+const nestedSubmenu = document.getElementById('preview-nested-submenu');
+const openAlertDialogBtn = document.getElementById('open-alertdialog-btn');
+const alertDialogBackdrop = document.getElementById('preview-alertdialog-backdrop');
+const alertCancelBtn = document.getElementById('alertdialog-cancel-btn');
+const alertConfirmBtn = document.getElementById('alertdialog-confirm-btn');
 const schemeButtons = document.querySelectorAll('[data-scheme-btn]');
 const ghostSwitcherBtn = document.getElementById('ghost-switcher-btn');
 const ghostSwitcherMenu = document.getElementById('ghost-switcher-menu');
@@ -56,6 +76,11 @@ function setBackdrop(backdropClass) {
   if (backdropSelect) {
     backdropSelect.value = backdropClass;
   }
+  quickBackdropBtns.forEach((btn) => {
+    const active = btn.getAttribute('data-quick-backdrop') === backdropClass;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
 }
 
 function applyThemeState() {
@@ -264,3 +289,123 @@ if (rejectBtn && approvalStatus && approvalCard) {
     approvalCard.classList.add('is-error');
   });
 }
+
+quickBackdropBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const nextBackdrop = btn.getAttribute('data-quick-backdrop');
+    if (nextBackdrop) setBackdrop(nextBackdrop);
+  });
+});
+
+if (browserHoleToggle) {
+  browserHoleToggle.addEventListener('change', () => {
+    const active = browserHoleToggle instanceof HTMLInputElement && browserHoleToggle.checked;
+    if (active) htmlEl.setAttribute('data-has-browser-hole', 'true');
+    else htmlEl.removeAttribute('data-has-browser-hole');
+    if (browserHolePane) browserHolePane.toggleAttribute('hidden', !active);
+  });
+}
+
+if (maximizePaneBtn) {
+  maximizePaneBtn.addEventListener('click', () => {
+    const isMax = htmlEl.getAttribute('data-aux-pane-maximized') === 'true';
+    if (isMax) {
+      htmlEl.removeAttribute('data-aux-pane-maximized');
+      maximizePaneBtn.setAttribute('aria-label', 'Maximize Pane');
+    } else {
+      htmlEl.setAttribute('data-aux-pane-maximized', 'true');
+      maximizePaneBtn.setAttribute('aria-label', 'Restore Pane');
+    }
+  });
+}
+
+function setSelectPortalOpen(open) {
+  if (!selectPortal || !settingsModelTrigger) return;
+  selectPortal.toggleAttribute('hidden', !open);
+  settingsModelTrigger.setAttribute('aria-expanded', String(open));
+}
+
+function setSettingsOpen(open) {
+  if (!settingsOverlay) return;
+  settingsOverlay.toggleAttribute('hidden', !open);
+  if (!open) setSelectPortalOpen(false);
+}
+
+if (openSettingsBtn) openSettingsBtn.addEventListener('click', () => setSettingsOpen(true));
+if (sidebarSettingsBtn) sidebarSettingsBtn.addEventListener('click', () => setSettingsOpen(true));
+if (closeSettingsBtn) closeSettingsBtn.addEventListener('click', () => setSettingsOpen(false));
+
+if (settingsOverlay) {
+  settingsOverlay.addEventListener('click', (e) => {
+    if (e.target === settingsOverlay) setSettingsOpen(false);
+  });
+}
+
+if (settingsModelTrigger && selectPortal) {
+  settingsModelTrigger.addEventListener('click', () => {
+    setSelectPortalOpen(selectPortal.hasAttribute('hidden'));
+  });
+  const selectBackdrop = selectPortal.querySelector('[data-select-backdrop]');
+  if (selectBackdrop) selectBackdrop.addEventListener('click', () => setSelectPortalOpen(false));
+  selectOptions.forEach((opt) => {
+    opt.addEventListener('click', () => {
+      const nextModel = opt.getAttribute('data-model-opt');
+      if (nextModel && settingsModelValue) settingsModelValue.textContent = nextModel;
+      selectOptions.forEach((other) => {
+        const selected = other === opt;
+        other.classList.toggle('is-selected', selected);
+        other.setAttribute('aria-selected', String(selected));
+        other.setAttribute('tabindex', selected ? '0' : '-1');
+      });
+      setSelectPortalOpen(false);
+    });
+  });
+}
+
+function setNestedMenuOpen(open) {
+  if (!nestedMenuPortal) return;
+  nestedMenuPortal.toggleAttribute('hidden', !open);
+  if (!open && nestedSubmenu && openSubmenuBtn) {
+    nestedSubmenu.setAttribute('hidden', '');
+    openSubmenuBtn.setAttribute('aria-expanded', 'false');
+  }
+}
+
+if (openNestedMenuBtn && nestedMenuPortal) {
+  openNestedMenuBtn.addEventListener('click', () => {
+    setNestedMenuOpen(nestedMenuPortal.hasAttribute('hidden'));
+  });
+  const menuBackdrop = nestedMenuPortal.querySelector('[data-menu-backdrop]');
+  if (menuBackdrop) menuBackdrop.addEventListener('click', () => setNestedMenuOpen(false));
+  if (openSubmenuBtn && nestedSubmenu) {
+    openSubmenuBtn.addEventListener('click', () => {
+      const nextOpen = nestedSubmenu.hasAttribute('hidden');
+      nestedSubmenu.toggleAttribute('hidden', !nextOpen);
+      openSubmenuBtn.setAttribute('aria-expanded', String(nextOpen));
+    });
+  }
+  nestedMenuPortal.querySelectorAll('[data-nested-action]').forEach((item) => {
+    item.addEventListener('click', () => setNestedMenuOpen(false));
+  });
+}
+
+function setAlertDialogOpen(open) {
+  if (alertDialogBackdrop) alertDialogBackdrop.toggleAttribute('hidden', !open);
+}
+
+if (openAlertDialogBtn) openAlertDialogBtn.addEventListener('click', () => setAlertDialogOpen(true));
+if (alertCancelBtn) alertCancelBtn.addEventListener('click', () => setAlertDialogOpen(false));
+if (alertConfirmBtn) alertConfirmBtn.addEventListener('click', () => setAlertDialogOpen(false));
+if (alertDialogBackdrop) {
+  alertDialogBackdrop.addEventListener('click', (e) => {
+    if (e.target === alertDialogBackdrop) setAlertDialogOpen(false);
+  });
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (selectPortal && !selectPortal.hasAttribute('hidden')) setSelectPortalOpen(false);
+  else if (nestedMenuPortal && !nestedMenuPortal.hasAttribute('hidden')) setNestedMenuOpen(false);
+  else if (alertDialogBackdrop && !alertDialogBackdrop.hasAttribute('hidden')) setAlertDialogOpen(false);
+  else if (settingsOverlay && !settingsOverlay.hasAttribute('hidden')) setSettingsOpen(false);
+});
