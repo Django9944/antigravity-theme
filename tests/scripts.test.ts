@@ -1582,6 +1582,7 @@ describe('Governance & Signature Claims Checker (OPT-01 / OPT-10)', () => {
     mkdirSync(join(dir, '.github/ISSUE_TEMPLATE'), { recursive: true });
     for (const rel of [
       'docs/disallowed-terms.json',
+      'manifest.json',
       'README.md',
       'README.zh-CN.md',
       'SECURITY.md',
@@ -1630,12 +1631,26 @@ describe('Governance & Signature Claims Checker (OPT-01 / OPT-10)', () => {
     const secDir = createDocSandbox();
     const sec = readFileSync(resolve(secDir, 'SECURITY.md'), 'utf8')
       .replace('## Trust boundary', '## Removed heading')
-      .replace(/Hook v\d+/, 'Hook v2');
+      .replace('0.5.x', '0.3.x')
+      .replace(/Hook v\d+/, 'Hook v2')
+      .replace(/Hook v4/, 'Hook v3');
     writeFileSync(resolve(secDir, 'SECURITY.md'), sec, 'utf8');
     const secRes = checkDocClaims(secDir);
     expect(secRes.ok).toBe(false);
     expect(secRes.errors.some((e) => e.includes('## Trust boundary'))).toBe(true);
+    expect(secRes.errors.some((e) => e.includes('0.3.x'))).toBe(true);
     expect(secRes.errors.some((e) => e.includes('Hook v2'))).toBe(true);
+    expect(secRes.errors.some((e) => e.includes('Hook v3'))).toBe(true);
+
+    const readmeHookDir = createDocSandbox();
+    for (const rel of ['README.md', 'README.zh-CN.md'] as const) {
+      const text = readFileSync(resolve(readmeHookDir, rel), 'utf8').replace(/Hook v4/, 'Hook v3');
+      writeFileSync(resolve(readmeHookDir, rel), text, 'utf8');
+    }
+    const readmeHookRes = checkDocClaims(readmeHookDir);
+    expect(readmeHookRes.ok).toBe(false);
+    expect(readmeHookRes.errors.some((e) => e.includes('README.md') && e.includes('Hook v3'))).toBe(true);
+    expect(readmeHookRes.errors.some((e) => e.includes('README.zh-CN.md') && e.includes('Hook v3'))).toBe(true);
 
     const pkgDir = createDocSandbox();
     const pkg = JSON.parse(readFileSync(resolve(pkgDir, 'package.json'), 'utf8')) as { description: string };
