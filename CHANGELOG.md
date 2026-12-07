@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.1
+
+### Patch Changes
+
+- Automated patch release: perf(runtime): compress embedded host CSS with lossless dictionary (OPT-18) (#105) (`1bb1b6b`)
+
 ## 0.5.0
 
 ### Minor Changes

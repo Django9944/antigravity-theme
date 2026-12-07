@@ -30,7 +30,7 @@
 
 ### 3-Step Desktop Onboarding
 
-1. **Download**: Grab **`antigravity-theme-v0.5.0-macos.zip`** or **`antigravity-theme-v0.5.0-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
+1. **Download**: Grab **`antigravity-theme-v0.5.1-macos.zip`** or **`antigravity-theme-v0.5.1-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
 2. **One-Click Install (Double-Click Launchers)**:
 
 | Action | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -220,7 +220,7 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 
 ## Project Status & Local Development
 
-- **Current Version**: `v0.5.0`
+- **Current Version**: `v0.5.1`
 - **Distribution**: [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) (`ZIP` bundles + `SHA256SUMS.txt`) & [npm (`@django9944/antigravity-theme`)](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **License**: [MIT License](./LICENSE)
 
@@ -256,7 +256,11 @@ pnpm preview          # Launch interactive 3-pane preview at http://127.0.0.1:41
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.5.0](https://github.com/Django9944/antigravity-theme/releases/tag/v0.5.0) (Latest Release)
+### [v0.5.1](https://github.com/Django9944/antigravity-theme/releases/tag/v0.5.1) (Latest Release)
+
+- Automated patch release: perf(runtime): compress embedded host CSS with lossless dictionary (OPT-18) (#105) (`1bb1b6b`)
+
+### [v0.5.0](https://github.com/Django9944/antigravity-theme/releases/tag/v0.5.0)
 
 - f356dcf: feat(runtime): add OS color-scheme auto-follow and lightweight appearance preferences (OPT-15)
 
