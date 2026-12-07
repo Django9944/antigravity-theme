@@ -151,7 +151,32 @@ export function checkDocClaims(rootDir = resolve(fileURLToPath(import.meta.url),
     }
   }
 
-  // 4. Check SECURITY.md (AC-01.3, AC-02.1, TS-08)
+  // 4. Check SECURITY.md (AC-01.3, AC-02.1, TS-08, OPT-19)
+  let currentHookNum = 4;
+  const manifestPath = resolve(rootDir, 'manifest.json');
+  if (existsSync(manifestPath)) {
+    try {
+      const manifestJson = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      const hookMatch =
+        typeof manifestJson.hookVersion === 'string' ? /^v(\d+)$/i.exec(manifestJson.hookVersion) : null;
+      if (hookMatch?.[1]) {
+        currentHookNum = Number(hookMatch[1]);
+      }
+    } catch (err) {
+      errors.push(`Invalid JSON in manifest.json: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  const findStaleHooks = (text) => {
+    const matches = [];
+    for (const m of text.matchAll(/\bHook v(\d+)\b/gi)) {
+      if (Number(m[1]) < currentHookNum) {
+        matches.push(m[0]);
+      }
+    }
+    return [...new Set(matches)];
+  };
+
   const security = readUtf8('SECURITY.md');
   if (security) {
     if (!/^## Code signature impact\s*$/m.test(security)) {
@@ -175,15 +200,16 @@ export function checkDocClaims(rootDir = resolve(fileURLToPath(import.meta.url),
         }
       }
     }
-    if (/0\.2\.x/.test(security)) {
-      errors.push('SECURITY.md still contains stale "0.2.x" version reference');
+    const staleSeries = /\b0\.[23]\.x\b/.exec(security);
+    if (staleSeries) {
+      errors.push(`SECURITY.md still contains stale "${staleSeries[0]}" version reference`);
     }
-    if (/Hook v2/i.test(security)) {
-      errors.push('SECURITY.md still contains stale "Hook v2" reference');
+    for (const staleHook of findStaleHooks(security)) {
+      errors.push(`SECURITY.md still contains stale "${staleHook}" reference`);
     }
   }
 
-  // 5. Check README.md & README.zh-CN.md affected scenarios (AC-01.4) & Known-Good Version Matrix (AC-10.3)
+  // 5. Check README.md & README.zh-CN.md affected scenarios (AC-01.4), Known-Good Version Matrix (AC-10.3), & stale Hook refs (OPT-19)
   const readmeEn = readUtf8('README.md');
   if (readmeEn) {
     for (const needle of [
@@ -196,6 +222,9 @@ export function checkDocClaims(rootDir = resolve(fileURLToPath(import.meta.url),
       if (!readmeEn.includes(needle)) {
         errors.push(`README.md missing required section/phrase: ${needle}`);
       }
+    }
+    for (const staleHook of findStaleHooks(stripReleaseHistory(readmeEn))) {
+      errors.push(`README.md still contains stale "${staleHook}" reference outside release history`);
     }
   }
   const readmeZh = readUtf8('README.zh-CN.md');
@@ -210,6 +239,9 @@ export function checkDocClaims(rootDir = resolve(fileURLToPath(import.meta.url),
       if (!readmeZh.includes(needle)) {
         errors.push(`README.zh-CN.md missing required section/phrase: ${needle}`);
       }
+    }
+    for (const staleHook of findStaleHooks(stripReleaseHistory(readmeZh))) {
+      errors.push(`README.zh-CN.md still contains stale "${staleHook}" reference outside release history`);
     }
   }
 
