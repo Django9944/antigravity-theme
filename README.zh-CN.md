@@ -39,7 +39,7 @@
 | **在线校验更新** | 双击 `检查更新.command` | 双击 `检查更新.bat` |
 | **彻底卸载 / 还原原厂** | 双击 `uninstall.command` | 双击 `uninstall.bat` |
 
-3. **在客户端内实时切换主题**：重启 Antigravity（首次安装默认启用旗舰 **Orbital 星轨** 主题）。将鼠标移至窗口**右上角悬浮主题胶囊**，即可实时切换 7 大色系，或随时点击 **`Stock`** 无痕切回官方原版外观（深浅明暗外观自动跟随宿主 `Settings -> Appearance`）。
+3. **在客户端内实时切换主题与外观偏好**：重启 Antigravity（首次安装默认启用旗舰 **Orbital 星轨** 主题）。将鼠标移至窗口**右上角悬浮主题胶囊**，即可实时切换 7 大色系，或通过底部开关切换**外观模式（`外观: 跟随系统` / `外观: 跟随宿主`）**与**毛玻璃强度（`标准` / `柔和` / `纯色`，当系统开启 `prefers-reduced-transparency: reduce` 时自动以纯不透明层兜底）**，亦可随时点击 **`Stock`** 无痕切回官方原版外观。默认情况下明暗外观自动跟随宿主 `Settings -> Appearance`。
 
 ### 进阶命令行与自动自愈（CLI）
 
@@ -69,7 +69,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 ```
 
 > [!TIP]
-> **偏好记忆**：通过右上角悬浮胶囊选中的色系与明暗偏好会在 `--update` 更新及自动自愈后持续保留。
+> **偏好记忆**：通过右上角悬浮胶囊选中的色系、系统深浅色跟随开关（`followSystemColorScheme`）与毛玻璃强度（`glassIntensity`）会同步持久化至 `localStorage`、`window.nativeStorage` 及 `<themeDir>/prefs.json`（`appearance`），并在 `--update` 更新与自动自愈后持续保留。
 
 ### 首次运行说明
 
@@ -109,7 +109,7 @@ Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$en
 
 ### 常见问题与排错
 
-- **第一步先做只读体检**：运行 `./install.sh --doctor`（macOS）或 `install.ps1 -Doctor`（Windows），只读检查注入状态、锚点匹配、4 MB 分块完整性、Fuse 状态以及最近 5 条自愈日志。
+- **第一步先做只读体检**：运行 `./install.sh --doctor`（macOS）或 `install.ps1 -Doctor`（Windows），只读检查注入状态、锚点匹配、4 MB 分块完整性、Fuse 状态、当前保存的外观偏好（`Appearance Prefs`：`followSystem` / `glass`）以及最近 5 条自愈日志。
 - **遇到 `PERMISSION_DENIED` / `Operation not permitted`（退出码 `3`）**：请在 macOS「系统设置 -> 隐私与安全性 -> App 管理」中授权终端；Windows 请先完全退出 Antigravity 以释放 `app.asar` 文件占用；同时确保 Antigravity 安装在可写目录而非只读 DMG 挂载卷中。
 - **宿主升级后提示 `ANCHOR_MISSING`（退出码 `2`）**：说明新版 Antigravity 修改了窗口启动锚点。请运行 `--update` / `-Update` 更新适配版本，或查看 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases)。
 - **诊断输出 `Fuse Integrity: Enabled (BLOCKED)`**：说明官方客户端已启用 Electron ASAR 完整性 Fuse；为防止修改后应用闪退，安装器会主动拒绝注入。
@@ -164,12 +164,12 @@ Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$en
 | **Nebula（星云）** | `antigravity-nebula-dark`（星云夜紫） | `antigravity-nebula-light`（星云霞紫） | `294°` 暮光薰衣草紫 | 星云夜紫与浅薰衣草霞紫玻璃 |
 | **Stock（官方原版）** | `stock` | `stock` | 原厂默认 | `current.js` 运行时无痕剥离恢复 |
 
-前往 **[三栏交互仿真预览台 ↗](https://django9944.github.io/antigravity-theme/preview/)** 在线体验全套 14 款变体、极光网格背景、`#FFFFFF` / `#000000` 极限壁纸对比度测试及 `Reduced Transparency` 实机效果。
+前往 **[三栏交互仿真预览台 ↗](https://django9944.github.io/antigravity-theme/preview/)** 在线体验全套 14 款变体、极光网格背景、Settings 弹窗与透明 Portal 下拉框、嵌套子菜单、`alertdialog` 确认弹窗、内置浏览器分屏、`#FFFFFF` / `#000000` 极限壁纸对比度测试及 `Reduced Transparency` 实机效果。
 
 ## 为什么选择 Antigravity Theme？（核心架构与安全亮点）
 
 - **科学对比度门禁（`OKLCH` + `APCA`/`WCAG 2.1`）**：全部 14 套变体均在纯白 `#FFFFFF` 与纯黑 `#000000` 极端壁纸下通过自动化 `APCA`（`L1 ≥ 75`、`L2 ≥ 60`、`L3 ≥ 45`）与 `WCAG 2.1` 校验，并提供不透明 `@media (prefers-reduced-transparency: reduce)` 降级保护。
-- **跨平台免重签 ASAR 引擎（`core/asar-patcher.js`，`Hook v3`）**：精确重算 ASAR 头部 JSON 偏移与文件级 / 4 MB 分块 `SHA-256` 校验和，不改动主二进制、`Info.plist` 与 `_CodeSignature`，依托宿主 `designated requirement` 保留正常启动与 macOS 辅助功能、录屏等 TCC 权限；完整应用包 `CodeResources` 封印校验（seal verification）在补丁期间会提示资源已修改，运行 `--uninstall` 可字节级恢复。
+- **跨平台免重签 ASAR 引擎（`core/asar-patcher.js`，`Hook v4`）**：精确重算 ASAR 头部 JSON 偏移与文件级 / 4 MB 分块 `SHA-256` 校验和，不改动主二进制、`Info.plist` 与 `_CodeSignature`，依托宿主 `designated requirement` 保留正常启动与 macOS 辅助功能、录屏等 TCC 权限；完整应用包 `CodeResources` 封印校验（seal verification）在补丁期间会提示资源已修改，运行 `--uninstall` 可字节级恢复。
 - **自动自愈与安全热更新（`core/updater.js`）**：更新前强制核验 `SHA256SUMS.txt`；当 `hookVersion` 不变时执行免重启热替换 `current.{css,js}`；执行 `--uninstall` 可字节级还原 `app.asar.stock`。
 - **双路官方上游自动巡检**：`.github/workflows/upstream-sync.yml` 每周监测官方更新日志 CSS 变量，`.github/workflows/antigravity-watch.yml` 每日拉取官方 Electron 安装包实测真实 `app.asar` 注入兼容性。
 - **单一管线多端 Design Token 导出（`@django9944/antigravity-theme`）**：同一份 TypeScript `SemanticIR` 确定性编译生成 `theme.json`（W3C DTCG）、`variables.css`（`--color-*` 与 `--agy-*`）、`code-theme.json`（Shiki）、`mermaid.json` 与桌面端运行时 `dist/runtime/current.{css,js}`。
@@ -189,8 +189,8 @@ Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$en
 | 资产文件名 | 适用场景 | 包含内容 |
 | :--- | :--- | :--- |
 | `antigravity-theme-v<ver>.zip` | 设计系统与工具链集成 | 完整 `dist/`（14 套 DTCG/CSS/Shiki/Mermaid + `runtime/`）、`LICENSE`、`README*`、`CHANGELOG.md` |
-| `antigravity-theme-v<ver>-macos.zip` | macOS 桌面用户 | `install.sh`、`*.command`、`manifest.json`、`core/{package.json,asar-patcher.js,updater.js}`、`dist/runtime/` |
-| `antigravity-theme-v<ver>-windows.zip` | Windows 桌面用户 | `install.ps1`、`*.bat`、`manifest.json`、`core/{package.json,asar-patcher.js,updater.js}`、`dist/runtime/` |
+| `antigravity-theme-v<ver>-macos.zip` | macOS 桌面用户 | `install.sh`、`lib/*.sh`、`i18n/*.sh`、`*.command`、`manifest.json`、`engine-files.json`、`core/{package.json,asar-patcher.js,asar_patcher.py,hook-body.js,updater.js}`、`dist/runtime/` |
+| `antigravity-theme-v<ver>-windows.zip` | Windows 桌面用户 | `install.ps1`、`lib/*.ps1`、`i18n/*.ps1`、`*.bat`、`manifest.json`、`engine-files.json`、`core/{package.json,asar-patcher.js,hook-body.js,updater.js}`、`dist/runtime/` |
 | `SHA256SUMS.txt` | 全局完整性校验 | 统一收录以上 3 个 ZIP 压缩包的 SHA-256 哈希值 |
 | `SHA256SUMS.txt.sig` | 需要核验下载的用户 | 对 `SHA256SUMS.txt` 原始字节的 Ed25519 签名（一行 base64） |
 
@@ -228,6 +228,7 @@ gh attestation verify antigravity-theme-v<ver>-macos.zip --repo Django9944/antig
 
 | 宿主版本 | 主题版本 | 最低可直升版本 | 验证日期 | 来源 |
 | :--- | :--- | :--- | :--- | :--- |
+| `2.38.0` | `v0.5.0` | `v0.3.5` | `2026-12-07` | macOS 真机实测 + `antigravity-watch.yml` |
 | `2.38.0` | `v0.4.0` | `v0.3.5` | `2026-12-07` | macOS 真机实测 + `antigravity-watch.yml` |
 | `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | macOS 真机实测 + `antigravity-watch.yml` |
 | `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
@@ -236,8 +237,12 @@ gh attestation verify antigravity-theme-v<ver>-macos.zip --repo Django9944/antig
 pnpm install
 pnpm typecheck
 pnpm build            # 编译 14 套 OKLCH 主题与 dist/runtime/current.{css,js}
+pnpm lint             # 对 src/、core/、scripts/、tests/ 执行 Biome 静态检查与零增量抑制门禁
+pnpm audit:css        # 宿主 CSS 选择器双向审计（命中率与透明 Portal 防误命中）
+pnpm check:docs       # 校验文档中代码签名、TCC 与 1.0 门槛表述准确性
 pnpm test             # 运行 DTCG/CSS Schema、APCA/WCAG 对比度、Shiki 与脚本回归测试（Vitest）
 pnpm test:asar        # 运行零外部依赖的跨平台 ASAR 与沙盒安装器测试
+pnpm test:summary     # 输出 Vitest 与 ASAR 双行测试统计汇总
 pnpm doctor           # 一键诊断本机 Antigravity 客户端 app.asar 兼容性
 pnpm check:host-compat -- --json
 pnpm pack:release     # 打包标准包、macOS 包、Windows 包及 SHA256SUMS.txt

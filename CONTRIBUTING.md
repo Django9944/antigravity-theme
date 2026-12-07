@@ -1,6 +1,6 @@
 # Contributing to Antigravity Theme
 
-Thanks for helping improve **Antigravity Theme** (`@django9944/antigravity-theme`)—an open-source **OKLCH Matte & Aurora Glass Theme System (7 Families × Dark / Light = 14 Variants + `Stock` Reset) & Zero-Resign Cross-Platform Desktop Installer** built exclusively for the **Antigravity 2.0 Agent Desktop App**.
+Thanks for helping improve **Antigravity Theme** (`@django9944/antigravity-theme`)—an open-source **OKLCH Matte & Aurora Glass Theme System (7 Families × Dark / Light = 14 Variants + `Stock` Reset) & Non-Resigning Cross-Platform Desktop Installer** built exclusively for the **Antigravity 2.0 Agent Desktop App**.
 
 Please review [VISION.md](VISION.md), [AGENTS.md](AGENTS.md), and our [Code of Conduct](CODE_OF_CONDUCT.md) before proposing major changes so your effort aligns with project scope and engineering invariants.
 
@@ -20,6 +20,9 @@ Please review [VISION.md](VISION.md), [AGENTS.md](AGENTS.md), and our [Code of C
 pnpm install
 pnpm typecheck
 pnpm build            # Compile 14 OKLCH variants + dist/runtime/current.{css,js}
+pnpm lint             # Biome lint & zero-suppression delta gate
+pnpm audit:css        # Bidirectional host CSS selector audit
+pnpm check:docs       # Verify code-signature & governance claim accuracy
 pnpm test             # Run DTCG/CSS schema, APCA/WCAG contrast, Shiki & ASAR tests
 pnpm test:asar        # Run standalone cross-platform ASAR patcher, updater & sandbox tests
 pnpm preview          # Launch interactive 3-pane workbench at http://127.0.0.1:4173/preview/
@@ -67,6 +70,7 @@ AI-assisted pull requests are welcome, **provided a human takes full responsibil
    - `pnpm install --frozen-lockfile`
    - `pnpm typecheck`
    - `pnpm build` (confirm `git status --porcelain dist/ manifest.json` is clean after committing generated artifacts)
+   - `pnpm lint && pnpm check:suppressions && pnpm audit:css && pnpm check:docs`
    - `pnpm test`
    - `pnpm test:asar`
    - `pnpm sync:readme && pnpm pack:release`
