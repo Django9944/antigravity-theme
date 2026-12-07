@@ -6,8 +6,8 @@ Security updates and upstream Antigravity host compatibility patches are provide
 
 | Version | Supported |
 | :--- | :---: |
-| `0.3.x` (`main`) | ✅ |
-| `< 0.3.0` | ❌ |
+| `0.5.x` (`main`) | ✅ |
+| `< 0.5.0` | ❌ |
 
 ## Security Model & Trust Boundaries
 
@@ -18,7 +18,7 @@ Security updates and upstream Antigravity host compatibility patches are provide
 - **Automated Purity Enforcement**: CI gates (`tests/schema.test.ts` and `scripts/pack-release.ts`) reject any symlinks, hidden dotfiles, or unexpected file extensions inside `dist/` and staged release archives.
 
 ### 2. Desktop Runtime & ASAR Installer (`dist/runtime/` + `core/` + `install.*`)
-- **Non-Resigning ASAR Header Injection (`Hook v3`)**: `core/asar-patcher.js` (`Hook v3`) patches only the local Electron `app.asar` JSON header and deploys `dist/runtime/current.{css,js}` to `$USER_DATA_DIR/custom-theme` while recalculating per-file and 4 MB block SHA-256 integrity hashes. `Info.plist`, the main binary, and `_CodeSignature` are left untouched so normal launch and macOS TCC permissions continue operating via the app's `designated requirement`, while full bundle `CodeResources` seal verification fails whenever `app.asar` is modified (see [Code signature impact](#code-signature-impact)).
+- **Non-Resigning ASAR Header Injection (`Hook v4`)**: `core/asar-patcher.js` (`Hook v4`, `proto=4`) patches only the local Electron `app.asar` JSON header and deploys `dist/runtime/current.{css,js}` to `$USER_DATA_DIR/custom-theme` while recalculating per-file and 4 MB block SHA-256 integrity hashes, enforcing `custom-theme.lock` write locks and `<themeDir>/integrity.json` SHA-256 payload checks. `Info.plist`, the main binary, and `_CodeSignature` are left untouched so normal launch and macOS TCC permissions continue operating via the app's `designated requirement`, while full bundle `CodeResources` seal verification fails whenever `app.asar` is modified (see [Code signature impact](#code-signature-impact)).
 - **Byte-Exact Stock Backup & Rollback**: Before applying any hook, the patcher verifies and preserves an uninjected stock backup (`app.asar.stock`). Running `./install.sh --uninstall` or `install.ps1 -Uninstall` restores the host `app.asar` byte-for-byte.
 - **Signed & Checksum-Verified Self-Updates**: `core/updater.js` downloads release bundles exclusively from official GitHub Releases (`Django9944/antigravity-theme`), verifies the Ed25519 signature (`SHA256SUMS.txt.sig`) against the locally installed `manifest.json` (`releaseSigningKeys`) before downloading the exact platform ZIP, verifies the archive SHA-256 against `SHA256SUMS.txt`, and enforces manifest schema and platform file allowlists prior to staging or hot-swap; see [Release Signing Keys](#release-signing-keys).
 - **Zero Telemetry & Untrusted Input Validation**: All processing runs locally. Host ASAR headers, environment variables, and CLI arguments are treated as untrusted data and validated at the boundary. No telemetry, credentials, or user workspace data are ever collected or transmitted.
@@ -64,7 +64,7 @@ Running `./install.sh --uninstall` restores the byte-exact stock `app.asar.stock
 
 The primary injection and execution trust boundaries on end-user machines are:
 
-1. **Theme Payload Directory (`$USER_DATA_DIR/custom-theme`)**: Because `Hook v3` reads `current.js` and `current.css` from `$USER_DATA_DIR/custom-theme` at host startup, **write access to `$USER_DATA_DIR/custom-theme` is equivalent to executing arbitrary JavaScript inside the Antigravity renderer process**. Keep this directory restricted to the current user (`0700` on macOS, user-only ACL via `icacls` on Windows).
+1. **Theme Payload Directory (`$USER_DATA_DIR/custom-theme`)**: Because `Hook v4` reads `current.js` and `current.css` from `$USER_DATA_DIR/custom-theme` at host startup, **write access to `$USER_DATA_DIR/custom-theme` is equivalent to executing arbitrary JavaScript inside the Antigravity renderer process**. Keep this directory restricted to the current user (`0700` on macOS, user-only ACL via `icacls` on Windows), and use `--payload-policy=block` (`integrity.json`) when strict pre-injection verification is required.
 2. **macOS Auto-Heal Engine Directory (`$ENGINE_DIR`)**: When macOS Auto-Heal (`Helper App`) is enabled, LaunchAgent triggers re-patching scripts from `$ENGINE_DIR`. **Write access to `$ENGINE_DIR` after enabling the Helper App is equivalent to modifying the host `.app` bundle via granted App Management TCC permissions**; `$ENGINE_DIR` must likewise remain restricted to mode `0700` owned solely by the current user.
 
 ## Reporting a Vulnerability

@@ -1630,7 +1630,7 @@ describe('Governance & Signature Claims Checker (OPT-01 / OPT-10)', () => {
     const secDir = createDocSandbox();
     const sec = readFileSync(resolve(secDir, 'SECURITY.md'), 'utf8')
       .replace('## Trust boundary', '## Removed heading')
-      .replace('Hook v3', 'Hook v2');
+      .replace(/Hook v\d+/, 'Hook v2');
     writeFileSync(resolve(secDir, 'SECURITY.md'), sec, 'utf8');
     const secRes = checkDocClaims(secDir);
     expect(secRes.ok).toBe(false);

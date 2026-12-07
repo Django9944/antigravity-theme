@@ -7,8 +7,8 @@
 - **One owner per responsibility**:
   - Color math, `OKLCH` primitives, and `APCA`/`WCAG 2.1` contrast engines live exclusively in `src/core/` and `src/palettes/`.
   - Semantic tokens (`SemanticIR`) and variant registries live in `src/tokens/semantic.ts` and `src/variants.ts`.
-  - Multi-format target emission (`theme.json`, `variables.css`, `code-theme.json`, `mermaid.json`, and `dist/runtime/current.{css,js}`) belongs in `src/adapters/` and `src/build.ts`.
-  - Zero-dependency desktop ASAR injection and verified self-update engines belong in `core/asar-patcher.js` and `core/updater.js`.
+  - Multi-format target emission (`theme.json`, `variables.css`, `code-theme.json`, `mermaid.json`, and `dist/runtime/current.{css,js}`) belongs in `src/adapters/` and `src/build.ts` (assembling `src/runtime/modules/01–08`, each `<= 450` lines).
+  - Zero-dependency desktop ASAR injection and verified self-update engines belong in `core/asar-patcher.js`, `core/asar_patcher.py`, `core/hook-body.js`, and `core/updater.js`.
 - **Small core, strict scope boundary**: Purpose-built exclusively for the **Antigravity 2.0 Agent Desktop App** (`macOS` & `Windows`). Do not add code editor ports (VS Code, Antigravity IDE, Cursor) or code-signature-breaking binary patches ([VISION.md](VISION.md)).
 - **Trust boundaries**: Treat host `app.asar` headers, remote GitHub Release manifests, and CLI arguments as untrusted inputs. Validate once at the boundary, verify `SHA256SUMS.txt` before applying updates, leave `Info.plist` and `_CodeSignature` untouched, and preserve byte-exact stock backups (`app.asar.stock`).
 
@@ -31,8 +31,9 @@ Run these commands (Node.js >= 22.12, `pnpm@10.34.9`; `.npmrc` sets `engine-stri
 - Install dependencies: `pnpm install --frozen-lockfile`
 - Fast check (typecheck): `pnpm typecheck`
 - Build deterministic theme pack & desktop runtime: `pnpm build`
+- Lint, zero-suppression, doc-claim & CSS selector audits: `pnpm lint && pnpm check:suppressions && pnpm check:docs && pnpm audit:css`
 - Full unit, schema, APCA/WCAG contrast & Shiki snapshot suite: `pnpm test`
-- Cross-platform zero-dependency ASAR & installer sandbox suite: `pnpm test:asar`
+- Cross-platform zero-dependency ASAR & installer sandbox suite: `pnpm test:asar` (`scripts/run-win-asar-tests.mjs` runs parallel shards in Windows CI)
 - Verify README release history sync & 3-archive release packager: `pnpm sync:readme && pnpm pack:release`
 - Remote post-push pipeline check: `gh run list --limit 5 && gh pr list --state open`
 

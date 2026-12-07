@@ -39,7 +39,7 @@
 | **Check for Updates** | Double-click `检查更新.command` | Double-click `检查更新.bat` |
 | **Restore Original (`Stock`)** | Double-click `uninstall.command` | Double-click `uninstall.bat` |
 
-3. **Switch Themes Inside Antigravity**: Restart Antigravity (**Orbital** is enabled by default). Hover or click the **top-right floating theme capsule** to switch live across all 7 families or select **`Stock`** to revert to the native un-themed UI without uninstalling (Dark/Light appearance automatically follows Antigravity `Settings -> Appearance`).
+3. **Switch Themes & Appearance Inside Antigravity**: Restart Antigravity (**Orbital** is enabled by default). Hover or click the **top-right floating theme capsule** to switch live across all 7 families, toggle **Follow System vs. Host Appearance** (`外观: 跟随系统` / `跟随宿主`), cycle **Glass Intensity** (`Default` / `Subtle` / `Solid` — automatically overridden by OS `prefers-reduced-transparency: reduce` with opaque surfaces), or select **`Stock`** to revert to the native un-themed UI without uninstalling. By default, Dark/Light mode follows Antigravity `Settings -> Appearance`.
 
 ### Advanced CLI & Auto-Heal Commands
 
@@ -69,7 +69,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 ```
 
 > [!TIP]
-> **Preference Persistence**: Theme and mode preferences selected via the top-right floating capsule persist across theme updates (`--update`) and host auto-heals.
+> **Preference Persistence**: Theme family, system dark/light follow (`followSystemColorScheme`), and glass intensity (`glassIntensity`) selected via the top-right floating capsule persist across runtime `localStorage`, `window.nativeStorage`, and `<themeDir>/prefs.json` (`appearance`) through `--update` upgrades and host auto-heals.
 
 ### First-Run Notes
 
@@ -109,7 +109,7 @@ Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$en
 
 ### Troubleshooting
 
-- **Start with a read-only check**: Run `./install.sh --doctor` (macOS) or `install.ps1 -Doctor` (Windows) to inspect patch status, anchor match, integrity bounds, fuse state, and recent auto-heal log lines without modifying files.
+- **Start with a read-only check**: Run `./install.sh --doctor` (macOS) or `install.ps1 -Doctor` (Windows) to inspect patch status, anchor match, integrity bounds, fuse state, saved `Appearance Prefs` (`followSystem` / `glass`), and recent auto-heal log lines without modifying files.
 - **`PERMISSION_DENIED` / `Operation not permitted` (exit code `3`)**: Grant **App Management** permission in macOS System Settings, close Antigravity if it holds a file lock on Windows, or move Antigravity out of a read-only DMG mount into `/Applications`.
 - **`ANCHOR_MISSING` (exit code `2`)**: A host Antigravity update changed the window bootstrap anchor. Run `--update` / `-Update` to pull an updated compatible theme release, or check [Releases](https://github.com/Django9944/antigravity-theme/releases).
 - **`Fuse Integrity: Enabled (BLOCKED)`**: Upstream enabled Electron ASAR integrity validation fuse; the installer refuses to patch to avoid crashing the host app. Uninstall/wait for an upstream-compatible strategy.
@@ -164,12 +164,12 @@ Fresh installations default to **`notify` mode** (no unsolicited background Laun
 | **Nebula** *(Violet)* | `antigravity-nebula-dark` | `antigravity-nebula-light` | `294°` Twilight Plum & Lavender | Twilight Indigo & Soft Lavender Nebula Glass |
 | **Stock** *(Runtime only)* | `stock` | `stock` | Native Host | Non-intrusive strip in `current.js` restoring stock UI |
 
-Try every variant, toggle Aurora mesh backdrops, test `#FFFFFF` / `#000000` worst-case wallpapers, and inspect `Reduced Transparency` live in the **[Interactive 3-Pane Preview Workbench ↗](https://django9944.github.io/antigravity-theme/preview/)**.
+Try every variant, toggle Aurora mesh backdrops, inspect Settings modals, transparent Portal dropdowns, nested submenus, confirmation `alertdialog` overlays, and built-in browser split-pane mode, test `#FFFFFF` / `#000000` worst-case wallpapers, and verify `Reduced Transparency` live in the **[Interactive 3-Pane Preview Workbench ↗](https://django9944.github.io/antigravity-theme/preview/)**.
 
 ## Why Antigravity Theme? (Architecture & Safety Highlights)
 
 - **Perceptual `OKLCH` + Quantitative `APCA`/`WCAG 2.1` Gates**: Every variant across all 14 palettes passes automated `APCA` (`L1 ≥ 75`, `L2 ≥ 60`, `L3 ≥ 45`) and `WCAG 2.1` checks against pure `#FFFFFF` / `#000000` worst-case backdrops, plus opaque `@media (prefers-reduced-transparency: reduce)` fallbacks.
-- **Non-Resigning ASAR Header Injection (`core/asar-patcher.js`, `Hook v3`)**: Rebuilds the ASAR header JSON and per-file / 4 MB multi-block SHA-256 integrity hashes cleanly while leaving `Info.plist`, the main binary, and `_CodeSignature` untouched so normal launch and macOS Accessibility/Screen Recording TCC permissions stay intact via the app's `designated requirement`. Full bundle `CodeResources` seal verification fails while `app.asar` is patched (`--uninstall` restores clean verification).
+- **Non-Resigning ASAR Header Injection (`core/asar-patcher.js`, `Hook v4`)**: Rebuilds the ASAR header JSON and per-file / 4 MB multi-block SHA-256 integrity hashes cleanly while leaving `Info.plist`, the main binary, and `_CodeSignature` untouched so normal launch and macOS Accessibility/Screen Recording TCC permissions stay intact via the app's `designated requirement`. Full bundle `CodeResources` seal verification fails while `app.asar` is patched (`--uninstall` restores clean verification).
 - **Self-Healing & Smart Updater (`core/updater.js`)**: Verifies `SHA256SUMS.txt` before applying updates, performs zero-restart hot CSS/JS swaps when `hookVersion` is unchanged, heals stale stock backups, and restores `app.asar.stock` byte-for-byte on `--uninstall`.
 - **Dual Upstream CI Watch**: `.github/workflows/upstream-sync.yml` tracks official Antigravity CSS variables weekly, while `.github/workflows/antigravity-watch.yml` tests real Electron `app.asar` compatibility daily.
 - **Single-Pipeline Design Token Exports (`@django9944/antigravity-theme`)**: Compiles deterministic `theme.json` (W3C DTCG), `variables.css` (`--color-*` & `--agy-*`), `code-theme.json` (Shiki), `mermaid.json`, and `dist/runtime/current.{css,js}` from one TypeScript `SemanticIR` source.
@@ -189,8 +189,8 @@ Because patching `app.asar` modifies a sealed resource listed in `Contents/_Code
 | Asset | Audience | Contents |
 | :--- | :--- | :--- |
 | `antigravity-theme-v<ver>.zip` | Design systems & token consumers | `dist/` (14 variants DTCG/CSS/Shiki/Mermaid + `runtime/`), `LICENSE`, `README*`, `CHANGELOG.md` |
-| `antigravity-theme-v<ver>-macos.zip` | macOS desktop users | `install.sh`, `*.command`, `manifest.json`, `core/{package.json,asar-patcher.js,updater.js}`, `dist/runtime/` |
-| `antigravity-theme-v<ver>-windows.zip` | Windows desktop users | `install.ps1`, `*.bat`, `manifest.json`, `core/{package.json,asar-patcher.js,updater.js}`, `dist/runtime/` |
+| `antigravity-theme-v<ver>-macos.zip` | macOS desktop users | `install.sh`, `lib/*.sh`, `i18n/*.sh`, `*.command`, `manifest.json`, `engine-files.json`, `core/{package.json,asar-patcher.js,asar_patcher.py,hook-body.js,updater.js}`, `dist/runtime/` |
+| `antigravity-theme-v<ver>-windows.zip` | Windows desktop users | `install.ps1`, `lib/*.ps1`, `i18n/*.ps1`, `*.bat`, `manifest.json`, `engine-files.json`, `core/{package.json,asar-patcher.js,hook-body.js,updater.js}`, `dist/runtime/` |
 | `SHA256SUMS.txt` | All users & updater | Unified SHA-256 checksums covering all three release archives |
 | `SHA256SUMS.txt.sig` | Anyone verifying a download | Ed25519 signature over the exact bytes of `SHA256SUMS.txt` (one line of base64) |
 
@@ -228,6 +228,7 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 
 | Host Version | Theme Version | Minimum Direct-Upgrade Version | Verified Date | Source |
 | :--- | :--- | :--- | :--- | :--- |
+| `2.38.0` | `v0.5.0` | `v0.3.5` | `2026-12-07` | Real-host macOS + `antigravity-watch.yml` |
 | `2.38.0` | `v0.4.0` | `v0.3.5` | `2026-12-07` | Real-host macOS + `antigravity-watch.yml` |
 | `2.38.0` | `v0.3.5` | `v0.2.8` | `2026-12-06` | Real-host macOS + `antigravity-watch.yml` |
 | `2.38.0` | `v0.3.4` | `v0.2.8` | `2026-12-04` | `antigravity-watch.yml` (PR #66) |
@@ -236,8 +237,12 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 pnpm install
 pnpm typecheck
 pnpm build            # Compile 14 OKLCH variants + dist/runtime/current.{css,js}
+pnpm lint             # Biome lint across src/, core/, scripts/, tests/ (zero-suppression delta)
+pnpm audit:css        # Bidirectional host CSS selector audit (hit-rate & transparent Portal guard)
+pnpm check:docs       # Verify code-signature & governance claim accuracy across docs
 pnpm test             # Run DTCG/CSS schema, APCA/WCAG contrast, Shiki & script tests (Vitest)
 pnpm test:asar        # Run standalone cross-platform ASAR, updater & sandbox tests
+pnpm test:summary     # Emit dual-line Vitest + ASAR check counts
 pnpm doctor           # Inspect local Antigravity.app ASAR compatibility
 pnpm check:host-compat -- --json
 pnpm pack:release     # Stage & verify standard, -macos.zip, -windows.zip + SHA256SUMS.txt
