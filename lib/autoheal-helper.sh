@@ -52,6 +52,18 @@ helper_app_is_valid() {
     codesign --verify --deep --strict "$app" >/dev/null 2>&1
 }
 
+helper_app_is_legacy() {
+    local app="${1:-}" exec_path="" ver="" build_ver=""
+    [ -n "$app" ] && [ -d "$app" ] && [ ! -L "$app" ] || return 1
+    exec_path="$(helper_app_executable_path "$app" || true)"
+    if [ -n "$exec_path" ] && [ -f "$exec_path" ] && LC_ALL=C grep -Fq '.helper-deferred' "$exec_path" 2>/dev/null; then
+        return 0
+    fi
+    ver="$(helper_app_plist_value "$app" "CFBundleShortVersionString" || true)"
+    build_ver="$(helper_app_plist_value "$app" "CFBundleVersion" || true)"
+    [ "$ver" = "1.0.0" ] && [ "$build_ver" = "1" ]
+}
+
 write_helper_info_plist() {
     local plist="$1" exec_name="$2" pure_ver
     pure_ver="${CURRENT_VERSION:-0.5.0}"
@@ -173,7 +185,7 @@ ensure_autoheal_helper_app() {
     local force_rebuild="${1:-0}"
     local app parent tmp_app old_app="" is_darwin=0
     app="$(helper_app_path)"
-    if [ "$force_rebuild" != "1" ] && helper_app_is_valid "$app"; then
+    if [ "$force_rebuild" != "1" ] && helper_app_is_valid "$app" && ! helper_app_is_legacy "$app"; then
         return 0
     fi
     [ "$(uname -s 2>/dev/null || echo '')" = "Darwin" ] && is_darwin=1
@@ -221,6 +233,7 @@ ensure_autoheal_helper_app() {
         return 1
     fi
     [ -n "$old_app" ] && rm -rf "$old_app"
+    rm -f "${parent}/.helper-deferred"
     fix_user_ownership "$app"
     return 0
 }
