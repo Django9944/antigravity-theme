@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.2
+
+### Patch Changes
+
+- Automated patch release: fix(installer): upgrade legacy 1.0.0 auto-heal helper app on reinstall (#110) (`0573ceb`)
+
 ## 0.5.1
 
 ### Patch Changes
