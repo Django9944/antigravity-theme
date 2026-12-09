@@ -147,10 +147,12 @@ helper_app_status_summary() {
     app="$(helper_app_path)"
     if [ ! -e "$app" ]; then
         printf '%s (not installed)\n' "$app"
-    elif helper_app_is_valid "$app"; then
-        printf '%s (codesign valid)\n' "$app"
-    else
+    elif ! helper_app_is_valid "$app"; then
         printf '%s (codesign invalid)\n' "$app"
+    elif helper_app_is_legacy "$app"; then
+        printf '%s (legacy; rebuild needed)\n' "$app"
+    else
+        printf '%s (codesign valid)\n' "$app"
     fi
 }
 

@@ -6202,6 +6202,116 @@ try {
         assert.ok(osaDecomp.stdout.includes('--auto-heal'));
     });
 
+    test('TS-30 (regression): legacy 1.0.0/.helper-deferred Helper App is flagged by doctor and upgraded on reinstall while keeping v0.5+ CDHash intact', () => {
+        if (process.platform !== 'darwin') {
+            console.log('[SKIP] TS-30 legacy Helper App upgrade check requires darwin');
+            return;
+        }
+        const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+        const box = path.join(tmpDir, 'ts30-legacy-helper');
+        const fakeApp = path.join(box, 'Antigravity.app');
+        const fakeRes = path.join(fakeApp, 'Contents', 'Resources');
+        const fakeHome = path.join(box, 'Home');
+        const engineDir = path.join(fakeHome, 'Library', 'Application Support', 'antigravity-theme', 'engine');
+        const supportDir = path.join(fakeHome, 'Library', 'Application Support', 'antigravity-theme');
+        const helperApp = path.join(supportDir, 'AntigravityThemeAutoHeal.app');
+        const helperMacOs = path.join(helperApp, 'Contents', 'MacOS');
+        const helperBin = path.join(helperMacOs, 'AntigravityThemeAutoHeal');
+        const helperPlistPath = path.join(helperApp, 'Contents', 'Info.plist');
+        const deferredMarker = path.join(supportDir, '.helper-deferred');
+        const userData = path.join(box, 'UserData');
+        const launchAgentsDir = path.join(fakeHome, 'Library', 'LaunchAgents');
+        const helperAgentPlist = path.join(launchAgentsDir, `${LAUNCH_AGENT_HELPER_LABEL}.plist`);
+        fs.mkdirSync(fakeRes, { recursive: true });
+        fs.mkdirSync(helperMacOs, { recursive: true });
+        fs.mkdirSync(launchAgentsDir, { recursive: true });
+        writeFakeInfoPlist(fakeApp, '2.39.0');
+        fs.writeFileSync(path.join(fakeRes, 'app.asar'), stockBuf);
+
+        // Seed a valid-signed legacy Swift-style Helper App (1.0.0 / 1 with .helper-deferred) + LaunchAgent plist
+        fs.writeFileSync(helperBin, '#!/usr/bin/env bash\n# .helper-deferred reason=host_running\nexit 0\n', { mode: 0o755 });
+        fs.writeFileSync(
+            helperPlistPath,
+            `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>AntigravityThemeAutoHeal</string>
+    <key>CFBundleIdentifier</key>
+    <string>${LAUNCH_AGENT_HELPER_LABEL}</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+</dict>
+</plist>
+`
+        );
+        const signRes = spawnSync('codesign', ['--force', '--deep', '--identifier', LAUNCH_AGENT_HELPER_LABEL, '-s', '-', helperApp], {
+            encoding: 'utf8'
+        });
+        assert.equal(signRes.status, 0, `legacy helper codesign failed:\n${signRes.stderr}`);
+        fs.writeFileSync(deferredMarker, '2.39.0:deadbeef\n');
+        fs.writeFileSync(
+            helperAgentPlist,
+            `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>${LAUNCH_AGENT_HELPER_LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>${helperBin}</string>
+    </array>
+</dict>
+</plist>
+`
+        );
+
+        const stub = writeLaunchctlStub(path.join(box, 'launchctl'));
+        const env = {
+            ...process.env,
+            HOME: fakeHome,
+            AG_USER_DATA_DIR: userData,
+            AG_ENGINE_DIR: engineDir,
+            AG_LAUNCH_AGENTS_DIR: launchAgentsDir,
+            AG_LAUNCHCTL_BIN: stub.stubPath,
+            AG_NO_NOTIFY: '1',
+            AG_AUTOHEAL_RETRY_DELAY: '0'
+        };
+        const runSh = (...args) =>
+            spawnSync('bash', [path.join(ROOT, 'install.sh'), '--app-path', fakeApp, '--non-interactive', ...args], {
+                encoding: 'utf8',
+                env
+            });
+
+        let r = runSh('--doctor');
+        assert.equal(r.status, 0);
+        assert.match(r.stdout, /Helper App\s*:.*\(legacy; rebuild needed\)/, 'doctor must flag legacy 1.0.0/.helper-deferred Helper App');
+
+        r = runSh('--install');
+        assert.equal(r.status, 0, `install over legacy helper failed:\n${r.stdout}\n${r.stderr}`);
+        const expectedVer = String(INS01_MANIFEST.version || '').replace(/^v/i, '');
+        assert.equal(readPlistValue(helperPlistPath, 'CFBundleShortVersionString'), expectedVer);
+        assert.equal(readPlistValue(helperPlistPath, 'CFBundleVersion'), expectedVer);
+        assert.ok(!fs.readFileSync(helperBin).includes('.helper-deferred'), 'upgraded Helper App must not contain legacy deferral code');
+        assert.ok(!fs.existsSync(deferredMarker), 'upgrade must remove stale .helper-deferred marker');
+        assert.equal(spawnSync('codesign', ['--verify', '--deep', '--strict', helperApp], { encoding: 'utf8' }).status, 0);
+
+        r = runSh('--doctor');
+        assert.equal(r.status, 0);
+        assert.match(r.stdout, /Helper App\s*:.*\(codesign valid\)/);
+
+        const inoUpgraded = fs.statSync(helperBin).ino;
+        r = runSh('--install');
+        assert.equal(r.status, 0);
+        assert.equal(fs.statSync(helperBin).ino, inoUpgraded, 'subsequent reinstall must preserve upgraded Helper App binary');
+    });
+
     await testAsync(
         'T-11-01 (DoD): byte-exact uninstall, v3->v4 full hook upgrade, and 0.3.5/0.4.0->0.5.0 self-update allowlist gate',
         async () => {
