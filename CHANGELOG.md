@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.3
+
+### Patch Changes
+
+- Automated patch release: chore(host): sync verifiedHostVersion to 2.40.0 (#116) (`3386ce1`); fix(installer): guard missing Uninstall registry properties under StrictMode (#115) (`118b2d0`)
+
 ## 0.5.2
 
 ### Patch Changes
