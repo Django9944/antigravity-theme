@@ -96,20 +96,24 @@ function Get-ClientResources {
         'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
     )
     $props = Get-ItemProperty $regPaths -ErrorAction SilentlyContinue
-    foreach ($prop in $props) {
-        if (-not $prop.DisplayName -or $prop.DisplayName -notlike 'Antigravity*') { continue }
-        if ($prop.DisplayName -like '*IDE*') { continue }
+    foreach ($prop in @($props)) {
+        if ($null -eq $prop) { continue }
+        $displayName = [string](Get-JsonProp $prop 'DisplayName' '')
+        if (-not $displayName -or $displayName -notlike 'Antigravity*') { continue }
+        if ($displayName -like '*IDE*') { continue }
         try {
             $candidates = @()
-            if ($prop.DisplayIcon) {
-                $exe = (($prop.DisplayIcon -split ',')[0]).Trim().Trim('"')
+            $displayIcon = [string](Get-JsonProp $prop 'DisplayIcon' '')
+            if ($displayIcon) {
+                $exe = (($displayIcon -split ',')[0]).Trim().Trim('"')
                 if ($exe) {
                     $parent = Split-Path -Parent $exe
                     if ($parent) { $candidates += (Join-Path $parent 'resources') }
                 }
             }
-            if ($prop.InstallLocation) {
-                $loc = ([string]$prop.InstallLocation).Trim().Trim('"')
+            $installLoc = [string](Get-JsonProp $prop 'InstallLocation' '')
+            if ($installLoc) {
+                $loc = $installLoc.Trim().Trim('"')
                 if ($loc) { $candidates += (Join-Path $loc 'resources') }
             }
             foreach ($res in $candidates) {

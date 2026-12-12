@@ -1642,6 +1642,60 @@ try {
             assert.equal(r.status, 0, `Windows UpdatePermissionHelpers harness failed:\n${r.stdout}\n${r.stderr}`);
             assert.ok(r.stdout.includes('WIN_PERM_OK'));
         });
+
+        test('Windows Get-ClientResources tolerates missing Uninstall registry properties under StrictMode (WIN-REG-01)', () => {
+            const box = path.join(tmpDir, 'WinRegStrictBox');
+            const fakeLocalAppData = path.join(box, 'LocalAppData');
+            const appFromIcon = path.join(box, 'AppFromIcon');
+            const appFromLoc = path.join(box, 'AppFromLoc');
+            const appIde = path.join(box, 'AppIde');
+            for (const dir of [appFromIcon, appFromLoc, appIde]) {
+                const resDir = path.join(dir, 'resources');
+                fs.mkdirSync(resDir, { recursive: true });
+                fs.writeFileSync(
+                    path.join(resDir, 'app.asar'),
+                    createSyntheticAsar('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n')
+                );
+            }
+            const iconExe = path.join(appFromIcon, 'Antigravity.exe');
+            fs.writeFileSync(iconExe, '');
+            const psSafe = (v) => v.replace(/'/g, "''");
+            const pathsPs1 = psSafe(path.join(ROOT, 'lib', 'paths.ps1'));
+            const harness = path.join(box, 'reg-strict-harness.ps1');
+            fs.writeFileSync(
+                harness,
+                [
+                    '\uFEFF$ErrorActionPreference = "Stop"',
+                    'Set-StrictMode -Version Latest',
+                    `$Script:AppPath = ''`,
+                    `function Die([string]$m) { throw $m }`,
+                    `. '${pathsPs1}'`,
+                    'function Get-ItemProperty {',
+                    '    param([string[]]$Path, [string]$ErrorAction)',
+                    '    return @(',
+                    '        $null,',
+                    '        [pscustomobject]@{ PSChildName = "NoDisplayName" },',
+                    `        [pscustomobject]@{ DisplayName = "Antigravity IDE"; InstallLocation = '${psSafe(appIde)}' },`,
+                    `        [pscustomobject]@{ DisplayName = "Antigravity"; DisplayIcon = '"${psSafe(iconExe)}",0' },`,
+                    `        [pscustomobject]@{ DisplayName = "Antigravity Secondary"; InstallLocation = '${psSafe(appFromLoc)}' }`,
+                    '    )',
+                    '}',
+                    '$res = @(Get-ClientResources)',
+                    'if ($res.Count -ne 2) { throw "Expected 2 resources, got $($res.Count): $($res -join \",\")" }',
+                    `if ($res -notcontains '${psSafe(path.join(appFromIcon, 'resources'))}') { throw "Missing icon resource" }`,
+                    `if ($res -notcontains '${psSafe(path.join(appFromLoc, 'resources'))}') { throw "Missing loc resource" }`,
+                    'Write-Output "WIN_REG_STRICT_OK"'
+                ].join('\r\n'),
+                'utf8'
+            );
+            const psExe = resolveWindowsPowerShellExe(true);
+            const r = spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', harness], {
+                encoding: 'utf8',
+                env: { ...process.env, LOCALAPPDATA: fakeLocalAppData }
+            });
+            assert.equal(r.status, 0, `Windows Get-ClientResources strict harness failed:\n${r.stdout}\n${r.stderr}`);
+            assert.ok(r.stdout.includes('WIN_REG_STRICT_OK'));
+        });
     }
 
     if (process.platform === 'win32') {
