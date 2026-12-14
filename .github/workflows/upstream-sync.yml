@@ -1,8 +1,11 @@
 name: Upstream Antigravity App Sync
 
+# Tracks upstream Antigravity changelog notes and CSS variable drift weekly
+# (`antigravity-watch.yml` handles daily ASAR/binary version probing & sync PRs).
 on:
   schedule:
-    - cron: '30 3 * * 1'
+    # Off-peak minute (:17) to avoid top/half-hour GitHub Actions cron drops.
+    - cron: '17 4 * * 1'
   workflow_dispatch:
 
 permissions: {}
