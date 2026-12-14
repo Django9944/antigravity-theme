@@ -1,0 +1,101 @@
+<div id="root">
+  <div class="agy-shell h-screen w-screen flex">
+    <main class="ag-workbench-body">
+      <div data-testid="tiling-splitter"></div>
+      <aside class="ag-aux-pane">
+        <header data-testid="pane-titlebar-toolbar">
+          <div class="flex items-center">
+            <button type="button" data-testid="toggle-maximize-pane" aria-label="Restore Pane"></button>
+            <button type="button" data-testid="aux-pane-new-tab-button"></button>
+            <button type="button" data-testid="new-tab-button"></button>
+          </div>
+        </header>
+
+        <div data-testid="aux-pane-new-tab-view">
+          <input type="search" data-testid="new-tab-search-input" />
+          <div data-testid="aux-pane-new-tab-terminal"></div>
+          <div data-testid="new-tab-card-browser"></div>
+        </div>
+        <div data-testid="side-panel-new-tab-view">
+          <div data-testid="side-panel-new-tab-files"></div>
+        </div>
+
+        <div data-testid="builtin-browser-pane">
+          <div data-testid="browser-pane">
+            <div data-testid="browser-omnibox-pill" class="bg-background">
+              <span data-testid="url-security-indicator"></span>
+              <span data-testid="url-security-pending"></span>
+              <span data-testid="browser-url-display">localhost:3000</span>
+              <input data-testid="browser-url-input" type="text" />
+            </div>
+          </div>
+        </div>
+
+        <div data-testid="terminal-active">
+          <div data-testid="terminal-split-container">
+            <div data-testid="terminal-surface">
+              <div data-testid="terminal-tab-surface">
+                <div data-testid="terminal-pane-1" class="xterm"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <section data-testid="overview-panel">
+          <button type="button" data-testid="overview-panel-customize-trigger"></button>
+          <div data-testid="overview-panel-host-1"></div>
+          <div data-testid="overview-panel-row-1"></div>
+        </section>
+
+        <section data-testid="sidecars-view">
+          <button type="button" data-testid="sidecar-new-button"></button>
+          <button type="button" data-testid="sidecar-create-with-prompt"></button>
+        </section>
+
+        <section data-testid="plugins-tabs">
+          <button type="button" data-testid="plugins-tab-installed"></button>
+          <input type="search" data-testid="customizations-search" />
+          <div data-testid="editor-loading"></div>
+          <div data-testid="install-editor"></div>
+          <div data-testid="open-editor-1"></div>
+        </section>
+      </aside>
+    </main>
+
+    <div data-testid="voice-dock">
+      <button type="button" data-testid="voice-dock-open"></button>
+      <div data-testid="voice-dock-compose">
+        <div data-testid="voice-dock-composer"></div>
+        <button type="button" data-testid="voice-dock-send"></button>
+        <button type="button" data-testid="voice-dock-end"></button>
+      </div>
+      <div data-testid="voice-live-pill">
+        <button type="button" data-testid="voice-start-button"><svg class="fill-background text-background"></svg></button>
+      </div>
+      <div data-testid="voice-live-pill" class="bg-red-600" data-state="live" aria-pressed="true">
+        <div data-testid="voice-call-controls">
+          <button type="button" data-testid="voice-mute-button" aria-pressed="false"><svg></svg></button>
+          <button type="button" data-testid="voice-mute-button" aria-pressed="true"><svg></svg></button>
+          <button type="button" data-testid="voice-call-agent-mute" aria-pressed="false"><svg></svg></button>
+          <button type="button" data-testid="voice-call-agent-mute" aria-pressed="true"><svg></svg></button>
+          <button type="button" data-testid="voice-call-speed" aria-expanded="false"><svg></svg></button>
+          <button type="button" data-testid="voice-speed-button" aria-expanded="true"></button>
+          <button type="button" data-testid="voice-call-collapse"><svg></svg></button>
+          <button type="button" data-testid="voice-call-end"></button>
+          <button type="button" data-testid="voice-end-button"><svg class="text-background"></svg></button>
+        </div>
+        <div data-testid="voice-speed-panel">
+          <div data-testid="voice-speed-track">
+            <div data-testid="voice-speed-fill"></div>
+            <div data-testid="voice-speed-thumb"></div>
+            <div data-testid="voice-speed-dot"></div>
+          </div>
+        </div>
+      </div>
+      <div data-testid="voice-picker"><button type="button" data-testid="voice-picker-use"></button></div>
+      <div data-testid="voice-mic-warning"></div>
+      <div data-testid="voice-mic-switched"></div>
+      <div data-testid="voice-error-tip"></div>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,89 @@
+<div class="ag-root-shell">
+  <div class="settings-modal-backdrop">
+    <div role="dialog" class="settings-modal-container" aria-label="Settings">
+      <nav>
+        <button type="button" data-testid="settings-nav-item-Account"></button>
+        <button type="button" data-testid="settings-nav-item-Theme"></button>
+      </nav>
+      <div class="rounded-xl border border-border divide-border">
+        <div data-slot="card">
+          <span class="bg-secondary rounded-full" data-slot="badge">Pro</span>
+          <button type="button" role="combobox" aria-expanded="true" data-popup-open="true"><svg></svg></button>
+          <div data-slot="toggle-group">
+            <button type="button" aria-pressed="false">Off</button>
+            <button type="button" aria-pressed="true" data-pressed="true">On</button>
+          </div>
+          <input type="text" />
+          <textarea></textarea>
+          <select><option>Dark</option></select>
+          <input type="color" />
+          <button type="button" aria-label="Select accent color" aria-pressed="true" data-testid="color-swatch-1"></button>
+          <div class="code-preview-box">
+            <pre><code class="bg-secondary">theme: orbital</code></pre>
+          </div>
+          <button type="button" role="switch" aria-checked="true" data-state="checked" data-checked="true"><span></span></button>
+          <button type="button" role="switch" aria-checked="false"><div></div></button>
+          <input type="checkbox" />
+          <input type="radio" />
+          <hr />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div role="dialog" aria-modal="true" data-dialog-popup="true">
+    <h2>Dialog</h2>
+  </div>
+
+  <div data-base-ui-portal>
+    <div data-select-backdrop></div>
+    <div data-positioner>
+      <div data-base-ui-focusable="true" class="bg-card">
+        <svg></svg>
+        <span class="text-muted">Detail</span>
+        <div class="bg-border"></div>
+      </div>
+      <div role="menu" data-menu-popup="true">
+        <div role="menuitem">Action</div>
+      </div>
+      <div role="listbox" data-select-popup="true">
+        <div role="option" aria-selected="true">Selected</div>
+      </div>
+      <div cmdk-root cmdk-list>
+        <div cmdk-item data-selected="true">Command</div>
+      </div>
+      <div data-tooltip-popup="true" role="tooltip"><span>Tip</span></div>
+    </div>
+  </div>
+
+  <div data-floating-ui-portal>
+    <div class="floating-menu">
+      <div class="bg-border"></div>
+      <button type="button"><svg></svg></button>
+    </div>
+    <div class="bubble-menu">
+      <div class="bg-border"></div>
+      <button type="button"><svg></svg></button>
+    </div>
+    <div data-testid="conversation-preview"></div>
+  </div>
+
+  <div data-radix-popper-content-wrapper>
+    <div data-radix-hover-card-content="true" data-side="bottom">
+      <div class="bg-border"></div>
+      <svg></svg>
+      <span class="text-muted">Label</span><span>Value</span>
+    </div>
+    <div data-radix-popover-content="true"><svg></svg></div>
+  </div>
+
+  <div class="compact-tooltip"><span>Compact</span></div>
+  <div data-sonner-toast="true"><span>Saved</span></div>
+
+  <div data-testid="media-modal">
+    <div data-testid="media-modal-header"></div>
+    <div data-testid="media-modal-zoom-controls">
+      <button type="button" data-testid="media-modal-zoom-reset"></button>
+    </div>
+  </div>
+</div>

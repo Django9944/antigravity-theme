@@ -1864,7 +1864,8 @@ describe('Host CSS Selector Bidirectional Audit (OPT-12)', () => {
     const res = mod.auditCssSelectors({ rootDir: ROOT_DIR });
     expect(res.ok).toBe(true);
     expect(res.summary.hostTargetedRules).toBeGreaterThan(100);
-    expect(res.summary.matchedHostRules).toBeGreaterThan(10);
+    expect(res.summary.matchedHostRules).toBeGreaterThan(250);
+    expect(res.summary.hitRatePercent).toBeGreaterThanOrEqual(40);
     expect(res.summary.criticalMatched).toBe(res.summary.criticalTotal);
     expect(res.summary.styledTargetsMatched).toBe(res.summary.styledTargetsTotal);
     expect(res.summary.opaqueRulesChecked).toBeGreaterThan(0);

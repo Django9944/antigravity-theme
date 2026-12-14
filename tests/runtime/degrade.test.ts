@@ -92,13 +92,12 @@ afterEach(async () => {
 });
 
 describe('engine', () => {
-  it('runs in full mode when 2/2 static selectors match and mounts in pane toolbar (TS-11)', () => {
-    const win = createWindow(
-      '<div data-testid="pane-titlebar-toolbar"><div class="flex"><button data-testid="toggle-maximize-pane"></button></div></div>',
-    );
+  it('runs in full mode when 1/1 static selector matches and mounts in pane toolbar even without toggle-maximize-pane (TS-11)', () => {
+    const win = createWindow('<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>');
     const { api } = runEngine(win);
-    expect(api.health?.staticMatched).toBe(2);
-    expect(api.health?.staticTotal).toBe(2);
+    expect(api.health?.staticMatched).toBe(1);
+    expect(api.health?.staticTotal).toBe(1);
+    expect(api.health?.staticMissing).toEqual([]);
     expect(api.health?.mode).toBe('full');
     const selectorEl = win.document.getElementById('antigravity-theme-selector');
     expect(selectorEl).not.toBeNull();
@@ -106,7 +105,15 @@ describe('engine', () => {
   });
 
   it('runs in degraded mode (1/2) and keeps toolbar switcher when toolbar is present (TS-11)', () => {
-    const win = createWindow('<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>');
+    const win = createWindow('<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>', (w) => {
+      Object.defineProperty(w, '__AGT_TEST_HOST_SELECTORS__', {
+        configurable: true,
+        value: [
+          { id: 'pane.toolbar', selector: '[data-testid="pane-titlebar-toolbar"]', kind: 'static', fragile: false },
+          { id: 'pane.maximize', selector: '[data-testid="toggle-maximize-pane"]', kind: 'static', fragile: false },
+        ],
+      });
+    });
     const { api } = runEngine(win);
     expect(api.health?.staticMatched).toBe(1);
     expect(api.health?.staticTotal).toBe(2);
@@ -122,7 +129,15 @@ describe('engine', () => {
   });
 
   it('mounts fixed top-right fallback capsule with inline styles when degraded with missing toolbar (TS-11)', () => {
-    const win = createWindow('<button data-testid="toggle-maximize-pane" aria-label="Maximize Pane"></button>');
+    const win = createWindow('<button data-testid="toggle-maximize-pane" aria-label="Maximize Pane"></button>', (w) => {
+      Object.defineProperty(w, '__AGT_TEST_HOST_SELECTORS__', {
+        configurable: true,
+        value: [
+          { id: 'pane.toolbar', selector: '[data-testid="pane-titlebar-toolbar"]', kind: 'static', fragile: false },
+          { id: 'pane.maximize', selector: '[data-testid="toggle-maximize-pane"]', kind: 'static', fragile: false },
+        ],
+      });
+    });
     const { api } = runEngine(win);
     expect(api.health?.staticMatched).toBe(1);
     expect(api.health?.staticMissing).toEqual(['pane.toolbar']);
@@ -140,7 +155,7 @@ describe('engine', () => {
     expect(capsule?.style.right).toBe('14px');
   });
 
-  it('enters fallback mode (0/2), preserves L1 without removing CSS, mounts fallback capsule, exposes setTheme, and logs event (TS-11)', () => {
+  it('enters fallback mode (0/1), preserves L1 without removing CSS, mounts fallback capsule, exposes setTheme, and logs event (TS-11)', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const win = createWindow('<div class="unknown-shell"></div>', (w) => {
       Object.defineProperty(w.console, 'warn', {
@@ -151,7 +166,7 @@ describe('engine', () => {
     });
     const { api } = runEngine(win);
     expect(api.health?.staticMatched).toBe(0);
-    expect(api.health?.staticTotal).toBe(2);
+    expect(api.health?.staticTotal).toBe(1);
     expect(api.health?.mode).toBe('fallback');
     expect(win.document.documentElement.getAttribute('data-ag-custom-theme')).toBe('true');
     const baseStyle = win.document.getElementById('antigravity-theme-base') as { disabled?: boolean } | null;
@@ -226,7 +241,16 @@ describe('engine', () => {
 
   it('closes observation window 2 frames after pane.toolbar hits and locks health snapshot (TS-12)', async () => {
     vi.useFakeTimers();
-    const win = createWindow('<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>', syncFakeTimers);
+    const win = createWindow('<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>', (w) => {
+      syncFakeTimers(w);
+      Object.defineProperty(w, '__AGT_TEST_HOST_SELECTORS__', {
+        configurable: true,
+        value: [
+          { id: 'pane.toolbar', selector: '[data-testid="pane-titlebar-toolbar"]', kind: 'static', fragile: false },
+          { id: 'pane.maximize', selector: '[data-testid="toggle-maximize-pane"]', kind: 'static', fragile: false },
+        ],
+      });
+    });
     const { api, promise } = runEngine(win);
 
     await vi.advanceTimersByTimeAsync(40);
@@ -281,7 +305,7 @@ describe('engine', () => {
     await vi.advanceTimersByTimeAsync(500);
     const snap2 = await run2.promise;
     expect(snap2?.mode).toBe('full');
-    expect(snap2?.staticMatched).toBe(2);
+    expect(snap2?.staticMatched).toBe(1);
   });
 
   it('ignores throwing selectors during health probe without blocking theme injection (TS-13)', async () => {

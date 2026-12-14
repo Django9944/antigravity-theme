@@ -110,7 +110,7 @@ describe('engine', () => {
 
     const { api } = mountFixture(FIXTURE_MAIN);
     expect(api.selectors.length).toBe(7);
-    expect(api.selectors.filter((s) => s.kind === 'static').length).toBe(2);
+    expect(api.selectors.filter((s) => s.kind === 'static').length).toBe(1);
     const mermaidBackdrop = api.selectors.find((s) => s.id === 'mermaid.backdrop');
     expect(mermaidBackdrop?.fragile).toBe(true);
     const settingsDialog = api.selectors.find((s) => s.id === 'settings.dialog');
@@ -152,7 +152,7 @@ describe('engine', () => {
     expect(snap.themeVersion.startsWith('v')).toBe(false);
     expect(snap.total).toBe(api.selectors.length);
     expect(snap.staticTotal).toBe(api.selectors.filter((s) => s.kind === 'static').length);
-    expect(snap.staticMatched).toBe(2);
+    expect(snap.staticMatched).toBe(1);
     expect(snap.staticRatio).toBe(1);
     expect(snap.staticMissing).toEqual([]);
     expect(snap.mode).toBe('full');
@@ -165,11 +165,19 @@ describe('engine', () => {
     expect(api.health?.staticMissing).not.toContain('pane.toolbar');
   });
 
-  it('matches static selector pane.maximize on main-view fixture', () => {
+  it('registers pane.maximize as on-demand and keeps main view without split pane in full mode', () => {
     const { win, api } = mountFixture(FIXTURE_MAIN);
     const entry = getHostSelector(api, 'pane.maximize');
+    expect(entry.kind).toBe('on-demand');
     expect(win.document.querySelector(entry.selector)).not.toBeNull();
-    expect(api.health?.staticMissing).not.toContain('pane.maximize');
+    expect(api.health?.ondemandMissing).not.toContain('pane.maximize');
+
+    const singlePane = mountFixture('<header data-testid="pane-titlebar-toolbar"><div class="flex"></div></header>');
+    expect(singlePane.api.health?.mode).toBe('full');
+    expect(singlePane.api.health?.staticTotal).toBe(1);
+    expect(singlePane.api.health?.staticMatched).toBe(1);
+    expect(singlePane.api.health?.staticMissing).toEqual([]);
+    expect(singlePane.api.health?.ondemandMissing).toContain('pane.maximize');
   });
 
   it('matches on-demand selector media.modal when modals-open fixture is mounted', () => {

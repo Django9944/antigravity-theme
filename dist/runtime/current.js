@@ -80,7 +80,7 @@ const REGISTRY_VERSION = 2;
 const _hs = (id, selector, kind, fragile) => Object.freeze({ id, selector, kind, fragile: !!fragile });
 const HOST_SELECTORS = Object.freeze([
 _hs('pane.toolbar', '[data-testid="pane-titlebar-toolbar"]', 'static'),
-_hs('pane.maximize', '[data-testid="toggle-maximize-pane"]', 'static'),
+_hs('pane.maximize', '[data-testid="toggle-maximize-pane"]', 'on-demand'),
 _hs('media.modal', '[data-testid="media-modal"]', 'on-demand'),
 _hs('mermaid.viewport', '[data-testid="mermaid-lightbox-viewport"]', 'on-demand'),
 _hs(
