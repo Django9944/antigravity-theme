@@ -8,15 +8,13 @@ import {
     isDarkMode,
     isEffectiveDark,
     LEGACY_STYLE_ID,
-    parseCssColor,
-    readCssVarHex,
     STYLE_BASE_ID,
     STYLE_DARK_ID,
     STYLE_VARS_ID,
     saveThemePref,
-    themeVarsCssFor,
-    toHex
-} from './03-theme-prefs-and-color.js';
+    themeVarsCssFor
+} from './03a-theme-prefs.js';
+import { parseCssColor, readCssVarHex, toHex } from './03b-color-and-xterm.js';
 import { resetModalChromeState, syncAuxPaneState, syncModalChrome } from './05-modal-chrome.js';
 import { updateSelectorUI } from './06-switcher-ui.js';
 

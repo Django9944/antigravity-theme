@@ -7,7 +7,7 @@ import {
     renderThemeIcon,
     resolveSelectorDark,
     themeNameFor
-} from './03-theme-prefs-and-color.js';
+} from './03a-theme-prefs.js';
 import { mountThemeSelector } from './07-switcher-mount.js';
 
 export function themePreviewSwatches(t, isDark) {

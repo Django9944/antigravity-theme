@@ -12,16 +12,8 @@ import {
     SETTINGS_WRAP_SELECTOR,
     TOGGLE_MAXIMIZE_SELECTOR
 } from './01-bootstrap-selectors.js';
-import {
-    activeThemeId,
-    contrastColor,
-    getTheme,
-    isDarkMode,
-    isEffectiveDark,
-    parseCssColor,
-    readCssVarHex,
-    toHex
-} from './03-theme-prefs-and-color.js';
+import { activeThemeId, getTheme, isDarkMode, isEffectiveDark } from './03a-theme-prefs.js';
+import { contrastColor, parseCssColor, readCssVarHex, toHex } from './03b-color-and-xterm.js';
 import {
     compositeOverBase,
     enforceTitleBarColor,

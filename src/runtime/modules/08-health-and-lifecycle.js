@@ -18,14 +18,14 @@ import {
     activeThemeId,
     getActiveThemeId,
     getTheme,
-    installXtermBackgroundBridge,
     isEffectiveDark,
     loadAppearancePrefs,
     normalizeThemeId,
     reconcileAllPrefs,
     saveAppearancePrefs,
     THEMES
-} from './03-theme-prefs-and-color.js';
+} from './03a-theme-prefs.js';
+import { installXtermBackgroundBridge } from './03b-color-and-xterm.js';
 import {
     applyTheme,
     enforceTitleBarColor,

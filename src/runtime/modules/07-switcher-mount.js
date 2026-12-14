@@ -1,14 +1,6 @@
 import { GLASS_INTENSITIES, listen, onDispose, PANE_TOOLBAR_SELECTOR, removeDomByIds, rt } from './01-bootstrap-selectors.js';
 import { checkThemeUpdateOnce, renderUpdateBadgeUI, resolveTrustedReleaseUrl } from './02-update-badge.js';
-import {
-    activeThemeId,
-    getTheme,
-    isEffectiveDark,
-    renderThemeIcon,
-    resolveSelectorDark,
-    THEMES,
-    themeNameFor
-} from './03-theme-prefs-and-color.js';
+import { activeThemeId, getTheme, isEffectiveDark, renderThemeIcon, resolveSelectorDark, THEMES, themeNameFor } from './03a-theme-prefs.js';
 import { applyTheme, enforceTitleBarColor } from './04-theme-styles-and-titlebar.js';
 import {
     applyNoDragStyle,
