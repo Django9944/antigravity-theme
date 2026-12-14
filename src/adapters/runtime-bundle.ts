@@ -340,7 +340,7 @@ function compactTemplateJs(js: string): string {
   const lines = js.split('\n');
   const out: string[] = [];
   for (let i = 0; i < lines.length; i += 1) {
-    const trimmed = lines[i]!.trimStart();
+    const trimmed = lines[i]?.trimStart();
     if (!trimmed) continue;
     if (i >= 3 && trimmed.startsWith('//')) continue;
     out.push(trimmed);
@@ -525,8 +525,8 @@ export function emitDesktopRuntimeBundle(
     symbolColor: light.runtime.titlebarSymbolColor,
     symbolColorDark: dark.runtime.titlebarSymbolColor,
     icon: light.meta.iconSvg,
-    t: tokenKeys.map((k) => (Object.prototype.hasOwnProperty.call(sharedLight, k) ? '' : (tokens[k] ?? ''))),
-    td: tokenKeys.map((k) => (Object.prototype.hasOwnProperty.call(sharedDark, k) ? '' : (tokensDark[k] ?? ''))),
+    t: tokenKeys.map((k) => (Object.hasOwn(sharedLight, k) ? '' : (tokens[k] ?? ''))),
+    td: tokenKeys.map((k) => (Object.hasOwn(sharedDark, k) ? '' : (tokensDark[k] ?? ''))),
   }));
 
   runtimeThemes.push({

@@ -160,7 +160,7 @@ export function findActiveToolbar(toolbarsInput) {
             if (rect.width > 0 && rect.height > 0) {
                 measured.push({ el, rect });
             }
-        } catch (e) {}
+        } catch (_e) {}
     }
     if (measured.length === 1) return measured[0].el;
     if (measured.length > 1) {
@@ -214,16 +214,16 @@ export function resolveToolbarMountTarget(toolbar) {
                 return child;
             }
         }
-    } catch (e) {}
+    } catch (_e) {}
     return toolbar;
 }
 
 export function applyNoDragStyle(el) {
-    if (!el || !el.style) return;
+    if (!el?.style) return;
     try {
         el.style.setProperty('-webkit-app-region', 'no-drag', 'important');
         el.style.setProperty('app-region', 'no-drag', 'important');
-    } catch (e) {}
+    } catch (_e) {}
 }
 
 export function getDropdownMenuItems(dropdown) {
@@ -268,7 +268,7 @@ export function setDropdownOpenState(dropdown, open, btn, opts) {
         }
         dropdown.style.display = 'block';
         dropdown.setAttribute('data-browser-occluder', 'true');
-        if (opts && opts.focusActive) {
+        if (opts?.focusActive) {
             const items = getDropdownMenuItems(dropdown);
             let idx = items.findIndex((el) => el.dataset.themeId === activeThemeId());
             if (opts.focusEdge === 'first') idx = 0;
@@ -280,7 +280,7 @@ export function setDropdownOpenState(dropdown, open, btn, opts) {
         if (targetBtn) targetBtn.setAttribute('aria-expanded', 'false');
         dropdown.style.display = 'none';
         dropdown.removeAttribute('data-browser-occluder');
-        if (opts && opts.restoreFocus && targetBtn && typeof targetBtn.focus === 'function') {
+        if (opts?.restoreFocus && targetBtn && typeof targetBtn.focus === 'function') {
             targetBtn.focus();
         }
     }

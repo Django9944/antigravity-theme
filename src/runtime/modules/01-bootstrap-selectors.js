@@ -56,7 +56,7 @@ export function runDisposeHooks() {
     for (let i = disposeHooks.length - 1; i >= 0; i--) {
         try {
             disposeHooks[i]();
-        } catch (e) {}
+        } catch (_e) {}
     }
 }
 
@@ -64,9 +64,9 @@ export function removeDomByIds(ids) {
     try {
         for (const id of ids) {
             const node = document.getElementById(id);
-            if (node && node.parentNode) node.parentNode.removeChild(node);
+            if (node?.parentNode) node.parentNode.removeChild(node);
         }
-    } catch (e) {}
+    } catch (_e) {}
 }
 
 export const REGISTRY_VERSION = 2;

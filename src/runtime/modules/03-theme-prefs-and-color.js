@@ -25,7 +25,7 @@ export function renderThemeIcon(iconSvg, scope) {
 export function isSystemDarkMode() {
     try {
         return Boolean(typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    } catch (e) {
+    } catch (_e) {
         return false;
     }
 }
@@ -100,7 +100,7 @@ export function loadAppearancePrefs() {
         if (!parsed) return;
         rt.followSystemColorScheme = parsed.followSystemColorScheme;
         rt.glassIntensity = parsed.glassIntensity;
-    } catch (e) {}
+    } catch (_e) {}
 }
 
 export function saveAppearancePrefs(prefs, persistNative) {
@@ -109,7 +109,7 @@ export function saveAppearancePrefs(prefs, persistNative) {
     const next = { followSystemColorScheme: rt.followSystemColorScheme, glassIntensity: rt.glassIntensity };
     try {
         localStorage.setItem(APPEARANCE_LS_KEY, JSON.stringify(next));
-    } catch (e) {}
+    } catch (_e) {}
     if (persistNative === false) return;
     userInteractionEpoch++;
     queueNativeUpdate({ [APPEARANCE_PREF_KEY]: next });
@@ -118,7 +118,7 @@ export function saveAppearancePrefs(prefs, persistNative) {
 export function saveThemePref(themeId, persistNative) {
     try {
         localStorage.setItem('antigravity_selected_theme', themeId);
-    } catch (e) {}
+    } catch (_e) {}
     if (persistNative === false) return;
     userInteractionEpoch++;
     queueNativeUpdate({ [THEME_PREF_KEY]: themeId });
@@ -171,14 +171,14 @@ export function reconcileAllPrefs() {
                 }
             })
             .catch(() => {});
-    } catch (e) {}
+    } catch (_e) {}
 }
 
 export function isDarkMode() {
     try {
         const hasD = (el) => el && ['dark', 'theme-dark', 'dark-theme'].some((c) => el.classList.contains(c));
         return Boolean(hasD(document.body) || hasD(document.documentElement));
-    } catch (e) {
+    } catch (_e) {
         return false;
     }
 }
@@ -213,7 +213,7 @@ export function getActiveThemeId() {
         const stored = normalizeThemeId(localStorage.getItem('antigravity_selected_theme'));
         if (stored && THEMES.some((t) => t.id === stored)) return stored;
         return 'orbital';
-    } catch (e) {
+    } catch (_e) {
         return 'orbital';
     }
 }
@@ -354,7 +354,7 @@ export function installXtermBackgroundBridge() {
             if (capturingRootDecl) {
                 try {
                     rootDeclarations.add(this);
-                } catch (e) {}
+                } catch (_e) {}
                 return '';
             }
             const val = origGetPropertyValue.call(this, prop);
@@ -362,7 +362,7 @@ export function installXtermBackgroundBridge() {
                 let isRoot = false;
                 try {
                     isRoot = this === document.documentElement.style || rootDeclarations.has(this);
-                } catch (e) {}
+                } catch (_e) {}
                 if (isRoot) {
                     const termBg = origGetPropertyValue.call(this, '--terminal-bg').trim();
                     if (termBg) return termBg;
@@ -377,7 +377,7 @@ export function installXtermBackgroundBridge() {
                 rootDeclarations.add(decl);
                 capturingRootDecl = true;
                 decl.getPropertyValue('--background');
-            } catch (e) {
+            } catch (_e) {
             } finally {
                 capturingRootDecl = false;
             }
@@ -389,23 +389,23 @@ export function installXtermBackgroundBridge() {
                 if (typeof window.getComputedStyle === 'function') {
                     const origGetComputedStyle = window.getComputedStyle;
                     registerRootDeclaration(origGetComputedStyle.call(window, document.documentElement));
-                    window.getComputedStyle = function (el, pseudo) {
+                    window.getComputedStyle = (el, pseudo) => {
                         const decl = origGetComputedStyle.call(window, el, pseudo);
                         try {
                             if (el === document.documentElement && !pseudo) registerRootDeclaration(decl);
-                        } catch (e) {}
+                        } catch (_e) {}
                         return decl;
                     };
                 }
             }
-        } catch (e) {}
-    } catch (e) {}
+        } catch (_e) {}
+    } catch (_e) {}
 }
 
 // 复用持久隐蔽探测节点，替代每次向 body 插拔 div
 let cssVarProbeEl = null;
 function getCssVarProbe() {
-    if (cssVarProbeEl && cssVarProbeEl.isConnected) return cssVarProbeEl;
+    if (cssVarProbeEl?.isConnected) return cssVarProbeEl;
     const host = document.body || document.documentElement;
     if (!host) return null;
     if (!cssVarProbeEl) {
@@ -439,6 +439,6 @@ export function readCssVarHex(varName, fallback) {
         const c = parseCssColor(computed);
         if (!c || c[3] < 0.95) return fallback;
         return toHex(c[0], c[1], c[2]);
-    } catch (e) {}
+    } catch (_e) {}
     return fallback;
 }

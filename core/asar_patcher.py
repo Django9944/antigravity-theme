@@ -768,7 +768,7 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
             bounds_ok = verify_all_bounds(buf, data_start, tree)
             has_candidates = (
                 "_ctCandidates" in content
-                and "require('path')" in content
+                and ("require('node:path')" in content or "require('path')" in content)
                 and "app.getPath('userData')" in content
             )
             if has_current and has_anchor and has_candidates and integ_ok and bounds_ok:

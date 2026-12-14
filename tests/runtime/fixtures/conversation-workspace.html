@@ -3,7 +3,7 @@
     <div data-testid="title-menu-bar" class="bg-[var(--shell-canvas)]">
       <div class="absolute left-0 top-0">
         <button type="button" data-testid="title-menu-bar-item">
-          <svg width="14" height="14" viewBox="0 0 16 16"></svg>
+          <svg width="14" height="14" viewBox="0 0 16 16"><title>icon</title></svg>
         </button>
       </div>
       <div data-testid="title-menu-bar-option"><span>File</span></div>
@@ -30,13 +30,13 @@
           <div data-testid="conversation-row-1" data-selected="true" class="agy-sidebar-row">
             <div class="flex-col min-w-0"><span>Active thread</span></div>
             <div class="agy-row-actions top-0 bottom-0">
-              <button type="button" aria-label="Pin"><svg width="12" height="12"></svg></button>
+              <button type="button" aria-label="Pin"><svg width="12" height="12"><title>icon</title></svg></button>
             </div>
           </div>
           <div data-testid="conversation-row-history" class="agy-sidebar-row">
             <a href="/">Home</a>
             <a href="/thread/2">Older thread</a>
-            <div role="button">Archive</div>
+            <button type="button">Archive</button>
           </div>
         </div>
         <hr />
@@ -56,9 +56,9 @@
                 <div data-testid="conversation-navigator-turn"><span>Turn 1</span></div>
               </div>
             </div>
-            <div data-testid="file-diff-accordion-toggle" role="button">
+            <button type="button" data-testid="file-diff-accordion-toggle">
               <span>src/theme.ts</span>
-            </div>
+            </button>
             <div class="prose">
               <blockquote><p>Note</p></blockquote>
               <pre><code>const x = 1;</code></pre>
@@ -71,7 +71,7 @@
               <button type="button" data-testid="ask-question-dismiss-button"></button>
             </div>
             <div data-testid="status-loading-spinner"></div>
-            <button type="button" aria-label="Scroll to Bottom"><svg width="14" height="14"></svg></button>
+            <button type="button" aria-label="Scroll to Bottom"><svg width="14" height="14"><title>icon</title></svg></button>
             <div data-testid="overlay-scrollbar"><div data-testid="overlay-scrollbar-thumb"></div></div>
           </section>
 

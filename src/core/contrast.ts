@@ -3,7 +3,7 @@ import { blendOver, hexToRgb } from './color.js';
 
 function srgbToRelativeLuminance(channel8Bit: number): number {
   const srgb = channel8Bit / 255;
-  return srgb <= 0.04045 ? srgb / 12.92 : Math.pow((srgb + 0.055) / 1.055, 2.4);
+  return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
 }
 
 function assertOpaqueBackground(bgHex: string, fnName: string): void {

@@ -250,7 +250,7 @@ function walkCssBlocks(cssText, fileName, out) {
 
         // Find matching closing brace for '{'
         let depth = 1;
-        let bodyStart = headerEnd + 1;
+        const bodyStart = headerEnd + 1;
         let pos = bodyStart;
         quoteChar = '';
         while (pos < len && depth > 0) {

@@ -93,7 +93,7 @@ function findVerifyingKey(data, signature, keys) {
 
 function runSign({ file, manifest, sig }) {
     const pem = process.env.RELEASE_SIGNING_KEY;
-    if (!pem || !pem.trim()) throw new CliError('RELEASE_SIGNING_KEY is empty or not set');
+    if (!pem?.trim()) throw new CliError('RELEASE_SIGNING_KEY is empty or not set');
     let privateKey;
     try {
         privateKey = createPrivateKey({ key: pem, format: 'pem' });

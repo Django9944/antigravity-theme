@@ -8,7 +8,7 @@
       <div class="rounded-xl border border-border divide-border">
         <div data-slot="card">
           <span class="bg-secondary rounded-full" data-slot="badge">Pro</span>
-          <button type="button" role="combobox" aria-expanded="true" data-popup-open="true"><svg></svg></button>
+          <button type="button" role="combobox" aria-expanded="true" data-popup-open="true"><svg><title>icon</title></svg></button>
           <div data-slot="toggle-group">
             <button type="button" aria-pressed="false">Off</button>
             <button type="button" aria-pressed="true" data-pressed="true">On</button>
@@ -39,15 +39,15 @@
     <div data-select-backdrop></div>
     <div data-positioner>
       <div data-base-ui-focusable="true" class="bg-card">
-        <svg></svg>
+        <svg><title>icon</title></svg>
         <span class="text-muted">Detail</span>
         <div class="bg-border"></div>
       </div>
       <div role="menu" data-menu-popup="true">
-        <div role="menuitem">Action</div>
+        <div role="menuitem" tabindex="0">Action</div>
       </div>
       <div role="listbox" data-select-popup="true">
-        <div role="option" aria-selected="true">Selected</div>
+        <div role="option" aria-selected="true" tabindex="-1">Selected</div>
       </div>
       <div cmdk-root cmdk-list>
         <div cmdk-item data-selected="true">Command</div>
@@ -59,11 +59,11 @@
   <div data-floating-ui-portal>
     <div class="floating-menu">
       <div class="bg-border"></div>
-      <button type="button"><svg></svg></button>
+      <button type="button"><svg><title>icon</title></svg></button>
     </div>
     <div class="bubble-menu">
       <div class="bg-border"></div>
-      <button type="button"><svg></svg></button>
+      <button type="button"><svg><title>icon</title></svg></button>
     </div>
     <div data-testid="conversation-preview"></div>
   </div>
@@ -71,10 +71,10 @@
   <div data-radix-popper-content-wrapper>
     <div data-radix-hover-card-content="true" data-side="bottom">
       <div class="bg-border"></div>
-      <svg></svg>
+      <svg><title>icon</title></svg>
       <span class="text-muted">Label</span><span>Value</span>
     </div>
-    <div data-radix-popover-content="true"><svg></svg></div>
+    <div data-radix-popover-content="true"><svg><title>icon</title></svg></div>
   </div>
 
   <div class="compact-tooltip"><span>Compact</span></div>

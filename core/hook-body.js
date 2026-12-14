@@ -1,9 +1,9 @@
 try {
-    const path_ = require('path');
-    const fs_ = require('fs');
+    const path_ = require('node:path');
+    const fs_ = require('node:fs');
     let crypto_ = null;
     try {
-        crypto_ = require('crypto');
+        crypto_ = require('node:crypto');
     } catch (_e) {}
     const _ctCandidates = [];
     const _ctPush = (base) => {
@@ -15,7 +15,7 @@ try {
         if (typeof electron_1 !== 'undefined' && electron_1.app && typeof electron_1.app.getPath === 'function') {
             _ctPush(electron_1.app.getPath('userData'));
         }
-    } catch (e) {}
+    } catch (_e) {}
     const _home = process.env.HOME || '';
     const _appData = process.env.APPDATA || '';
     if (process.platform === 'darwin' && path_.isAbsolute(_home)) {
@@ -42,7 +42,7 @@ try {
                 const _entry = { dir: _d, path: _f, mtimeMs: _st.mtimeMs, size: _st.size, content: _content, sha256: _sha256 };
                 _ctFileCache[name] = _entry;
                 return _entry;
-            } catch (e) {}
+            } catch (_e) {}
         }
         delete _ctFileCache[name];
         return null;
@@ -57,7 +57,7 @@ try {
             const _parsed = JSON.parse(fs_.readFileSync(filePath, 'utf8'));
             _ctJsonCache[filePath] = { mtimeMs: _st.mtimeMs, size: _st.size, data: _parsed };
             return _parsed;
-        } catch (e) {
+        } catch (_e) {
             delete _ctJsonCache[filePath];
             return null;
         }
@@ -67,7 +67,7 @@ try {
             if (!themeDir || typeof fs_.appendFileSync !== 'function') return;
             const _logPath = path_.join(path_.dirname(themeDir), 'custom-theme-runtime.log');
             fs_.appendFileSync(_logPath, `${new Date().toISOString()} ${line}\n`, 'utf8');
-        } catch (e) {}
+        } catch (_e) {}
     };
     const _ctAnchorSourceRaw = '__AGT_ANCHOR_SOURCE__';
     const _ctAnchorSource = _ctAnchorSourceRaw === 'fallback-regex' ? 'fallback-regex' : 'exact';
@@ -77,7 +77,7 @@ try {
                 const _v = electron_1.app.getVersion();
                 if (typeof _v === 'string' && _v.trim()) return _v.trim();
             }
-        } catch (e) {}
+        } catch (_e) {}
         return 'unknown';
     };
     const _ctWriteHealth = (themeDir, eh) => {
@@ -130,7 +130,7 @@ try {
                 themeDir,
                 `event=engine.health version=${_themeVer} registry=${_regVer} host=${_hostVer} anchor=${_ctAnchorSource} static=${_sm}/${_st} ratio=${Number(_ratio).toFixed(2)} mode=${_mode} missing=${_missingStr}`
             );
-        } catch (e) {}
+        } catch (_e) {}
     };
     let _ctIntegrityNotified = false;
     const _ctNotifyOnce = (message, detail) => {
@@ -147,12 +147,12 @@ try {
                 });
                 if (_p && typeof _p.catch === 'function') _p.catch(() => {});
             }
-        } catch (e) {}
+        } catch (_e) {}
     };
     const _ctVerifyPayloads = (themeDir, cssEntry, jsEntry) => {
         if (!themeDir || (!cssEntry && !jsEntry)) return true;
         const _prefs = _ctReadJson(path_.join(themeDir, 'prefs.json'));
-        const _policy = _prefs && _prefs.payload && _prefs.payload.policy === 'block' ? 'block' : 'record';
+        const _policy = _prefs?.payload && _prefs.payload.policy === 'block' ? 'block' : 'record';
         const _integ = _ctReadJson(path_.join(themeDir, 'integrity.json'));
         const _files = _integ && typeof _integ === 'object' && _integ.files && typeof _integ.files === 'object' ? _integ.files : null;
         if (!_files) {
@@ -175,7 +175,7 @@ try {
             const _matched = Boolean(_entry && _validHex && _entry.sha256 && _entry.sha256.toLowerCase() === _expHex);
             if (!_matched) {
                 const _expPrefix = _expHex ? _expHex.slice(0, 12) : 'missing';
-                const _actPrefix = _entry && _entry.sha256 ? _entry.sha256.slice(0, 12) : 'missing';
+                const _actPrefix = _entry?.sha256 ? _entry.sha256.slice(0, 12) : 'missing';
                 if (_policy === 'block') {
                     _ctLog(
                         themeDir,
@@ -210,10 +210,10 @@ try {
             const _nav = _ctNavSeq;
             const _cssEntry = _ctReadEntry('current.css');
             const _jsEntry = _ctReadEntry('current.js');
-            const _themeDir = (_cssEntry && _cssEntry.dir) || (_jsEntry && _jsEntry.dir) || null;
+            const _themeDir = _cssEntry?.dir || _jsEntry?.dir || null;
             if (!_ctVerifyPayloads(_themeDir, _cssEntry, _jsEntry)) return;
             const _css = _cssEntry ? _cssEntry.content : null;
-            if (_css && _css.trim()) {
+            if (_css?.trim()) {
                 const _oldKey = _ctCssKey;
                 _ctCssKey = null;
                 if (_oldKey && typeof win.webContents.removeInsertedCSS === 'function') {
@@ -227,7 +227,7 @@ try {
                     .catch(() => {});
             }
             const _js = _jsEntry ? _jsEntry.content : null;
-            if (_js && _js.trim()) {
+            if (_js?.trim()) {
                 const _execPromise = win.webContents.executeJavaScript(_js, true);
                 if (_execPromise && typeof _execPromise.then === 'function') {
                     let _timer = null;
@@ -250,7 +250,7 @@ try {
                         });
                 }
             }
-        } catch (e) {}
+        } catch (_e) {}
     };
     win.webContents.on('did-start-navigation', (ev, _u, inPlace, isMain) => {
         const _isMain = ev && typeof ev === 'object' && 'isMainFrame' in ev ? ev.isMainFrame : isMain;
@@ -262,4 +262,4 @@ try {
         }
     });
     win.webContents.on('dom-ready', _ctInject);
-} catch (e) {}
+} catch (_e) {}

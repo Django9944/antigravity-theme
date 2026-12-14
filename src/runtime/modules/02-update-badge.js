@@ -20,7 +20,7 @@ function isTrustedReleaseUrl(rawUrl) {
             !parsed.password &&
             (parsed.pathname === prefix || parsed.pathname.startsWith(`${prefix}/`))
         );
-    } catch (e) {
+    } catch (_e) {
         return false;
     }
 }
@@ -55,7 +55,7 @@ export function renderUpdateBadgeUI() {
     const dot = document.getElementById('antigravity-theme-update-dot');
     const banner = document.getElementById('antigravity-theme-update-banner');
     const btn = document.getElementById('antigravity-theme-btn');
-    const hasUpdate = Boolean(latestUpdateInfo && latestUpdateInfo.hasUpdate && latestUpdateInfo.tag);
+    const hasUpdate = Boolean(latestUpdateInfo?.hasUpdate && latestUpdateInfo.tag);
     if (dot) {
         dot.style.display = hasUpdate ? 'block' : 'none';
     }
@@ -84,7 +84,7 @@ function persistFailedUpdateCheck() {
     latestUpdateInfo = info;
     try {
         localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(info));
-    } catch (e) {}
+    } catch (_e) {}
 }
 
 export function checkThemeUpdateOnce() {
@@ -95,24 +95,24 @@ export function checkThemeUpdateOnce() {
         const raw = localStorage.getItem(UPDATE_CACHE_KEY);
         if (raw) {
             const cached = JSON.parse(raw);
-            const ttl = cached && cached.failed ? UPDATE_FAIL_TTL_MS : UPDATE_CHECK_TTL_MS;
-            if (cached && cached.checkedAt && Date.now() - cached.checkedAt < ttl && cached.localVersion === rt.themePackVersion) {
+            const ttl = cached?.failed ? UPDATE_FAIL_TTL_MS : UPDATE_CHECK_TTL_MS;
+            if (cached?.checkedAt && Date.now() - cached.checkedAt < ttl && cached.localVersion === rt.themePackVersion) {
                 cached.url = resolveTrustedReleaseUrl(cached.url);
                 latestUpdateInfo = cached;
                 renderUpdateBadgeUI();
                 return;
             }
         }
-    } catch (e) {}
+    } catch (_e) {}
 
     if (typeof fetch !== 'function') return;
     fetch(`https://api.github.com/repos/${THEME_PACK_REPO}/releases/latest`, {
         headers: { Accept: 'application/vnd.github+json' },
         cache: 'no-store'
     })
-        .then((res) => (res && res.ok ? res.json() : null))
+        .then((res) => (res?.ok ? res.json() : null))
         .then((data) => {
-            if (!data || !data.tag_name) {
+            if (!data?.tag_name) {
                 persistFailedUpdateCheck();
                 return;
             }
@@ -128,7 +128,7 @@ export function checkThemeUpdateOnce() {
             latestUpdateInfo = info;
             try {
                 localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(info));
-            } catch (e) {}
+            } catch (_e) {}
             renderUpdateBadgeUI();
         })
         .catch(() => {

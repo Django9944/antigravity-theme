@@ -47,7 +47,7 @@ import { scheduleFrame } from './07-switcher-mount.js';
 
 function isInsideXterm(node) {
     const el = node && (node.nodeType === 1 ? node : node.parentElement);
-    return Boolean(el && el.closest && el.closest(ARIA_PRIMITIVES.xterm));
+    return Boolean(el?.closest?.(ARIA_PRIMITIVES.xterm));
 }
 
 const cloneHealth = (h) => (h ? { ...h, staticMissing: h.staticMissing.slice(), ondemandMissing: h.ondemandMissing.slice() } : null);
@@ -57,14 +57,14 @@ function probeHealth() {
     try {
         const c = window.__AGT_TEST_HOST_SELECTORS__;
         if (Array.isArray(c) && c.length) entries = c;
-    } catch (e) {}
+    } catch (_e) {}
     let st = 0;
     let sm = 0;
     const staticMissing = [];
     const ondemandMissing = [];
     matchedIds.clear();
     for (const e of entries) {
-        if (!e || !e.id || !e.selector) continue;
+        if (!e?.id || !e.selector) continue;
         const isS = e.kind === 'static';
         if (isS) st++;
         let hit = false;
@@ -94,12 +94,12 @@ function probeHealth() {
     rt.healthSnap = snap;
     try {
         if (window.__antigravityThemeEngine) window.__antigravityThemeEngine.health = cloneHealth(snap);
-    } catch (e) {}
+    } catch (_e) {}
     if (mode === 'fallback' && !rt.fallbackLogged) {
         rt.fallbackLogged = true;
         try {
             console.warn('event=engine.fallback reason=selector-ratio');
-        } catch (e) {}
+        } catch (_e) {}
     }
     return snap;
 }
@@ -134,11 +134,11 @@ function setAppearance(patch) {
 }
 
 function nodeMatchesOrContains(node, selector) {
-    if (!node || node.nodeType !== 1) return false;
+    if (node?.nodeType !== 1) return false;
     try {
-        if (node.matches && node.matches(selector)) return true;
-        return Boolean(node.querySelector && node.querySelector(selector));
-    } catch (e) {
+        if (node.matches?.(selector)) return true;
+        return Boolean(node.querySelector?.(selector));
+    } catch (_e) {
         return false;
     }
 }
@@ -183,12 +183,12 @@ export function startEngineLifecycle() {
         if (hDone) return;
         try {
             probeHealth();
-        } catch (e) {}
+        } catch (_e) {}
         try {
             ensureSelectorMounted(true);
             syncMaximizeControls(activeThemeId() !== 'stock');
             if (rt.engineMode === 'fallback' && rt.modalChromeActive) restoreModalChrome();
-        } catch (e) {}
+        } catch (_e) {}
         resolveH(cloneHealth(rt.healthSnap));
     }
 
@@ -211,7 +211,7 @@ export function startEngineLifecycle() {
             const prev = rt.engineMode;
             try {
                 probeHealth();
-            } catch (e) {}
+            } catch (_e) {}
             if (rt.engineMode !== prev || !document.getElementById('antigravity-theme-selector')) ensureSelectorMounted(true);
             if (matchedIds.has('pane.toolbar')) armFrames();
             if (!hDone && !hClosed) pollHealth();
@@ -225,7 +225,7 @@ export function startEngineLifecycle() {
 
     try {
         probeHealth();
-    } catch (e) {}
+    } catch (_e) {}
     loadAppearancePrefs();
     applyTheme(getActiveThemeId(), false);
     reconcileAllPrefs();
@@ -243,7 +243,7 @@ export function startEngineLifecycle() {
         } else if (schemeQueryRef.addListener) {
             schemeQueryRef.addListener(onSchemeChangeRef);
         }
-    } catch (e) {}
+    } catch (_e) {}
 
     ensureSelectorMounted(true);
     if (activeThemeId() !== 'stock') syncModalChrome();
@@ -357,7 +357,7 @@ export function startEngineLifecycle() {
                 enforceTitleBarColor(true);
             }
             ensureSelectorMounted(false);
-        } catch (e) {}
+        } catch (_e) {}
     }
     const selfHealTimerId = setInterval(selfHealTick, SELF_HEAL_INTERVAL_MS);
 
@@ -366,7 +366,7 @@ export function startEngineLifecycle() {
         rt.disposed = true;
         try {
             if (engineController) engineController.abort();
-        } catch (e) {}
+        } catch (_e) {}
         try {
             if (schemeQueryRef && onSchemeChangeRef) {
                 if (schemeQueryRef.removeEventListener) {
@@ -375,7 +375,7 @@ export function startEngineLifecycle() {
                     schemeQueryRef.removeListener(onSchemeChangeRef);
                 }
             }
-        } catch (e) {}
+        } catch (_e) {}
         clearInterval(selfHealTimerId);
         resolveH(undefined);
         schemeObs.disconnect();

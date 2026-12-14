@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-'use strict';
 
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -845,7 +844,7 @@ try {
             '    // === Antigravity custom-theme injection hook (start) ===\n' +
             '    console.log("old");\n' +
             '    // === Antigravity custom-theme injection hook (end) ===\n';
-        const legacyCode = stockCode.replace('void win.loadURL(url);\n', 'void win.loadURL(url);\n' + legacyHook);
+        const legacyCode = stockCode.replace('void win.loadURL(url);\n', `void win.loadURL(url);\n${legacyHook}`);
 
         const stockBuf = createSyntheticAsar(stockCode);
         const legacyPath = path.join(tmpDir, 'legacy.asar');
@@ -876,7 +875,7 @@ try {
             '/* === End Antigravity Custom Theme Hook === */';
         const v1Code = stockCode.replace(
             'void loadHubWindowUrl(win, url, { skipBootstrapMint });',
-            'void loadHubWindowUrl(win, url, { skipBootstrapMint });' + v1Hook
+            `void loadHubWindowUrl(win, url, { skipBootstrapMint });${v1Hook}`
         );
 
         const stockBuf = createSyntheticAsar(stockCode);
@@ -1063,23 +1062,23 @@ try {
         };
         const rnOn = buildFuseApp('FuseRunAsNodeOn.app', '1');
         const rnOff = buildFuseApp('FuseRunAsNodeOff.app', '0');
-        let rOn = runPatcher(['doctor', rnOn, '--json']);
+        const rOn = runPatcher(['doctor', rnOn, '--json']);
         assert.equal(rOn.status, 0, rOn.stderr);
         assert.equal(JSON.parse(rOn.stdout).fuses.runAsNodeEnabled, true);
-        let rOnTxt = runPatcher(['doctor', rnOn]);
+        const rOnTxt = runPatcher(['doctor', rnOn]);
         assert.equal(rOnTxt.status, 0, rOnTxt.stderr);
         assert.match(rOnTxt.stdout, /Fuse RunAsNode\s+:\s+Enabled/);
-        let rOff = runPatcher(['doctor', rnOff, '--json']);
+        const rOff = runPatcher(['doctor', rnOff, '--json']);
         assert.equal(rOff.status, 0, rOff.stderr);
         assert.equal(JSON.parse(rOff.stdout).fuses.runAsNodeEnabled, false);
-        let rOffTxt = runPatcher(['doctor', rnOff]);
+        const rOffTxt = runPatcher(['doctor', rnOff]);
         assert.equal(rOffTxt.status, 0, rOffTxt.stderr);
         assert.match(rOffTxt.stdout, /Fuse RunAsNode\s+:\s+Disabled/);
     });
 
     test('Multi-block (>4MB) utils.js integrity calculation and round-trip', () => {
-        const bigPad = '// ' + 'x'.repeat(4 * 1024 * 1024 + 1024) + '\n';
-        const bigCode = bigPad + 'void loadHubWindowUrl(win, url, { skipBootstrapMint });\n';
+        const bigPad = `// ${'x'.repeat(4 * 1024 * 1024 + 1024)}\n`;
+        const bigCode = `${bigPad}void loadHubWindowUrl(win, url, { skipBootstrapMint });\n`;
         const stockBuf = createSyntheticAsar(bigCode);
         const stockPath = path.join(tmpDir, 'big.asar');
         const patchedPath = path.join(tmpDir, 'big-patched.asar');
@@ -1681,7 +1680,7 @@ try {
                     '    )',
                     '}',
                     '$res = @(Get-ClientResources)',
-                    'if ($res.Count -ne 2) { throw "Expected 2 resources, got $($res.Count): $($res -join \",\")" }',
+                    'if ($res.Count -ne 2) { throw "Expected 2 resources, got $($res.Count): $($res -join ",")" }',
                     `if ($res -notcontains '${psSafe(path.join(appFromIcon, 'resources'))}') { throw "Missing icon resource" }`,
                     `if ($res -notcontains '${psSafe(path.join(appFromLoc, 'resources'))}') { throw "Missing loc resource" }`,
                     'Write-Output "WIN_REG_STRICT_OK"'
@@ -2002,7 +2001,7 @@ try {
                 const sbEnv = { ...process.env, AG_USER_DATA_DIR: userData, AG_ENGINE_DIR: engineDir, AGT_LANG: 'en' };
                 const baseArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path, '-AppPath', appDir, '-NonInteractive'];
 
-                let r = spawnSync(psExe, baseArgs, { encoding: 'utf8', env: sbEnv });
+                const r = spawnSync(psExe, baseArgs, { encoding: 'utf8', env: sbEnv });
                 assert.equal(r.status, 0, `Task 40 initial install failed:\n${r.stdout}\n${r.stderr}`);
                 assert.ok(fs.existsSync(engineDir), 'engine dir must exist after install');
 
@@ -2496,7 +2495,7 @@ try {
             const runtimeShText = fs.readFileSync(path.join(ROOT, 'lib', 'runtime.sh'), 'utf8');
             assert.ok(shText.includes('ORIG_ARGS=("$@")'), 'install.sh must capture ORIG_ARGS before shift loop');
             assert.ok(
-                runtimeShText.includes('${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}'),
+                runtimeShText.includes('\x24{ORIG_ARGS[@]+"\x24{ORIG_ARGS[@]}"}'),
                 'lib/runtime.sh must guard empty ORIG_ARGS for macOS Bash 3.2'
             );
 
@@ -2997,7 +2996,7 @@ try {
 
             // doctor: helper binary target + existence, last exit code via `launchctl print`, last 5 log lines; writes nothing.
             fs.mkdirSync(sb.userData, { recursive: true });
-            fs.writeFileSync(sb.log, Array.from({ length: 7 }, (_, i) => `doctor-tail-line-${i + 1}`).join('\n') + '\n');
+            fs.writeFileSync(sb.log, `${Array.from({ length: 7 }, (_, i) => `doctor-tail-line-${i + 1}`).join('\n')}\n`);
             const snapshot = () => {
                 const entries = [];
                 const walk = (dir) => {
@@ -3338,8 +3337,8 @@ try {
     });
 
     test('Batch 5: >8MB multi-block streamed ASAR round-trip (P2-2, P3-2)', () => {
-        const bigPad = '// ' + 'z'.repeat(8 * 1024 * 1024 + 524288) + '\n';
-        const bigCode = bigPad + 'void loadHubWindowUrl(win, url, { skipBootstrapMint });\n';
+        const bigPad = `// ${'z'.repeat(8 * 1024 * 1024 + 524288)}\n`;
+        const bigCode = `${bigPad}void loadHubWindowUrl(win, url, { skipBootstrapMint });\n`;
         const stockBuf = createSyntheticAsar(bigCode);
         const stockHash = sha256(stockBuf);
         const stockPath = path.join(tmpDir, 'b5-big8m.asar');
@@ -3683,7 +3682,7 @@ try {
                 makeMockRequest(makeSignedReleaseRoutes())
             );
             assert.equal(fetched.assetName, 'antigravity-theme-v0.2.8-macos.zip');
-            assert.ok(fetched.signatureUrl && fetched.signatureUrl.endsWith('/SHA256SUMS.txt.sig'));
+            assert.ok(fetched.signatureUrl?.endsWith('/SHA256SUMS.txt.sig'));
 
             // 3) Missing signature, tampered SHA256SUMS, bad signature, rogue key, missing local keys -> zero files written
             const failBeforeWriteCases = [
@@ -4276,9 +4275,9 @@ try {
             };
             const sandbox = {
                 require: (mod) =>
-                    mod === 'path'
+                    mod === 'path' || mod === 'node:path'
                         ? pathImpl
-                        : mod === 'fs'
+                        : mod === 'fs' || mod === 'node:fs'
                           ? mockFs
                           : (() => {
                                 throw new Error(`unexpected require: ${mod}`);
@@ -5023,7 +5022,14 @@ try {
                 }
             };
             const sandbox = {
-                require: (mod) => (mod === 'path' ? path : mod === 'fs' ? fs : mod === 'crypto' ? countingCrypto : require(mod)),
+                require: (mod) =>
+                    mod === 'path' || mod === 'node:path'
+                        ? path
+                        : mod === 'fs' || mod === 'node:fs'
+                          ? fs
+                          : mod === 'crypto' || mod === 'node:crypto'
+                            ? countingCrypto
+                            : require(mod),
                 process: { platform: process.platform, env: { HOME: work, APPDATA: work } },
                 Buffer,
                 win: fakeWin,
@@ -5530,7 +5536,8 @@ try {
                     }
                 };
                 const sandbox = {
-                    require: (mod) => (mod === 'path' ? path : mod === 'fs' ? fs : require(mod)),
+                    require: (mod) =>
+                        mod === 'path' || mod === 'node:path' ? path : mod === 'fs' || mod === 'node:fs' ? fs : require(mod),
                     process: { pid: process.pid, platform: process.platform, env: { HOME: work, APPDATA: work } },
                     Buffer,
                     setTimeout,

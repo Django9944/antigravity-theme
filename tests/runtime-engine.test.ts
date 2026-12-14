@@ -4,6 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compactEmbeddedCss } from '../src/adapters/runtime-bundle.js';
+import { assertDefined } from './helpers/assert.js';
+
+function drainRafQueue(queue: Array<() => void>): void {
+  while (queue.length > 0) {
+    queue.shift()?.();
+  }
+}
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RUNTIME_JS = readFileSync(resolve(ROOT_DIR, 'dist/runtime/current.js'), 'utf8');
@@ -61,8 +68,10 @@ function createWindow(setup?: (win: Window) => void): Window {
 
 afterEach(async () => {
   while (activeWindows.length > 0) {
-    const win = activeWindows.pop()!;
-    await win.happyDOM.close();
+    const win = activeWindows.pop();
+    if (win) {
+      await win.happyDOM.close();
+    }
   }
   vi.restoreAllMocks();
 });
@@ -77,107 +86,120 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
 
     expect(win.document.getElementById('antigravity-active-theme')).toBeNull();
 
-    const varsEl = win.document.getElementById('antigravity-theme-vars') as {
-      nextElementSibling: unknown;
-      textContent: string | null;
-      disabled: boolean;
-      media: string;
-    } | null;
-    const baseEl = win.document.getElementById('antigravity-theme-base') as {
-      nextElementSibling: unknown;
-      textContent: string | null;
-      disabled: boolean;
-      media: string;
-    } | null;
-    const darkEl = win.document.getElementById('antigravity-theme-dark') as {
-      nextElementSibling: unknown;
-      textContent: string | null;
-      disabled: boolean;
-      media: string;
-    } | null;
-    expect(varsEl).not.toBeNull();
-    expect(baseEl).not.toBeNull();
-    expect(darkEl).not.toBeNull();
-    expect(varsEl!.nextElementSibling).toBe(baseEl);
-    expect(baseEl!.nextElementSibling).toBe(darkEl);
-    expect(baseEl!.textContent!.length).toBeGreaterThan(50_000);
-    expect(darkEl!.textContent).toBe('');
-    expect(baseEl!.disabled).toBe(false);
-    expect(baseEl!.media).toBe('all');
-    expect(darkEl!.disabled).toBe(true);
-    expect(darkEl!.media).toBe('not all');
+    const varsEl = assertDefined(
+      win.document.getElementById('antigravity-theme-vars') as {
+        nextElementSibling: unknown;
+        textContent: string | null;
+        disabled: boolean;
+        media: string;
+      } | null,
+      'antigravity-theme-vars',
+    );
+    const baseEl = assertDefined(
+      win.document.getElementById('antigravity-theme-base') as {
+        nextElementSibling: unknown;
+        textContent: string | null;
+        disabled: boolean;
+        media: string;
+      } | null,
+      'antigravity-theme-base',
+    );
+    const darkEl = assertDefined(
+      win.document.getElementById('antigravity-theme-dark') as {
+        nextElementSibling: unknown;
+        textContent: string | null;
+        disabled: boolean;
+        media: string;
+      } | null,
+      'antigravity-theme-dark',
+    );
+    expect(varsEl.nextElementSibling).toBe(baseEl);
+    expect(baseEl.nextElementSibling).toBe(darkEl);
+    expect(assertDefined(baseEl.textContent, 'baseEl.textContent').length).toBeGreaterThan(50_000);
+    expect(darkEl.textContent).toBe('');
+    expect(baseEl.disabled).toBe(false);
+    expect(baseEl.media).toBe('all');
+    expect(darkEl.disabled).toBe(true);
+    expect(darkEl.media).toBe('not all');
 
-    const elemTextProtoDesc = Object.getOwnPropertyDescriptor(win.Element.prototype, 'textContent')!;
+    const elemTextProtoDesc = assertDefined(
+      Object.getOwnPropertyDescriptor(win.Element.prototype, 'textContent'),
+      'Element.prototype.textContent',
+    );
+    const textGet = assertDefined(elemTextProtoDesc.get, 'textContent getter');
+    const textSet = assertDefined(elemTextProtoDesc.set, 'textContent setter');
     let baseTextWrites = 0;
     let darkTextWrites = 0;
-    Object.defineProperty(baseEl!, 'textContent', {
+    Object.defineProperty(baseEl, 'textContent', {
       configurable: true,
       get() {
-        return elemTextProtoDesc.get!.call(this);
+        return textGet.call(this);
       },
       set(v: string) {
         baseTextWrites++;
-        elemTextProtoDesc.set!.call(this, v);
+        textSet.call(this, v);
       },
     });
-    Object.defineProperty(darkEl!, 'textContent', {
+    Object.defineProperty(darkEl, 'textContent', {
       configurable: true,
       get() {
-        return elemTextProtoDesc.get!.call(this);
+        return textGet.call(this);
       },
       set(v: string) {
         darkTextWrites++;
-        elemTextProtoDesc.set!.call(this, v);
+        textSet.call(this, v);
       },
     });
 
     const clickTheme = (id: string) => {
-      const item = win.document.querySelector(`.antigravity-theme-item[data-theme-id="${id}"]`) as {
-        click(): void;
-      } | null;
-      expect(item).not.toBeNull();
-      item!.click();
+      const item = assertDefined(
+        win.document.querySelector(`.antigravity-theme-item[data-theme-id="${id}"]`) as {
+          click(): void;
+        } | null,
+        `theme item ${id}`,
+      );
+      item.click();
     };
 
     clickTheme('prism');
     expect(win.document.documentElement.getAttribute('data-ag-theme-id')).toBe('prism');
-    expect(varsEl!.textContent).toContain('--primary:');
-    expect(baseEl!.disabled).toBe(false);
-    expect(darkEl!.disabled).toBe(true);
+    expect(varsEl.textContent).toContain('--primary:');
+    expect(baseEl.disabled).toBe(false);
+    expect(darkEl.disabled).toBe(true);
 
     clickTheme('stock');
     expect(win.document.documentElement.hasAttribute('data-ag-custom-theme')).toBe(false);
-    expect(varsEl!.textContent).toBe('');
-    expect(varsEl!.disabled).toBe(true);
-    expect(varsEl!.media).toBe('not all');
-    expect(baseEl!.disabled).toBe(true);
-    expect(baseEl!.media).toBe('not all');
-    expect(darkEl!.disabled).toBe(true);
-    expect(darkEl!.media).toBe('not all');
+    expect(varsEl.textContent).toBe('');
+    expect(varsEl.disabled).toBe(true);
+    expect(varsEl.media).toBe('not all');
+    expect(baseEl.disabled).toBe(true);
+    expect(baseEl.media).toBe('not all');
+    expect(darkEl.disabled).toBe(true);
+    expect(darkEl.media).toBe('not all');
 
     clickTheme('orbital');
     expect(win.document.documentElement.getAttribute('data-ag-theme-id')).toBe('orbital');
-    expect(baseEl!.disabled).toBe(false);
-    expect(baseEl!.media).toBe('all');
-    expect(darkEl!.disabled).toBe(true);
+    expect(baseEl.disabled).toBe(false);
+    expect(baseEl.media).toBe('all');
+    expect(darkEl.disabled).toBe(true);
 
     win.document.documentElement.classList.add('dark');
     await flushMicrotasks();
     expect(win.document.documentElement.getAttribute('data-ag-color-scheme')).toBe('dark');
-    expect(darkEl!.disabled).toBe(false);
-    expect(darkEl!.media).toBe('all');
-    expect(darkEl!.textContent!.length).toBeGreaterThan(10_000);
+    expect(darkEl.disabled).toBe(false);
+    expect(darkEl.media).toBe('all');
+    expect(assertDefined(darkEl.textContent, 'darkEl.textContent').length).toBeGreaterThan(10_000);
     expect(darkTextWrites).toBe(1);
 
     win.document.documentElement.classList.remove('dark');
     await flushMicrotasks();
     expect(win.document.documentElement.getAttribute('data-ag-color-scheme')).toBe('light');
-    expect(darkEl!.disabled).toBe(true);
-    expect(darkEl!.media).toBe('not all');
+    expect(darkEl.disabled).toBe(true);
+    expect(darkEl.media).toBe('not all');
 
     win.document.documentElement.classList.add('dark');
     await flushMicrotasks();
-    expect(darkEl!.disabled).toBe(false);
+    expect(darkEl.disabled).toBe(false);
 
     expect(baseTextWrites).toBe(0);
     expect(darkTextWrites).toBe(1);
@@ -191,39 +213,49 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
 
     win.eval(RUNTIME_JS);
 
-    const varsEl = win.document.getElementById('antigravity-theme-vars') as {
-      textContent: string | null;
-      disabled: boolean;
-    } | null;
-    const baseEl = win.document.getElementById('antigravity-theme-base') as {
-      textContent: string | null;
-      disabled: boolean;
-    } | null;
-    const darkEl = win.document.getElementById('antigravity-theme-dark') as {
-      textContent: string | null;
-      disabled: boolean;
-    } | null;
+    const varsEl = assertDefined(
+      win.document.getElementById('antigravity-theme-vars') as {
+        textContent: string | null;
+        disabled: boolean;
+      } | null,
+      'antigravity-theme-vars',
+    );
+    const baseEl = assertDefined(
+      win.document.getElementById('antigravity-theme-base') as {
+        textContent: string | null;
+        disabled: boolean;
+      } | null,
+      'antigravity-theme-base',
+    );
+    const darkEl = assertDefined(
+      win.document.getElementById('antigravity-theme-dark') as {
+        textContent: string | null;
+        disabled: boolean;
+      } | null,
+      'antigravity-theme-dark',
+    );
     expect(varsEl).not.toBeNull();
-    expect(baseEl).not.toBeNull();
-    expect(darkEl).not.toBeNull();
-    expect(baseEl!.textContent).toBe('');
-    expect(darkEl!.textContent).toBe('');
-    expect(baseEl!.disabled).toBe(true);
-    expect(darkEl!.disabled).toBe(true);
+    expect(baseEl.textContent).toBe('');
+    expect(darkEl.textContent).toBe('');
+    expect(baseEl.disabled).toBe(true);
+    expect(darkEl.disabled).toBe(true);
 
-    const orbitalItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="orbital"]') as {
-      click(): void;
-    } | null;
-    orbitalItem!.click();
-    expect(baseEl!.textContent!.length).toBeGreaterThan(50_000);
-    expect(baseEl!.disabled).toBe(false);
-    expect(darkEl!.textContent).toBe('');
-    expect(darkEl!.disabled).toBe(true);
+    const orbitalItem = assertDefined(
+      win.document.querySelector('.antigravity-theme-item[data-theme-id="orbital"]') as {
+        click(): void;
+      } | null,
+      'orbital item',
+    );
+    orbitalItem.click();
+    expect(assertDefined(baseEl.textContent, 'baseEl.textContent').length).toBeGreaterThan(50_000);
+    expect(baseEl.disabled).toBe(false);
+    expect(darkEl.textContent).toBe('');
+    expect(darkEl.disabled).toBe(true);
 
     win.document.documentElement.classList.add('dark');
     await flushMicrotasks();
-    expect(darkEl!.textContent!.length).toBeGreaterThan(10_000);
-    expect(darkEl!.disabled).toBe(false);
+    expect(assertDefined(darkEl.textContent, 'darkEl.textContent').length).toBeGreaterThan(10_000);
+    expect(darkEl.disabled).toBe(false);
   });
 
   it('coalesces streaming DOM mutations to 1 rAF with 0 getBoundingClientRect calls and ignores .xterm (F1)', async () => {
@@ -236,7 +268,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
         '<div id="chat"></div>',
         '<div class="xterm"><div class="xterm-rows"></div></div>',
       ].join('');
-      const tb1 = w.document.getElementById('tb1')!;
+      const tb1 = assertDefined(w.document.getElementById('tb1'), 'tb1');
       mockBox(tb1, { left: 600, top: 0, width: 200, height: 30 });
       Object.defineProperty(w, 'requestAnimationFrame', {
         configurable: true,
@@ -263,7 +295,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
       },
     });
 
-    const chat = win.document.getElementById('chat')!;
+    const chat = assertDefined(win.document.getElementById('chat'), 'chat');
     for (let i = 0; i < 20; i++) {
       const msg = win.document.createElement('div');
       msg.textContent = `token-${i}`;
@@ -279,7 +311,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
 
     rafScheduleCount = 0;
     rectCalls = 0;
-    const xtermRows = win.document.querySelector('.xterm-rows')!;
+    const xtermRows = assertDefined(win.document.querySelector('.xterm-rows'), 'xterm-rows');
     for (let i = 0; i < 20; i++) {
       const span = win.document.createElement('span');
       span.textContent = `row-${i}`;
@@ -296,7 +328,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     const rafQueue: Array<() => void> = [];
     const win = createWindow((w) => {
       w.document.body.innerHTML = '<div id="tb1" data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
-      const tb1 = w.document.getElementById('tb1')!;
+      const tb1 = assertDefined(w.document.getElementById('tb1'), 'tb1');
       mockBox(tb1, { left: 0, top: 0, width: 500, height: 30 });
       Object.defineProperty(w, 'requestAnimationFrame', {
         configurable: true,
@@ -309,7 +341,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     });
 
     win.eval(RUNTIME_JS);
-    const tb1 = win.document.getElementById('tb1')!;
+    const tb1 = assertDefined(win.document.getElementById('tb1'), 'tb1');
     expect(tb1.querySelector('#antigravity-theme-selector')).not.toBeNull();
 
     const tb2 = win.document.createElement('div');
@@ -322,9 +354,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     win.document.body.appendChild(tb2);
 
     await flushMicrotasks();
-    while (rafQueue.length > 0) {
-      rafQueue.shift()!();
-    }
+    drainRafQueue(rafQueue);
 
     expect(tb1.querySelector('#antigravity-theme-selector')).toBeNull();
     expect(tb2.querySelector('#antigravity-theme-selector')).not.toBeNull();
@@ -345,14 +375,14 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
         '<div id="settings-wrap" style="background-color: rgba(0, 0, 0, 0.5)"><div id="settings-dialog" role="dialog" aria-label="Settings">Settings</div></div>',
         '<div id="chat"></div>',
       ].join('');
-      mockBox(w.document.getElementById('tb1')!, { left: 600, top: 0, width: 200, height: 30 });
-      mockBox(w.document.getElementById('settings-wrap')!, {
+      mockBox(assertDefined(w.document.getElementById('tb1'), 'tb1'), { left: 600, top: 0, width: 200, height: 30 });
+      mockBox(assertDefined(w.document.getElementById('settings-wrap'), 'settings-wrap'), {
         left: 0,
         top: 0,
         width: 1200,
         height: 800,
       });
-      mockBox(w.document.getElementById('settings-dialog')!, {
+      mockBox(assertDefined(w.document.getElementById('settings-dialog'), 'settings-dialog'), {
         left: 100,
         top: 100,
         width: 800,
@@ -383,11 +413,9 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
 
     const node = win.document.createElement('div');
     node.textContent = 'stream';
-    win.document.getElementById('chat')!.appendChild(node);
+    assertDefined(win.document.getElementById('chat'), 'chat').appendChild(node);
     await flushMicrotasks();
-    while (rafQueue.length > 0) {
-      rafQueue.shift()!();
-    }
+    drainRafQueue(rafQueue);
 
     expect(queriedSelectors.some((s) => s.includes('div:has(> [role="dialog"][aria-label="Settings"])'))).toBe(false);
   });
@@ -405,7 +433,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
         '<div id="tb1" data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>',
         '<div id="chat"></div>',
       ].join('');
-      mockBox(w.document.getElementById('tb1')!, { left: 600, top: 0, width: 200, height: 30 });
+      mockBox(assertDefined(w.document.getElementById('tb1'), 'tb1'), { left: 600, top: 0, width: 200, height: 30 });
       Object.defineProperty(w, 'requestAnimationFrame', {
         configurable: true,
         writable: true,
@@ -417,7 +445,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     });
 
     win.eval(RUNTIME_JS);
-    while (rafQueue.length > 0) rafQueue.shift()!();
+    drainRafQueue(rafQueue);
 
     const queriedSelectors: string[] = [];
     const origQsa = win.document.querySelectorAll.bind(win.document);
@@ -430,14 +458,14 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     });
 
     // 1) Pure streaming chunk appends in chat -> 0 modal or maximize queries.
-    const chat = win.document.getElementById('chat')!;
+    const chat = assertDefined(win.document.getElementById('chat'), 'chat');
     for (let i = 0; i < 10; i++) {
       const chunk = win.document.createElement('div');
       chunk.textContent = `stream-${i}`;
       chat.appendChild(chunk);
     }
     await flushMicrotasks();
-    while (rafQueue.length > 0) rafQueue.shift()!();
+    drainRafQueue(rafQueue);
 
     expect(queriedSelectors.some((s) => s.includes('settings-modal-backdrop'))).toBe(false);
     expect(queriedSelectors.some((s) => s.includes('toggle-maximize-pane'))).toBe(false);
@@ -449,7 +477,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     maxBtn.setAttribute('aria-label', 'Maximize Pane');
     win.document.body.appendChild(maxBtn);
     await flushMicrotasks();
-    while (rafQueue.length > 0) rafQueue.shift()!();
+    drainRafQueue(rafQueue);
 
     const maximizeQueries = queriedSelectors.filter((s) => s.includes('toggle-maximize-pane'));
     expect(maximizeQueries.length).toBe(1);
@@ -463,7 +491,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     mockBox(modal, { left: 0, top: 0, width: 1200, height: 800 });
     win.document.body.appendChild(modal);
     await flushMicrotasks();
-    while (rafQueue.length > 0) rafQueue.shift()!();
+    drainRafQueue(rafQueue);
 
     expect(queriedSelectors.some((s) => s.includes('settings-modal-backdrop'))).toBe(true);
     expect(queriedSelectors.some((s) => s.includes('toggle-maximize-pane'))).toBe(false);
@@ -503,17 +531,18 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     const removeAttrSpy = vi.spyOn(root, 'removeAttribute');
     const setPropSpy = vi.spyOn(root.style, 'setProperty');
 
-    capturedTick!();
-    capturedTick!();
-    capturedTick!();
+    const runTick = assertDefined(capturedTick as (() => void) | null, 'capturedTick');
+    runTick();
+    runTick();
+    runTick();
     expect(setAttrSpy).not.toHaveBeenCalled();
     expect(removeAttrSpy).not.toHaveBeenCalled();
     expect(setPropSpy).not.toHaveBeenCalled();
 
     const qsaSpy = vi.spyOn(win.document, 'querySelectorAll');
     hiddenFlag = true;
-    capturedTick!();
-    capturedTick!();
+    runTick();
+    runTick();
     expect(qsaSpy).not.toHaveBeenCalled();
 
     hiddenFlag = false;
@@ -535,9 +564,8 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     win1.eval(RUNTIME_JS);
     await new Promise((r) => setTimeout(r, 20));
     expect(fetchFail).toHaveBeenCalledTimes(1);
-    const cachedRaw = win1.localStorage.getItem('ag_custom_theme_update_cache_v1');
-    expect(cachedRaw).toBeTruthy();
-    const cached = JSON.parse(cachedRaw!) as {
+    const cachedRaw = assertDefined(win1.localStorage.getItem('ag_custom_theme_update_cache_v1'), 'update cache');
+    const cached = JSON.parse(cachedRaw) as {
       failed?: boolean;
       hasUpdate?: boolean;
       localVersion?: string;
@@ -598,11 +626,13 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(rootStyle.getPropertyValue('--foreground')).toBe('#abcdef');
     expect(rootStyle.getPropertyValue('--background')).toBe('#112233');
 
-    const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
-      click(): void;
-    } | null;
-    expect(stockItem).not.toBeNull();
-    stockItem!.click();
+    const stockItem = assertDefined(
+      win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
+        click(): void;
+      } | null,
+      'stock item',
+    );
+    stockItem.click();
 
     expect(rootStyle.getPropertyValue('--background')).toBe('transparent');
   });
@@ -626,11 +656,13 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     );
     expect(baseEl?.textContent).toContain('html:has(> body[data-has-browser-hole="true"])');
 
-    const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
-      click(): void;
-    } | null;
-    expect(stockItem).not.toBeNull();
-    stockItem!.click();
+    const stockItem = assertDefined(
+      win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
+        click(): void;
+      } | null,
+      'stock item',
+    );
+    stockItem.click();
 
     expect(varsEl?.textContent).toBe('');
   });
@@ -702,17 +734,23 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     win.eval(RUNTIME_JS);
     expect(setOverlayCalls.length).toBe(0);
 
-    const prismItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="prism"]') as {
-      click(): void;
-    } | null;
-    prismItem!.click();
+    const prismItem = assertDefined(
+      win.document.querySelector('.antigravity-theme-item[data-theme-id="prism"]') as {
+        click(): void;
+      } | null,
+      'prism item',
+    );
+    prismItem.click();
     const afterCustomCount = setOverlayCalls.length;
     expect(afterCustomCount).toBeGreaterThanOrEqual(1);
 
-    const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
-      click(): void;
-    } | null;
-    stockItem!.click();
+    const stockItem = assertDefined(
+      win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
+        click(): void;
+      } | null,
+      'stock item',
+    );
+    stockItem.click();
     expect(setOverlayCalls.length).toBeGreaterThan(afterCustomCount);
   });
 
@@ -737,7 +775,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
         '<div id="tb1" data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>',
         '<div id="host"></div>',
       ].join('');
-      mockBox(w.document.getElementById('tb1')!, { left: 600, top: 0, width: 200, height: 30 });
+      mockBox(assertDefined(w.document.getElementById('tb1'), 'tb1'), { left: 600, top: 0, width: 200, height: 30 });
       Object.defineProperty(w, 'requestAnimationFrame', {
         configurable: true,
         writable: true,
@@ -763,33 +801,44 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     modalWrap.id = 'settings-wrap';
     modalWrap.setAttribute('style', 'background-color: rgba(0, 0, 0, 0.5)');
     modalWrap.innerHTML = '<div id="settings-dialog" role="dialog" aria-label="Settings">Settings</div>';
-    win.document.getElementById('host')!.appendChild(modalWrap);
+    assertDefined(win.document.getElementById('host'), 'host').appendChild(modalWrap);
     mockBox(modalWrap, { left: 0, top: 0, width: 1200, height: 800 });
-    mockBox(win.document.getElementById('settings-dialog')!, { left: 100, top: 100, width: 800, height: 600 });
+    mockBox(assertDefined(win.document.getElementById('settings-dialog'), 'settings-dialog'), {
+      left: 100,
+      top: 100,
+      width: 800,
+      height: 600,
+    });
 
     await flushMicrotasks();
-    while (rafQueue.length > 0) rafQueue.shift()!();
+    drainRafQueue(rafQueue);
 
     expect(setOverlayCalls.length).toBe(0);
     expect(setThemeColorCalls.length).toBe(0);
 
     // Switch to custom theme, then back to Stock while the Settings modal is visible
-    const prismItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="prism"]') as {
-      click(): void;
-    } | null;
-    prismItem!.click();
+    const prismItem = assertDefined(
+      win.document.querySelector('.antigravity-theme-item[data-theme-id="prism"]') as {
+        click(): void;
+      } | null,
+      'prism item',
+    );
+    prismItem.click();
     await flushMicrotasks();
-    while (rafQueue.length > 0) rafQueue.shift()!();
+    drainRafQueue(rafQueue);
     const overlayBeforeStock = setOverlayCalls.length;
     const themeColorBeforeStock = setThemeColorCalls.length;
     expect(overlayBeforeStock).toBeGreaterThanOrEqual(1);
 
-    const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
-      click(): void;
-    } | null;
-    stockItem!.click();
+    const stockItem = assertDefined(
+      win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
+        click(): void;
+      } | null,
+      'stock item',
+    );
+    stockItem.click();
     await flushMicrotasks();
-    while (rafQueue.length > 0) rafQueue.shift()!();
+    drainRafQueue(rafQueue);
 
     // Restores native chrome once (not twice) even with a visible modal in the DOM
     expect(setOverlayCalls.length - overlayBeforeStock).toBe(1);
@@ -799,7 +848,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     const themeColorAfterStock = setThemeColorCalls.length;
     win.document.documentElement.classList.add('dark');
     await flushMicrotasks();
-    while (rafQueue.length > 0) rafQueue.shift()!();
+    drainRafQueue(rafQueue);
     expect(setOverlayCalls.length).toBe(overlayAfterStock);
     expect(setThemeColorCalls.length).toBe(themeColorAfterStock);
   });
@@ -820,10 +869,13 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
       });
       win.eval(RUNTIME_JS);
       setOverlayCalls.length = 0;
-      const stockItem = win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
-        click(): void;
-      } | null;
-      stockItem!.click();
+      const stockItem = assertDefined(
+        win.document.querySelector('.antigravity-theme-item[data-theme-id="stock"]') as {
+          click(): void;
+        } | null,
+        'stock item',
+      );
+      stockItem.click();
       return setOverlayCalls[0]?.color || '';
     };
 

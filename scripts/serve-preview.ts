@@ -91,12 +91,11 @@ export function createPreviewServer(rootDir = ROOT_DIR): import('node:http').Ser
     }
 
     const rootPrefix = segments[0];
-    if (!rootPrefix || !allowedRoots.has(rootPrefix)) {
+    const allowedRoot = rootPrefix ? allowedRoots.get(rootPrefix) : undefined;
+    if (!allowedRoot) {
       sendText(res, 403, 'Forbidden');
       return;
     }
-
-    const allowedRoot = allowedRoots.get(rootPrefix)!;
     const subSegments = segments.slice(1);
     let candidate = resolve(allowedRoot, ...subSegments);
 
