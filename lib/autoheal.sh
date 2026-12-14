@@ -235,6 +235,12 @@ print_autoheal_report() {
     else
         printf '%-15s: %s (not found)\n' "Auto-Heal Log" "$alog"
     fi
+    local last_ah="" astate_val=""
+    [ -f "$alog" ] && last_ah="$(tail -n 1 "$alog" 2>/dev/null || true)"
+    [ -f "${AUTOHEAL_STATE:-}" ] && astate_val="$(cat "${AUTOHEAL_STATE:-}" 2>/dev/null || true)"
+    if [[ "$last_ah" == *" PERMISSION_DENIED "* ]] || [[ "$astate_val" == PERMISSION_DENIED* ]]; then
+        printf '%-15s: %s\n' "TCC Action" "$(msg label_tcc_app_management_hint)"
+    fi
     echo "------------------------"
 }
 

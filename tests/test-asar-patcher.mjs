@@ -1045,6 +1045,9 @@ try {
         r = runPatcher(['doctor', safeAsar, '--json']);
         assert.equal(r.status, 0, r.stderr);
         assert.equal(JSON.parse(r.stdout).fuses.plistHeaderMatch, false);
+        const safePatchedTxt = runPatcher(['doctor', safeAsar]);
+        assert.equal(safePatchedTxt.status, 0, safePatchedTxt.stderr);
+        assert.match(safePatchedTxt.stdout, /Plist Hash\s+:\s+Mismatch \(expected when patched\)/);
 
         // RunAsNode (fuse 0) reporting in doctor --json and text output
         const buildFuseApp = (name, runAsNodeByte) => {
@@ -3143,6 +3146,8 @@ try {
                 expected.push(`PERMISSION_DENIED host=${sb.host}`);
                 assertAutoHealResults(sb.log, expected);
                 assert.equal(fs.readFileSync(sb.state, 'utf8'), `PERMISSION_DENIED host=${sb.host}\n`);
+                const docPerm = sb.run('--doctor');
+                assert.match(docPerm.stdout, /TCC Action\s+:.*App Management/);
             } else {
                 console.log('[SKIP] running as root: a read-only Resources dir cannot deny writes');
             }

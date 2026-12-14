@@ -978,7 +978,14 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
                         : fuses.asarIntegrityValidationEnabled === false
                           ? 'Disabled (safe)'
                           : 'Unavailable';
-                const plistLabel = fuses.plistHeaderMatch === true ? 'Match' : fuses.plistHeaderMatch === false ? 'Mismatch' : 'N/A';
+                const plistLabel =
+                    fuses.plistHeaderMatch === true
+                        ? 'Match'
+                        : fuses.plistHeaderMatch === false
+                          ? String(report.status || '').startsWith('PATCHED_')
+                              ? 'Mismatch (expected when patched)'
+                              : 'Mismatch'
+                          : 'N/A';
                 io.log('--- Antigravity Theme Doctor ---');
                 io.log(`Theme Version  : ${report.manifestVersion} (${report.repo})`);
                 io.log(`Platform       : ${report.platform}/${report.arch} (Node ${report.nodeVersion})`);
