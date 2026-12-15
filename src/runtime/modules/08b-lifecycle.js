@@ -1,30 +1,17 @@
 import {
-    ARIA_PRIMITIVES,
     computeHealthMode,
     engineController,
     HOST_SELECTORS,
     isL2Enabled,
     listen,
     listenerSignal,
-    matchedIds,
     MODAL_SELECTOR,
-    normalizeAppearancePrefs,
-    REGISTRY_VERSION,
+    matchedIds,
     rt,
     runDisposeHooks,
     TOGGLE_MAXIMIZE_SELECTOR
 } from './01-bootstrap-selectors.js';
-import {
-    activeThemeId,
-    getActiveThemeId,
-    getTheme,
-    isEffectiveDark,
-    loadAppearancePrefs,
-    normalizeThemeId,
-    reconcileAllPrefs,
-    saveAppearancePrefs,
-    THEMES
-} from './03a-theme-prefs.js';
+import { activeThemeId, getActiveThemeId, getTheme, isEffectiveDark, loadAppearancePrefs, reconcileAllPrefs } from './03a-theme-prefs.js';
 import { installXtermBackgroundBridge } from './03b-color-and-xterm.js';
 import {
     applyTheme,
@@ -34,124 +21,25 @@ import {
     removeAttrIfPresent,
     syncThemeStyleSheets
 } from './04-theme-styles-and-titlebar.js';
+import { restoreModalChrome } from './05a-modal-chrome-core.js';
 import {
     installAuxPaneListeners,
     installModalDismissListeners,
-    restoreModalChrome,
     syncAuxPaneState,
     syncModalChrome,
     syncThemeState
-} from './05-modal-chrome.js';
-import { ensureSelectorMounted, updateSelectorUI } from './06-switcher-ui.js';
+} from './05b-modal-chrome-sync.js';
+import { ensureSelectorMounted } from './06-switcher-ui.js';
 import { scheduleFrame } from './07-switcher-mount.js';
-
-function isInsideXterm(node) {
-    const el = node && (node.nodeType === 1 ? node : node.parentElement);
-    return Boolean(el?.closest?.(ARIA_PRIMITIVES.xterm));
-}
-
-const cloneHealth = (h) => (h ? { ...h, staticMissing: h.staticMissing.slice(), ondemandMissing: h.ondemandMissing.slice() } : null);
-
-function probeHealth() {
-    let entries = HOST_SELECTORS;
-    try {
-        const c = window.__AGT_TEST_HOST_SELECTORS__;
-        if (Array.isArray(c) && c.length) entries = c;
-    } catch (_e) {}
-    let st = 0;
-    let sm = 0;
-    const staticMissing = [];
-    const ondemandMissing = [];
-    matchedIds.clear();
-    for (const e of entries) {
-        if (!e?.id || !e.selector) continue;
-        const isS = e.kind === 'static';
-        if (isS) st++;
-        let hit = false;
-        try {
-            hit = Boolean(document.querySelector(e.selector));
-        } catch (_e) {}
-        if (hit) {
-            matchedIds.add(e.id);
-            if (isS) sm++;
-        } else (isS ? staticMissing : ondemandMissing).push(e.id);
-    }
-    const mode = computeHealthMode(sm, st);
-    rt.engineMode = mode;
-    const snap = {
-        schema: 1,
-        themeVersion: String(rt.themePackVersion || '').replace(/^v/i, ''),
-        registryVersion: REGISTRY_VERSION,
-        total: entries.length,
-        staticTotal: st,
-        staticMatched: sm,
-        staticRatio: st > 0 ? Math.round((sm / st) * 100) / 100 : 0,
-        staticMissing,
-        ondemandMissing,
-        mode,
-        measuredAt: new Date().toISOString()
-    };
-    rt.healthSnap = snap;
-    try {
-        if (window.__antigravityThemeEngine) window.__antigravityThemeEngine.health = cloneHealth(snap);
-    } catch (_e) {}
-    if (mode === 'fallback' && !rt.fallbackLogged) {
-        rt.fallbackLogged = true;
-        try {
-            console.warn('event=engine.fallback reason=selector-ratio');
-        } catch (_e) {}
-    }
-    return snap;
-}
-
-function setTheme(id) {
-    if (rt.disposed || typeof id !== 'string') return false;
-    const norm = normalizeThemeId(id.trim());
-    if (!THEMES.some((t) => t.id === norm)) return false;
-    applyTheme(norm, true);
-    return true;
-}
-
-function getAppearance() {
-    return {
-        followSystemColorScheme: Boolean(rt.followSystemColorScheme),
-        glassIntensity: rt.glassIntensity || 'default'
-    };
-}
-
-function setAppearance(patch) {
-    if (rt.disposed || !patch || typeof patch !== 'object') return false;
-    const next = normalizeAppearancePrefs(patch, getAppearance());
-    if (!next) return false;
-    saveAppearancePrefs(next, true);
-    const activeId = activeThemeId();
-    if (activeId !== 'stock') {
-        ensureThemeAttributes(activeId);
-        syncThemeState();
-    }
-    updateSelectorUI(activeId);
-    return true;
-}
-
-function nodeMatchesOrContains(node, selector) {
-    if (node?.nodeType !== 1) return false;
-    try {
-        if (node.matches?.(selector)) return true;
-        return Boolean(node.querySelector?.(selector));
-    } catch (_e) {
-        return false;
-    }
-}
-
-function mutationTouchesSelector(record, selector) {
-    for (const n of record.addedNodes) {
-        if (nodeMatchesOrContains(n, selector)) return true;
-    }
-    for (const n of record.removedNodes) {
-        if (nodeMatchesOrContains(n, selector)) return true;
-    }
-    return false;
-}
+import {
+    cloneHealth,
+    getAppearance,
+    isInsideXterm,
+    mutationTouchesSelector,
+    probeHealth,
+    setAppearance,
+    setTheme
+} from './08a-health-probe.js';
 
 export function startEngineLifecycle() {
     let hDone = false;

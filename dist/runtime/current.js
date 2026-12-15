@@ -44,6 +44,7 @@ lastEffectiveDark: null,
 lastActiveId: null,
 modalChromeActive: false,
 activeModalOverlay: null,
+modalCloseIntentUntil: 0,
 auxPaneResizingUntil: 0,
 lastToolbarNodes: [],
 followSystemColorScheme: false,
@@ -925,17 +926,13 @@ delete wcv.__antigravityOriginalSetThemeColor;
 });
 const MODAL_PULSE_MS = 120;
 const MODAL_PULSE_STEP = 16;
-const MODAL_CLOSE_GRACE_MS = 450;
 let modalChromeThemeId = null;
 let modalChromeDark = null;
 let modalChromePulseTimer = null;
 let modalChromePulseEnd = 0;
 let modalChromePulseSession = false;
-let modalChromeCloseIntentUntil = 0;
 let modalChromeCloseIntentTimer = null;
 let modalChromeDismissedNode = null;
-let modalDismissListenersInstalled = false;
-let auxPaneListenersInstalled = false;
 function isVisibleNode(el) {
 if (!el?.isConnected) return false;
 try {
@@ -985,24 +982,15 @@ return rect.width >= innerWidth * 0.9 && rect.height >= innerHeight * 0.9;
 return false;
 }
 }
-function applyModalChrome(force, modalState) {
-const activeId = activeThemeId();
-const snapshot = modalState || collectVisibleModals();
-const mediaModal = snapshot.media;
-const mermaidViewport = snapshot.mermaid;
-const settingsBackdrop = snapshot.settingsBackdrop;
-const settingsDialog = snapshot.settingsDialog;
-if (!mediaModal && !mermaidViewport && !settingsBackdrop && !settingsDialog) return;
-const darkNow = isEffectiveDark();
-if (rt.modalChromeActive && modalChromeThemeId === activeId && modalChromeDark === darkNow && !force) return;
-const baseColors = titleBarBaseColors();
-let rawColor = null;
-if (mediaModal) {
-rawColor = getComputedStyle(mediaModal).backgroundColor;
-} else if (mermaidViewport) {
+function resolveModalBackdropRawColor(snapshot, baseColors) {
+if (snapshot.media) {
+return getComputedStyle(snapshot.media).backgroundColor;
+}
+if (snapshot.mermaid) {
 const backdrop = document.querySelector(MERMAID_BACKDROP_SELECTOR);
-if (backdrop) rawColor = getComputedStyle(backdrop).backgroundColor;
-} else {
+return backdrop ? getComputedStyle(backdrop).backgroundColor : null;
+}
+const { settingsBackdrop, settingsDialog } = snapshot;
 let settingsWrap = null;
 if (!settingsBackdrop && settingsDialog) {
 settingsWrap = visibleModal(SETTINGS_WRAP_SELECTOR);
@@ -1027,22 +1015,19 @@ const rect = settingsDialog ? settingsDialog.getBoundingClientRect() : null;
 const dialogFullscreen = !!rect && rect.width >= innerWidth * 0.9 && rect.height >= innerHeight * 0.9;
 layer = dialogFullscreen ? settingsDialog : null;
 }
-rawColor = layer ? getComputedStyle(layer).backgroundColor : null;
+if (layer) return getComputedStyle(layer).backgroundColor;
+if (!baseColors) return null;
+return null;
 }
-let color = compositeOverBase(rawColor, baseColors.color);
-if (!color && (mediaModal || mermaidViewport)) {
-const varColor = readCssVarHex('--media-modal-bg', isDarkMode() ? '#18181B' : '#E4E4E7');
-color = compositeOverBase(varColor, baseColors.color);
-}
-if (!color) {
-let base = parseCssColor(baseColors.color);
+function compositeBodyPortalFallback(baseColor) {
+let base = parseCssColor(baseColor);
 if (!base && document.body) {
 base = parseCssColor(getComputedStyle(document.body).backgroundColor);
 }
 if (!base || base[3] < 0.05) {
 base = parseCssColor(getComputedStyle(document.documentElement).backgroundColor);
 }
-if (!base) return;
+if (!base) return null;
 let r = base[0];
 let g = base[1];
 let b = base[2];
@@ -1065,7 +1050,24 @@ r = c[0] * a + r * (1 - a);
 g = c[1] * a + g * (1 - a);
 b = c[2] * a + b * (1 - a);
 }
-color = toHex(r, g, b);
+return toHex(r, g, b);
+}
+function applyModalChrome(force, modalState) {
+const activeId = activeThemeId();
+const snapshot = modalState || collectVisibleModals();
+if (!snapshot.media && !snapshot.mermaid && !snapshot.settingsBackdrop && !snapshot.settingsDialog) return;
+const darkNow = isEffectiveDark();
+if (rt.modalChromeActive && modalChromeThemeId === activeId && modalChromeDark === darkNow && !force) return;
+const baseColors = titleBarBaseColors();
+const rawColor = resolveModalBackdropRawColor(snapshot, baseColors);
+let color = compositeOverBase(rawColor, baseColors.color);
+if (!color && (snapshot.media || snapshot.mermaid)) {
+const varColor = readCssVarHex('--media-modal-bg', isDarkMode() ? '#18181B' : '#E4E4E7');
+color = compositeOverBase(varColor, baseColors.color);
+}
+if (!color) {
+color = compositeBodyPortalFallback(baseColors.color);
+if (!color) return;
 }
 rt.modalChromeActive = true;
 modalChromeThemeId = activeId;
@@ -1103,7 +1105,7 @@ modalChromePulseEnd = performance.now() + MODAL_PULSE_MS;
 const tick = () => {
 modalChromePulseTimer = null;
 if (!rt.modalChromeActive) return;
-if (performance.now() < modalChromeCloseIntentUntil) return;
+if (performance.now() < rt.modalCloseIntentUntil) return;
 if (performance.now() > modalChromePulseEnd) return;
 const still = collectVisibleModals();
 if (!still.any) {
@@ -1119,12 +1121,28 @@ modalChromePulseTimer = setTimeout(tick, MODAL_PULSE_STEP);
 modalChromePulseTimer = setTimeout(tick, MODAL_PULSE_STEP);
 }
 function clearModalCloseIntent() {
-modalChromeCloseIntentUntil = 0;
+rt.modalCloseIntentUntil = 0;
 modalChromeDismissedNode = null;
 if (modalChromeCloseIntentTimer !== null) {
 clearTimeout(modalChromeCloseIntentTimer);
 modalChromeCloseIntentTimer = null;
 }
+}
+function scheduleModalCloseIntent(dismissedNode, graceMs, onGraceEnd) {
+modalChromeDismissedNode = dismissedNode;
+rt.modalCloseIntentUntil = performance.now() + graceMs;
+stopModalChromePulse();
+restoreModalChrome();
+if (modalChromeCloseIntentTimer !== null) clearTimeout(modalChromeCloseIntentTimer);
+modalChromeCloseIntentTimer = setTimeout(() => {
+modalChromeCloseIntentTimer = null;
+rt.modalCloseIntentUntil = 0;
+modalChromeDismissedNode = null;
+if (collectVisibleModals().any && typeof onGraceEnd === 'function') onGraceEnd();
+}, graceMs);
+}
+function isModalDismissedNode(node) {
+return node === modalChromeDismissedNode;
 }
 function resetModalChromeState() {
 clearModalCloseIntent();
@@ -1134,20 +1152,17 @@ modalChromeThemeId = null;
 modalChromeDark = null;
 rt.activeModalOverlay = null;
 }
+onDispose(() => {
+stopModalChromePulse();
+clearModalCloseIntent();
+});
+const MODAL_CLOSE_GRACE_MS = 450;
+let modalDismissListenersInstalled = false;
+let auxPaneListenersInstalled = false;
 function beginModalDismiss() {
 if (!rt.modalChromeActive) return;
 const snapshot = collectVisibleModals();
-modalChromeDismissedNode = snapshot.any;
-modalChromeCloseIntentUntil = performance.now() + MODAL_CLOSE_GRACE_MS;
-stopModalChromePulse();
-restoreModalChrome();
-if (modalChromeCloseIntentTimer !== null) clearTimeout(modalChromeCloseIntentTimer);
-modalChromeCloseIntentTimer = setTimeout(() => {
-modalChromeCloseIntentTimer = null;
-modalChromeCloseIntentUntil = 0;
-modalChromeDismissedNode = null;
-if (collectVisibleModals().any) syncModalChrome();
-}, MODAL_CLOSE_GRACE_MS);
+scheduleModalCloseIntent(snapshot.any, MODAL_CLOSE_GRACE_MS, syncModalChrome);
 }
 function isModalDismissTarget(target) {
 if (target?.nodeType !== 1) return false;
@@ -1216,14 +1231,14 @@ if (rt.modalChromeActive) restoreModalChrome();
 return;
 }
 const modals = collectVisibleModals();
-if (performance.now() < modalChromeCloseIntentUntil) {
+if (performance.now() < rt.modalCloseIntentUntil) {
 if (!modals.any) {
 clearModalCloseIntent();
 stopModalChromePulse();
 restoreModalChrome();
 return;
 }
-if (modals.any === modalChromeDismissedNode) return;
+if (isModalDismissedNode(modals.any)) return;
 clearModalCloseIntent();
 }
 if (modals.any) {
@@ -1272,10 +1287,6 @@ if (maximized) setAttrIfChanged(root, 'data-aux-pane-maximized', 'true');
 else removeAttrIfPresent(root, 'data-aux-pane-maximized');
 } catch (_e) {}
 }
-onDispose(() => {
-stopModalChromePulse();
-clearModalCloseIntent();
-});
 function themePreviewSwatches(t, isDark) {
 if (!t || t.id === 'stock') {
 return isDark ? { base: '#18181b', accent: '#6b7280' } : { base: '#f4f4f5', accent: '#6b7280' };
@@ -1782,7 +1793,9 @@ function isInsideXterm(node) {
 const el = node && (node.nodeType === 1 ? node : node.parentElement);
 return Boolean(el?.closest?.(ARIA_PRIMITIVES.xterm));
 }
-const cloneHealth = (h) => (h ? { ...h, staticMissing: h.staticMissing.slice(), ondemandMissing: h.ondemandMissing.slice() } : null);
+function cloneHealth(h) {
+return h ? { ...h, staticMissing: h.staticMissing.slice(), ondemandMissing: h.ondemandMissing.slice() } : null;
+}
 function probeHealth() {
 let entries = HOST_SELECTORS;
 try {
