@@ -31,6 +31,7 @@ export const rt = {
     lastActiveId: null,
     modalChromeActive: false,
     activeModalOverlay: null,
+    modalCloseIntentUntil: 0,
     auxPaneResizingUntil: 0,
     lastToolbarNodes: [],
     followSystemColorScheme: false,

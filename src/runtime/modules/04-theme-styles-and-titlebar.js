@@ -15,7 +15,8 @@ import {
     themeVarsCssFor
 } from './03a-theme-prefs.js';
 import { parseCssColor, readCssVarHex, toHex } from './03b-color-and-xterm.js';
-import { resetModalChromeState, syncAuxPaneState, syncModalChrome } from './05-modal-chrome.js';
+import { resetModalChromeState } from './05a-modal-chrome-core.js';
+import { syncAuxPaneState, syncModalChrome } from './05b-modal-chrome-sync.js';
 import { updateSelectorUI } from './06-switcher-ui.js';
 
 let lastSyncedSurfaceColor = null;

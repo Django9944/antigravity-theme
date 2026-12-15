@@ -1054,7 +1054,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       }
     }
 
-    const bundleTs = readFileSync(resolve(ROOT_DIR, 'src/adapters/runtime-bundle.ts'), 'utf8');
+    const bundleTs = readFileSync(resolve(ROOT_DIR, 'src/adapters/runtime-theme-data.ts'), 'utf8');
     expect(bundleTs).toContain("const popoverGlassBg = `rgba(\x24{popoverRgb.join(', ')}, 1)`;");
     expect(bundleTs).toContain("const modalGlassBg = `rgba(\x24{popoverRgb.join(', ')}, 1)`;");
 
