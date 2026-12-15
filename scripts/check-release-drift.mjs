@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // @ts-check
-'use strict';
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -169,7 +168,7 @@ export async function evaluateDriftGate({
 
     try {
         if (!channel || !parseSemver(channel.version)) {
-            throw new UpstreamError(`Invalid upstream host version: ${JSON.stringify(channel && channel.version)}`);
+            throw new UpstreamError(`Invalid upstream host version: ${JSON.stringify(channel?.version)}`);
         }
         if (compareSemver(channel.version, verifiedHostVersion) > 0) {
             return {

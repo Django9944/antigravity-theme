@@ -9,6 +9,8 @@ import { describe, expect, it } from 'vitest';
 import { assembleRuntimeEngineTemplate, RUNTIME_ENGINE_MODULES } from '../src/adapters/runtime-bundle.js';
 import { RELEASE_SIGNING_KEYS } from '../src/release-signing-keys.js';
 import { THEME_FAMILIES, VARIANTS } from '../src/variants.js';
+import { assertDefined } from './helpers/assert.js';
+import { parseCssVariableBlocks } from './helpers/css-blocks.js';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_DIR = resolve(ROOT_DIR, 'dist');
@@ -289,23 +291,23 @@ function assertDtcgTokens(node: unknown, path = 'root'): number {
   }
   const obj = node as Record<string, unknown>;
   if ('$value' in obj) {
-    const tokenType = obj['$type'];
+    const tokenType = obj.$type;
     expect(['color', 'dimension', 'number', 'shadow'], `${path}.$type`).toContain(tokenType);
     if (tokenType === 'color') {
-      expect(String(obj['$value'])).toMatch(/^#[0-9a-f]{6}([0-9a-f]{2})?$/);
+      expect(String(obj.$value)).toMatch(/^#[0-9a-f]{6}([0-9a-f]{2})?$/);
     } else if (tokenType === 'dimension') {
-      expect(String(obj['$value'])).toMatch(/^\d+(px|rem|em)$/);
+      expect(String(obj.$value)).toMatch(/^\d+(px|rem|em)$/);
     } else if (tokenType === 'number') {
-      expect(typeof obj['$value']).toBe('number');
-      expect(Number.isFinite(obj['$value'])).toBe(true);
+      expect(typeof obj.$value).toBe('number');
+      expect(Number.isFinite(obj.$value)).toBe(true);
     } else if (tokenType === 'shadow') {
-      const sh = obj['$value'] as Record<string, unknown>;
+      const sh = obj.$value as Record<string, unknown>;
       expect(typeof sh).toBe('object');
-      expect(String(sh['color'])).toMatch(/^#[0-9a-f]{6}([0-9a-f]{2})?$/);
-      expect(String(sh['offsetX'])).toMatch(/^-?\d+px$/);
-      expect(String(sh['offsetY'])).toMatch(/^-?\d+px$/);
-      expect(String(sh['blur'])).toMatch(/^\d+px$/);
-      expect(String(sh['spread'])).toMatch(/^-?\d+px$/);
+      expect(String(sh.color)).toMatch(/^#[0-9a-f]{6}([0-9a-f]{2})?$/);
+      expect(String(sh.offsetX)).toMatch(/^-?\d+px$/);
+      expect(String(sh.offsetY)).toMatch(/^-?\d+px$/);
+      expect(String(sh.blur)).toMatch(/^\d+px$/);
+      expect(String(sh.spread)).toMatch(/^-?\d+px$/);
     }
     return 1;
   }
@@ -316,49 +318,6 @@ function assertDtcgTokens(node: unknown, path = 'root'): number {
     count += assertDtcgTokens(obj[key], `${path}.${key}`);
   }
   return count;
-}
-
-// biome-ignore lint/suspicious/noExportsInTest: shared CSS variable block parser imported by contrast.test.ts
-export function parseCssVariableBlocks(
-  css: string,
-  variantId: string,
-): {
-  baseVars: Map<string, string>;
-  reducedVars: Map<string, string>;
-} {
-  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  const escapedId = variantId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-  const reducedHeaderRe = /@media\s*\(\s*prefers-reduced-transparency\s*:\s*reduce\s*\)\s*\{/;
-  const reducedIdx = stripped.search(reducedHeaderRe);
-  expect(reducedIdx, 'Missing @media (prefers-reduced-transparency: reduce)').toBeGreaterThan(-1);
-
-  const baseSection = stripped.slice(0, reducedIdx);
-  const reducedSection = stripped.slice(reducedIdx);
-
-  const baseBlockMatch = new RegExp(`\\[data-antigravity-theme="${escapedId}"\\]\\s*\\{([^}]*)\\}`).exec(baseSection);
-  expect(baseBlockMatch, `Missing base selector block for ${variantId}`).not.toBeNull();
-
-  const reducedBlockMatch = new RegExp(`\\[data-antigravity-theme="${escapedId}"\\]\\s*\\{([^}]*)\\}`).exec(
-    reducedSection,
-  );
-  expect(reducedBlockMatch, `Missing reduced-transparency selector block for ${variantId}`).not.toBeNull();
-
-  const extractVars = (blockBody: string): Map<string, string> => {
-    const map = new Map<string, string>();
-    const declRe = /^\s*(--[a-z0-9-]+)\s*:\s*([^;\n]+?)\s*;/gm;
-    for (const m of blockBody.matchAll(declRe)) {
-      if (m[1] && m[2]) {
-        map.set(m[1], m[2]);
-      }
-    }
-    return map;
-  };
-
-  return {
-    baseVars: extractVars(baseBlockMatch![1] ?? ''),
-    reducedVars: extractVars(reducedBlockMatch![1] ?? ''),
-  };
 }
 
 describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
@@ -493,13 +452,13 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     expect(tokenKeysRaw).toBeDefined();
     expect(sharedRaw).toBeDefined();
     expect(themesRaw).toBeDefined();
-    const tokenKeys = JSON.parse(tokenKeysRaw!) as string[];
-    const sharedTokens = JSON.parse(sharedRaw!) as {
+    const tokenKeys = JSON.parse(assertDefined(tokenKeysRaw, 'tokenKeysRaw')) as string[];
+    const sharedTokens = JSON.parse(assertDefined(sharedRaw, 'sharedRaw')) as {
       all: Record<string, string>;
       light: Record<string, string>;
       dark: Record<string, string>;
     };
-    const themes = JSON.parse(themesRaw!) as Array<{
+    const themes = JSON.parse(assertDefined(themesRaw, 'themesRaw')) as Array<{
       id: string;
       t?: string[];
       td?: string[];
@@ -513,12 +472,12 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       legacy?: Record<string, string>,
     ): Record<string, string> => {
       if (legacy) return legacy;
-      expect(vals).toBeDefined();
-      expect(vals!.length).toBe(tokenKeys.length);
+      const checkedVals = assertDefined(vals, 'theme token array');
+      expect(checkedVals.length).toBe(tokenKeys.length);
       return {
         ...sharedTokens.all,
         ...sharedTokens[mode],
-        ...Object.fromEntries(tokenKeys.map((k, idx) => [k, vals![idx] ?? ''])),
+        ...Object.fromEntries(tokenKeys.map((k, idx) => [k, checkedVals[idx] ?? ''])),
       };
     };
 
@@ -534,11 +493,11 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       for (const tokenSet of [lightMap, darkMap]) {
         expect(tokenSet['--ag-popover-border']).toBeTruthy();
         expect(tokenSet['--ag-surface-popover']).toMatch(/^rgba\(/);
-        const modalSurface = tokenSet['--ag-surface-modal'];
+        const modalSurface = assertDefined(tokenSet['--ag-surface-modal'], `${theme.id} --ag-surface-modal`);
         expect(modalSurface, `${theme.id} missing --ag-surface-modal`).toMatch(/^rgba\(/);
-        const alphaMatch = /^rgba\(\d+,\s*\d+,\s*\d+,\s*([0-9.]+)\)$/.exec(modalSurface!);
+        const alphaMatch = /^rgba\(\d+,\s*\d+,\s*\d+,\s*([0-9.]+)\)$/.exec(modalSurface);
         expect(alphaMatch, `Invalid rgba format for --ag-surface-modal: ${modalSurface}`).not.toBeNull();
-        expect(Number(alphaMatch![1])).toBeGreaterThanOrEqual(0.9);
+        expect(Number(assertDefined(alphaMatch, 'alphaMatch')[1])).toBeGreaterThanOrEqual(0.9);
         expect(tokenSet['--ag-surface-popover-opaque']).toMatch(/^#[0-9a-f]{6}$/);
         expect(tokenSet['--ag-popover-backdrop']).toMatch(/^blur\(/);
         for (const bridgeKey of requiredPopoverBridgeVars) {
@@ -553,8 +512,10 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
           expect(val).not.toContain('rgba(255, 255, 255');
         }
       }
-      darkOpaquePopovers.push(darkMap['--ag-surface-popover-opaque']!);
-      darkModalSurfaces.push(darkMap['--ag-surface-modal']!);
+      darkOpaquePopovers.push(
+        assertDefined(darkMap['--ag-surface-popover-opaque'], 'darkMap.--ag-surface-popover-opaque'),
+      );
+      darkModalSurfaces.push(assertDefined(darkMap['--ag-surface-modal'], 'darkMap.--ag-surface-modal'));
     }
     expect(new Set(darkOpaquePopovers).size).toBe(7);
     expect(new Set(darkModalSurfaces).size).toBe(7);
@@ -658,10 +619,10 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
 
     // F16: voice-breathe animation must use compositor-only properties (no box-shadow repaint) and not duplicate in dark overrides
     const voiceKeyframes = /@keyframes\s+ag-voice-breathe\s*\{([\s\S]*?)\n\}/.exec(baseCss);
-    expect(voiceKeyframes, 'host-surfaces.css missing @keyframes ag-voice-breathe').not.toBeNull();
-    expect(voiceKeyframes![1]).toContain('transform:');
-    expect(voiceKeyframes![1]).toContain('opacity:');
-    expect(voiceKeyframes![1]).not.toContain('box-shadow');
+    const voiceBody = assertDefined(voiceKeyframes, 'host-surfaces.css missing @keyframes ag-voice-breathe')[1];
+    expect(voiceBody).toContain('transform:');
+    expect(voiceBody).toContain('opacity:');
+    expect(voiceBody).not.toContain('box-shadow');
     expect(darkCss).not.toContain('@keyframes ag-voice-breathe');
 
     // Browser-hole (WCV side panel) Aurora Mesh and omnibox specificity guards
@@ -699,9 +660,9 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
         expect(valid).toBe(true);
 
         const meta = themeJson.$extensions['com.antigravity-theme'];
-        expect(meta['id']).toBe(variant.id);
-        expect(meta['mode']).toBe(variant.mode);
-        expect(meta['version']).toBe(PKG_JSON.version);
+        expect(meta.id).toBe(variant.id);
+        expect(meta.mode).toBe(variant.mode);
+        expect(meta.version).toBe(PKG_JSON.version);
         expect(Object.keys(themeJson.artifact.mermaid).length).toBe(7);
 
         const leafCount = assertDtcgTokens(themeJson);
@@ -713,9 +674,8 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
         const { baseVars, reducedVars } = parseCssVariableBlocks(css, variant.id);
 
         for (const varName of [...EXPECTED_HOST_VARS, ...EXPECTED_GLASS_VARS]) {
-          const val = baseVars.get(varName);
-          expect(val, `Missing base CSS variable ${varName}`).toBeDefined();
-          expect(val!.length).toBeGreaterThan(0);
+          const val = assertDefined(baseVars.get(varName), `Missing base CSS variable ${varName}`);
+          expect(val.length).toBeGreaterThan(0);
           expect(val).not.toMatch(/\b(undefined|NaN|null)\b/i);
         }
 
@@ -817,13 +777,13 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
           themeVariables: Record<string, unknown>;
         };
         expect(mermaid.theme).toBe('base');
-        expect(mermaid['darkMode']).toBeUndefined();
-        expect(mermaid.themeVariables['darkMode']).toBe(!isLight);
+        expect(mermaid.darkMode).toBeUndefined();
+        expect(mermaid.themeVariables.darkMode).toBe(!isLight);
         for (const key of EXPECTED_MERMAID_VAR_KEYS) {
           expect(mermaid.themeVariables[key], `mermaid.themeVariables.${key}`).toBeDefined();
         }
-        expect(mermaid.themeVariables['noteBkgColor']).toMatch(/^#[0-9a-f]{6}$/);
-        expect(mermaid.themeVariables['noteBorderColor']).toMatch(/^#[0-9a-f]{6}$/);
+        expect(mermaid.themeVariables.noteBkgColor).toMatch(/^#[0-9a-f]{6}$/);
+        expect(mermaid.themeVariables.noteBorderColor).toMatch(/^#[0-9a-f]{6}$/);
       });
     });
   }
@@ -833,25 +793,32 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     const previewApp = readFileSync(resolve(ROOT_DIR, 'preview/app.js'), 'utf8');
     const previewCss = readFileSync(resolve(ROOT_DIR, 'preview/styles.css'), 'utf8');
 
-    const linkedVariants = [...previewHtml.matchAll(/href="\.\.\/dist\/([a-z0-9-]+)\/variables\.css"/g)].map(
-      (m) => m[1]!,
+    const linkedVariants = [...previewHtml.matchAll(/href="\.\.\/dist\/([a-z0-9-]+)\/variables\.css"/g)].map((m) =>
+      assertDefined(m[1], 'variant match'),
     );
     expect(linkedVariants.sort()).toEqual(VARIANTS.map((v) => v.id).sort());
 
-    const selectMatch = /<select id="family-select"[^>]*>([\s\S]*?)<\/select>/.exec(previewHtml);
-    expect(selectMatch).not.toBeNull();
-    const selectFamilies = [...selectMatch![1]!.matchAll(/<option value="([a-z0-9-]+)"/g)].map((m) => m[1]!);
+    const selectMatch = assertDefined(
+      /<select id="family-select"[^>]*>([\s\S]*?)<\/select>/.exec(previewHtml),
+      'family-select',
+    );
+    const selectBody = assertDefined(selectMatch[1], 'select body');
+    const selectFamilies = [...selectBody.matchAll(/<option value="([a-z0-9-]+)"/g)].map((m) =>
+      assertDefined(m[1], 'option value'),
+    );
     const expectedFamilies = [...THEME_FAMILIES.map((f) => f.family), 'stock'];
     expect(selectFamilies).toEqual(expectedFamilies);
 
-    const labelsMatch = /const FAMILY_LABELS = \{([\s\S]*?)\};/.exec(previewApp);
-    expect(labelsMatch).not.toBeNull();
-    const labelKeys = [...labelsMatch![1]!.matchAll(/^\s*([a-z0-9-]+)\s*:/gm)].map((m) => m[1]!);
+    const labelsMatch = assertDefined(/const FAMILY_LABELS = \{([\s\S]*?)\};/.exec(previewApp), 'FAMILY_LABELS');
+    const labelsBody = assertDefined(labelsMatch[1], 'labels body');
+    const labelKeys = [...labelsBody.matchAll(/^\s*([a-z0-9-]+)\s*:/gm)].map((m) => assertDefined(m[1], 'label key'));
     expect(labelKeys).toEqual(expectedFamilies);
 
-    const reducedBlockMatch = /body\.reduced-transparency\s*\{([^}]*)\}/.exec(previewCss);
-    expect(reducedBlockMatch).not.toBeNull();
-    const reducedBody = reducedBlockMatch![1]!;
+    const reducedBlockMatch = assertDefined(
+      /body\.reduced-transparency\s*\{([^}]*)\}/.exec(previewCss),
+      'reduced-transparency block',
+    );
+    const reducedBody = assertDefined(reducedBlockMatch[1], 'reducedBody');
     for (const token of [
       '--agy-glass-backdrop-shell: none',
       '--agy-glass-backdrop-canvas: none',
@@ -890,9 +857,8 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     }
     expect(previewCss).toMatch(/\.portal-transparent-backdrop\s*\{[^}]*background:\s*transparent\s*!important/);
 
-    const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(previewHtml);
-    expect(bodyMatch).not.toBeNull();
-    const bodyHtml = bodyMatch![1]!.replace(/<script[\s\S]*?<\/script>/gi, '');
+    const bodyMatch = assertDefined(/<body[^>]*>([\s\S]*?)<\/body>/i.exec(previewHtml), 'preview body');
+    const bodyHtml = assertDefined(bodyMatch[1], 'preview body html').replace(/<script[\s\S]*?<\/script>/gi, '');
 
     const win = new Window({ url: 'https://127.0.0.1/preview/' });
     try {
@@ -902,8 +868,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
 
       const clickById = (id: string) => {
         const el = win.document.getElementById(id) as unknown as { click(): void } | null;
-        expect(el, `missing #${id}`).not.toBeNull();
-        el!.click();
+        assertDefined(el, `missing #${id}`).click();
       };
 
       // Quick #FFFFFF / #000000 backdrop buttons sync body classes
@@ -917,7 +882,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
         checked: boolean;
         dispatchEvent(ev: unknown): boolean;
       };
-      const holePane = win.document.getElementById('browser-hole-pane')!;
+      const holePane = assertDefined(win.document.getElementById('browser-hole-pane'), 'browser-hole-pane');
       expect(holePane.hasAttribute('hidden')).toBe(true);
       holeToggle.checked = true;
       holeToggle.dispatchEvent(new win.Event('change', { bubbles: true }));
@@ -925,8 +890,11 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       expect(holePane.hasAttribute('hidden')).toBe(false);
 
       // Settings modal + Base UI portal model listbox
-      const settingsOverlay = win.document.getElementById('preview-settings-overlay')!;
-      const selectPortal = win.document.getElementById('preview-select-portal')!;
+      const settingsOverlay = assertDefined(
+        win.document.getElementById('preview-settings-overlay'),
+        'preview-settings-overlay',
+      );
+      const selectPortal = assertDefined(win.document.getElementById('preview-select-portal'), 'preview-select-portal');
       clickById('open-settings-btn');
       expect(settingsOverlay.hasAttribute('hidden')).toBe(false);
       clickById('settings-model-trigger');
@@ -939,8 +907,11 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       expect(settingsOverlay.hasAttribute('hidden')).toBe(true);
 
       // Base UI nested submenu
-      const nestedPortal = win.document.getElementById('preview-nested-menu-portal')!;
-      const nestedSub = win.document.getElementById('preview-nested-submenu')!;
+      const nestedPortal = assertDefined(
+        win.document.getElementById('preview-nested-menu-portal'),
+        'preview-nested-menu-portal',
+      );
+      const nestedSub = assertDefined(win.document.getElementById('preview-nested-submenu'), 'preview-nested-submenu');
       clickById('open-nested-menu-btn');
       expect(nestedPortal.hasAttribute('hidden')).toBe(false);
       clickById('open-submenu-btn');
@@ -949,7 +920,10 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       expect(nestedPortal.hasAttribute('hidden')).toBe(true);
 
       // AlertDialog confirmation modal
-      const alertBackdrop = win.document.getElementById('preview-alertdialog-backdrop')!;
+      const alertBackdrop = assertDefined(
+        win.document.getElementById('preview-alertdialog-backdrop'),
+        'preview-alertdialog-backdrop',
+      );
       clickById('open-alertdialog-btn');
       expect(alertBackdrop.hasAttribute('hidden')).toBe(false);
       clickById('alertdialog-cancel-btn');
@@ -992,14 +966,15 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       const text = rel.endsWith('.css') ? raw.replace(/\/\*[\s\S]*?\*\//g, '') : raw;
       const declRe = /(?:^|[;{\s])((?:-webkit-)?backdrop-filter)\s*:\s*([^;\n}]+)/gi;
       for (const m of text.matchAll(declRe)) {
-        const prop = m[1]!;
-        const val = m[2]!.replace(/\s*!important\s*$/i, '').trim();
+        const prop = assertDefined(m[1], 'backdrop property');
+        const rawVal = assertDefined(m[2], 'backdrop value');
+        const val = rawVal.replace(/\s*!important\s*$/i, '').trim();
         if (val === 'none') continue;
         const varMatch = /^var\((--ag-(?:popover-backdrop|(?:backdrop|blur)-[a-z0-9-]+))(?:,\s*[^)]+)?\)$/.exec(val);
         if (!varMatch) {
-          rawBlurViolations.push(`${rel}: ${prop}: ${m[2]!.trim()}`);
+          rawBlurViolations.push(`${rel}: ${prop}: ${rawVal.trim()}`);
         } else {
-          usedBlurVars.add(varMatch[1]!);
+          usedBlurVars.add(assertDefined(varMatch[1], 'blur var name'));
         }
       }
     }
@@ -1030,15 +1005,22 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     const companionCss = readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/companion.css'), 'utf8');
     const engineJs = assembleRuntimeEngineTemplate();
 
-    const focusRuleMatch = /#antigravity-theme-btn:focus-visible\s*\{([^}]*)\}/.exec(companionCss);
-    expect(focusRuleMatch, 'companion.css must define #antigravity-theme-btn:focus-visible').not.toBeNull();
-    const outlineMatch = /outline\s*:\s*([^;\n}]+)/i.exec(focusRuleMatch![1]!);
-    expect(outlineMatch, '#antigravity-theme-btn:focus-visible must set an outline').not.toBeNull();
-    expect(outlineMatch![1]!.replace(/\s*!important\s*$/i, '').trim()).not.toBe('none');
+    const focusRuleMatch = assertDefined(
+      /#antigravity-theme-btn:focus-visible\s*\{([^}]*)\}/.exec(companionCss),
+      'companion.css must define #antigravity-theme-btn:focus-visible',
+    );
+    const outlineMatch = assertDefined(
+      /outline\s*:\s*([^;\n}]+)/i.exec(assertDefined(focusRuleMatch[1], 'focus rule body')),
+      '#antigravity-theme-btn:focus-visible must set an outline',
+    );
+    expect(
+      assertDefined(outlineMatch[1], 'outline value')
+        .replace(/\s*!important\s*$/i, '')
+        .trim(),
+    ).not.toBe('none');
 
-    const btnCssMatch = /btn\.style\.cssText\s*=\s*`([\s\S]*?)`;/.exec(engineJs);
-    expect(btnCssMatch, 'engine-template.js must define btn.style.cssText').not.toBeNull();
-    expect(btnCssMatch![1]!).not.toMatch(/outline\s*:\s*none/i);
+    const btnCssMatch = assertDefined(/btn\.style\.cssText\s*=\s*`([\s\S]*?)`;/.exec(engineJs), 'btn.style.cssText');
+    expect(assertDefined(btnCssMatch[1], 'btn cssText')).not.toMatch(/outline\s*:\s*none/i);
   });
 
   it('excludes dialog popups from [data-base-ui-portal] popover rules and keeps modal/popover opacity high', () => {
@@ -1052,13 +1034,14 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
 
     for (const rel of ['src/runtime/styles/host-surfaces.css', 'src/runtime/styles/host-dark-overrides.css']) {
       const css = readFileSync(resolve(ROOT_DIR, rel), 'utf8');
-      const blockMatch =
+      const blockMatch = assertDefined(
         /(\[data-base-ui-portal\]\s+\[data-base-ui-focusable\][\s\S]*?)\{([^}]*background-color:\s*var\(--ag-surface-popover\)[^}]*)\}/.exec(
           css,
-        );
-      expect(blockMatch, `${rel} must contain the floating [data-base-ui-portal] popover block`).not.toBeNull();
+        ),
+        `${rel} must contain the floating [data-base-ui-portal] popover block`,
+      );
 
-      const portalLines = blockMatch![1]!
+      const portalLines = assertDefined(blockMatch[1], 'portal selector header')
         .split('\n')
         .map((line) => line.trim())
         .filter((line) => line.includes('[data-base-ui-portal]'));
@@ -1072,17 +1055,22 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     }
 
     const bundleTs = readFileSync(resolve(ROOT_DIR, 'src/adapters/runtime-bundle.ts'), 'utf8');
-    expect(bundleTs).toContain("const popoverGlassBg = `rgba(${popoverRgb.join(', ')}, 1)`;");
-    expect(bundleTs).toContain("const modalGlassBg = `rgba(${popoverRgb.join(', ')}, 1)`;");
+    expect(bundleTs).toContain("const popoverGlassBg = `rgba(\x24{popoverRgb.join(', ')}, 1)`;");
+    expect(bundleTs).toContain("const modalGlassBg = `rgba(\x24{popoverRgb.join(', ')}, 1)`;");
 
     const currentJs = readFileSync(resolve(ROOT_DIR, 'dist/runtime/current.js'), 'utf8');
-    const tokenKeysMatch = /const TOKEN_KEYS = (\[[^\n]+\]);/.exec(currentJs);
-    const themesMatch = /const THEMES = (\[[^\n]+\]);/.exec(currentJs);
-    expect(tokenKeysMatch, 'current.js must embed TOKEN_KEYS').not.toBeNull();
-    expect(themesMatch, 'current.js must embed THEMES').not.toBeNull();
+    const tokenKeysMatch = assertDefined(
+      /const TOKEN_KEYS = (\[[^\n]+\]);/.exec(currentJs),
+      'current.js must embed TOKEN_KEYS',
+    );
+    const themesMatch = assertDefined(/const THEMES = (\[[^\n]+\]);/.exec(currentJs), 'current.js must embed THEMES');
 
-    const tokenKeys = JSON.parse(tokenKeysMatch![1]!) as string[];
-    const themes = JSON.parse(themesMatch![1]!) as Array<{ id: string; t?: string[]; td?: string[] }>;
+    const tokenKeys = JSON.parse(assertDefined(tokenKeysMatch[1], 'TOKEN_KEYS array')) as string[];
+    const themes = JSON.parse(assertDefined(themesMatch[1], 'THEMES array')) as Array<{
+      id: string;
+      t?: string[];
+      td?: string[];
+    }>;
     const modalIdx = tokenKeys.indexOf('--ag-surface-modal');
     const popoverIdx = tokenKeys.indexOf('--ag-surface-popover');
     expect(modalIdx).toBeGreaterThanOrEqual(0);
@@ -1095,10 +1083,12 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
     const nonStockFamilies = themes.filter((t) => Array.isArray(t.t) && Array.isArray(t.td));
     expect(nonStockFamilies.length).toBe(7);
     for (const family of nonStockFamilies) {
-      expect(parseRgbaAlpha(family.t![modalIdx]), `${family.id} light --ag-surface-modal alpha`).toBe(1);
-      expect(parseRgbaAlpha(family.t![popoverIdx]), `${family.id} light --ag-surface-popover alpha`).toBe(1);
-      expect(parseRgbaAlpha(family.td![modalIdx]), `${family.id} dark --ag-surface-modal alpha`).toBe(1);
-      expect(parseRgbaAlpha(family.td![popoverIdx]), `${family.id} dark --ag-surface-popover alpha`).toBe(1);
+      const tArr = assertDefined(family.t, `${family.id}.t`);
+      const tdArr = assertDefined(family.td, `${family.id}.td`);
+      expect(parseRgbaAlpha(tArr[modalIdx]), `${family.id} light --ag-surface-modal alpha`).toBe(1);
+      expect(parseRgbaAlpha(tArr[popoverIdx]), `${family.id} light --ag-surface-popover alpha`).toBe(1);
+      expect(parseRgbaAlpha(tdArr[modalIdx]), `${family.id} dark --ag-surface-modal alpha`).toBe(1);
+      expect(parseRgbaAlpha(tdArr[popoverIdx]), `${family.id} dark --ag-surface-popover alpha`).toBe(1);
     }
 
     const engineTemplate = assembleRuntimeEngineTemplate();

@@ -2,14 +2,13 @@
 // Copyright (c) 2026 Django9944, licensed under the MIT License.
 // 自动注入顶栏主题胶囊切换器 + 下拉菜单选择（深浅自适应交由 Antigravity 宿主原生控制）
 (() => {
-'use strict';
 const THEME_PACK_VERSION = "v0.5.3";
 const existingEngine = window.__antigravityThemeEngine;
 if (existingEngine && existingEngine.version === THEME_PACK_VERSION) return;
 if (existingEngine && typeof existingEngine.dispose === 'function') {
 try {
 existingEngine.dispose();
-} catch (e) {}
+} catch (_e) {}
 } else if (!existingEngine && window.__antigravityThemeEngineLoaded) {
 return;
 }
@@ -65,22 +64,22 @@ function runDisposeHooks() {
 for (let i = disposeHooks.length - 1; i >= 0; i--) {
 try {
 disposeHooks[i]();
-} catch (e) {}
+} catch (_e) {}
 }
 }
 function removeDomByIds(ids) {
 try {
 for (const id of ids) {
 const node = document.getElementById(id);
-if (node && node.parentNode) node.parentNode.removeChild(node);
+if (node?.parentNode) node.parentNode.removeChild(node);
 }
-} catch (e) {}
+} catch (_e) {}
 }
 const REGISTRY_VERSION = 2;
 const _hs = (id, selector, kind, fragile) => Object.freeze({ id, selector, kind, fragile: !!fragile });
 const HOST_SELECTORS = Object.freeze([
 _hs('pane.toolbar', '[data-testid="pane-titlebar-toolbar"]', 'static'),
-_hs('pane.maximize', '[data-testid="toggle-maximize-pane"]', 'static'),
+_hs('pane.maximize', '[data-testid="toggle-maximize-pane"]', 'on-demand'),
 _hs('media.modal', '[data-testid="media-modal"]', 'on-demand'),
 _hs('mermaid.viewport', '[data-testid="mermaid-lightbox-viewport"]', 'on-demand'),
 _hs(
@@ -141,7 +140,7 @@ parsed.hostname === 'github.com' &&
 !parsed.password &&
 (parsed.pathname === prefix || parsed.pathname.startsWith(`${prefix}/`))
 );
-} catch (e) {
+} catch (_e) {
 return false;
 }
 }
@@ -172,7 +171,7 @@ function renderUpdateBadgeUI() {
 const dot = document.getElementById('antigravity-theme-update-dot');
 const banner = document.getElementById('antigravity-theme-update-banner');
 const btn = document.getElementById('antigravity-theme-btn');
-const hasUpdate = Boolean(latestUpdateInfo && latestUpdateInfo.hasUpdate && latestUpdateInfo.tag);
+const hasUpdate = Boolean(latestUpdateInfo?.hasUpdate && latestUpdateInfo.tag);
 if (dot) {
 dot.style.display = hasUpdate ? 'block' : 'none';
 }
@@ -200,7 +199,7 @@ hasUpdate: false
 latestUpdateInfo = info;
 try {
 localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(info));
-} catch (e) {}
+} catch (_e) {}
 }
 function checkThemeUpdateOnce() {
 if (window.__antigravityThemeUpdateChecked) return;
@@ -210,23 +209,23 @@ if (localStorage.getItem(UPDATE_DISABLE_KEY) === '1') return;
 const raw = localStorage.getItem(UPDATE_CACHE_KEY);
 if (raw) {
 const cached = JSON.parse(raw);
-const ttl = cached && cached.failed ? UPDATE_FAIL_TTL_MS : UPDATE_CHECK_TTL_MS;
-if (cached && cached.checkedAt && Date.now() - cached.checkedAt < ttl && cached.localVersion === rt.themePackVersion) {
+const ttl = cached?.failed ? UPDATE_FAIL_TTL_MS : UPDATE_CHECK_TTL_MS;
+if (cached?.checkedAt && Date.now() - cached.checkedAt < ttl && cached.localVersion === rt.themePackVersion) {
 cached.url = resolveTrustedReleaseUrl(cached.url);
 latestUpdateInfo = cached;
 renderUpdateBadgeUI();
 return;
 }
 }
-} catch (e) {}
+} catch (_e) {}
 if (typeof fetch !== 'function') return;
 fetch(`https://api.github.com/repos/${THEME_PACK_REPO}/releases/latest`, {
 headers: { Accept: 'application/vnd.github+json' },
 cache: 'no-store'
 })
-.then((res) => (res && res.ok ? res.json() : null))
+.then((res) => (res?.ok ? res.json() : null))
 .then((data) => {
-if (!data || !data.tag_name) {
+if (!data?.tag_name) {
 persistFailedUpdateCheck();
 return;
 }
@@ -242,7 +241,7 @@ hasUpdate: isRemoteNewer(tag, rt.themePackVersion)
 latestUpdateInfo = info;
 try {
 localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(info));
-} catch (e) {}
+} catch (_e) {}
 renderUpdateBadgeUI();
 })
 .catch(() => {
@@ -268,7 +267,7 @@ return iconSvg.replace(/id="(ag-svg-[^"]+)"/g, `id="$1-${scope}"`).replace(/url\
 function isSystemDarkMode() {
 try {
 return Boolean(typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-} catch (e) {
+} catch (_e) {
 return false;
 }
 }
@@ -335,7 +334,7 @@ const parsed = raw ? normalizeAppearancePrefs(JSON.parse(raw)) : null;
 if (!parsed) return;
 rt.followSystemColorScheme = parsed.followSystemColorScheme;
 rt.glassIntensity = parsed.glassIntensity;
-} catch (e) {}
+} catch (_e) {}
 }
 function saveAppearancePrefs(prefs, persistNative) {
 rt.followSystemColorScheme = Boolean(prefs.followSystemColorScheme);
@@ -343,7 +342,7 @@ rt.glassIntensity = GLASS_INTENSITIES.includes(prefs.glassIntensity) ? prefs.gla
 const next = { followSystemColorScheme: rt.followSystemColorScheme, glassIntensity: rt.glassIntensity };
 try {
 localStorage.setItem(APPEARANCE_LS_KEY, JSON.stringify(next));
-} catch (e) {}
+} catch (_e) {}
 if (persistNative === false) return;
 userInteractionEpoch++;
 queueNativeUpdate({ [APPEARANCE_PREF_KEY]: next });
@@ -351,7 +350,7 @@ queueNativeUpdate({ [APPEARANCE_PREF_KEY]: next });
 function saveThemePref(themeId, persistNative) {
 try {
 localStorage.setItem('antigravity_selected_theme', themeId);
-} catch (e) {}
+} catch (_e) {}
 if (persistNative === false) return;
 userInteractionEpoch++;
 queueNativeUpdate({ [THEME_PREF_KEY]: themeId });
@@ -400,13 +399,13 @@ applyTheme(targetTheme, false);
 }
 })
 .catch(() => {});
-} catch (e) {}
+} catch (_e) {}
 }
 function isDarkMode() {
 try {
 const hasD = (el) => el && ['dark', 'theme-dark', 'dark-theme'].some((c) => el.classList.contains(c));
 return Boolean(hasD(document.body) || hasD(document.documentElement));
-} catch (e) {
+} catch (_e) {
 return false;
 }
 }
@@ -438,7 +437,7 @@ try {
 const stored = normalizeThemeId(localStorage.getItem('antigravity_selected_theme'));
 if (stored && THEMES.some((t) => t.id === stored)) return stored;
 return 'orbital';
-} catch (e) {
+} catch (_e) {
 return 'orbital';
 }
 }
@@ -568,7 +567,7 @@ return origGetPropertyValue.call(this, prop);
 if (capturingRootDecl) {
 try {
 rootDeclarations.add(this);
-} catch (e) {}
+} catch (_e) {}
 return '';
 }
 const val = origGetPropertyValue.call(this, prop);
@@ -576,7 +575,7 @@ if (val && val.trim() === 'transparent' && activeThemeId() !== 'stock') {
 let isRoot = false;
 try {
 isRoot = this === document.documentElement.style || rootDeclarations.has(this);
-} catch (e) {}
+} catch (_e) {}
 if (isRoot) {
 const termBg = origGetPropertyValue.call(this, '--terminal-bg').trim();
 if (termBg) return termBg;
@@ -590,7 +589,7 @@ try {
 rootDeclarations.add(decl);
 capturingRootDecl = true;
 decl.getPropertyValue('--background');
-} catch (e) {
+} catch (_e) {
 } finally {
 capturingRootDecl = false;
 }
@@ -601,21 +600,21 @@ registerRootDeclaration(document.documentElement.style);
 if (typeof window.getComputedStyle === 'function') {
 const origGetComputedStyle = window.getComputedStyle;
 registerRootDeclaration(origGetComputedStyle.call(window, document.documentElement));
-window.getComputedStyle = function (el, pseudo) {
+window.getComputedStyle = (el, pseudo) => {
 const decl = origGetComputedStyle.call(window, el, pseudo);
 try {
 if (el === document.documentElement && !pseudo) registerRootDeclaration(decl);
-} catch (e) {}
+} catch (_e) {}
 return decl;
 };
 }
 }
-} catch (e) {}
-} catch (e) {}
+} catch (_e) {}
+} catch (_e) {}
 }
 let cssVarProbeEl = null;
 function getCssVarProbe() {
-if (cssVarProbeEl && cssVarProbeEl.isConnected) return cssVarProbeEl;
+if (cssVarProbeEl?.isConnected) return cssVarProbeEl;
 const host = document.body || document.documentElement;
 if (!host) return null;
 if (!cssVarProbeEl) {
@@ -645,7 +644,7 @@ const computed = getComputedStyle(probe).color;
 const c = parseCssColor(computed);
 if (!c || c[3] < 0.95) return fallback;
 return toHex(c[0], c[1], c[2]);
-} catch (e) {}
+} catch (_e) {}
 return fallback;
 }
 let lastSyncedSurfaceColor = null;
@@ -687,7 +686,7 @@ setAttrIfChanged(root, 'data-ag-glass', rt.glassIntensity);
 removeAttrIfPresent(root, 'data-ag-glass');
 }
 }
-} catch (e) {}
+} catch (_e) {}
 }
 function setStyleDisabled(el, disabled) {
 if (!el) return;
@@ -811,9 +810,9 @@ return toHex(c[0] * a + base[0] * (1 - a), c[1] * a + base[1] * (1 - a), c[2] * 
 function safeSetTitleBarOverlay(overlay, forceSurfaceSync = false) {
 try {
 window.electronNative?.setTitleBarOverlay?.(overlay);
-} catch (e) {}
+} catch (_e) {}
 try {
-const rawColor = overlay && overlay.color;
+const rawColor = overlay?.color;
 if (rawColor) {
 let hex = rawColor;
 if (!/^#[0-9a-fA-F]{6}$/.test(hex)) {
@@ -828,7 +827,7 @@ window.electronNative?.wcvBrowser?.setThemeColor?.(normalized);
 }
 }
 }
-} catch (e) {}
+} catch (_e) {}
 }
 function enforceTitleBarColor(force = false) {
 const base = titleBarBaseColors();
@@ -860,8 +859,8 @@ const wcvDesc = Object.getOwnPropertyDescriptor(wcv, 'setThemeColor');
 if (!wcvDesc || wcvDesc.writable || wcvDesc.set) {
 const origSetThemeColor = wcv.setThemeColor.bind(wcv);
 wcv.__antigravityOriginalSetThemeColor = origSetThemeColor;
-wcv.setThemeColor = function (hex, ...rest) {
-if (rt.modalChromeActive && rt.activeModalOverlay && rt.activeModalOverlay.color) {
+wcv.setThemeColor = (hex, ...rest) => {
+if (rt.modalChromeActive && rt.activeModalOverlay?.color) {
 return origSetThemeColor(rt.activeModalOverlay.color, ...rest);
 }
 if (
@@ -877,7 +876,7 @@ return origSetThemeColor(hex, ...rest);
 wcv.__antigravitySurfaceColorGuardInstalled = true;
 }
 }
-} catch (e) {}
+} catch (_e) {}
 if (titleBarGuardUnwritable) return false;
 if (typeof native.setTitleBarOverlay !== 'function') return false;
 if (native.__antigravityTitleBarGuardInstalled) return true;
@@ -893,7 +892,7 @@ return false;
 const original = native.setTitleBarOverlay.bind(native);
 try {
 native.__antigravityOriginalSetTitleBarOverlay = original;
-native.setTitleBarOverlay = function (...args) {
+native.setTitleBarOverlay = (...args) => {
 if (rt.modalChromeActive && rt.activeModalOverlay) {
 return original(rt.activeModalOverlay);
 }
@@ -901,7 +900,7 @@ return original(...args);
 };
 native.__antigravityTitleBarGuardInstalled = true;
 return true;
-} catch (e) {
+} catch (_e) {
 titleBarGuardUnwritable = true;
 return false;
 }
@@ -911,18 +910,18 @@ removeAttrIfPresent(document.documentElement, 'data-ag-glass');
 removeDomByIds([STYLE_VARS_ID, STYLE_BASE_ID, STYLE_DARK_ID, LEGACY_STYLE_ID]);
 try {
 const native = window.electronNative;
-if (native && native.__antigravityOriginalSetTitleBarOverlay) {
+if (native?.__antigravityOriginalSetTitleBarOverlay) {
 native.setTitleBarOverlay = native.__antigravityOriginalSetTitleBarOverlay;
 delete native.__antigravityTitleBarGuardInstalled;
 delete native.__antigravityOriginalSetTitleBarOverlay;
 }
-const wcv = native && native.wcvBrowser;
-if (wcv && wcv.__antigravityOriginalSetThemeColor) {
+const wcv = native?.wcvBrowser;
+if (wcv?.__antigravityOriginalSetThemeColor) {
 wcv.setThemeColor = wcv.__antigravityOriginalSetThemeColor;
 delete wcv.__antigravitySurfaceColorGuardInstalled;
 delete wcv.__antigravityOriginalSetThemeColor;
 }
-} catch (e) {}
+} catch (_e) {}
 });
 const MODAL_PULSE_MS = 120;
 const MODAL_PULSE_STEP = 16;
@@ -938,12 +937,12 @@ let modalChromeDismissedNode = null;
 let modalDismissListenersInstalled = false;
 let auxPaneListenersInstalled = false;
 function isVisibleNode(el) {
-if (!el || !el.isConnected) return false;
+if (!el?.isConnected) return false;
 try {
 if (el.offsetWidth <= 1 && el.offsetHeight <= 1) return false;
 const cs = getComputedStyle(el);
 return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0;
-} catch (e) {
+} catch (_e) {
 return true;
 }
 }
@@ -951,7 +950,7 @@ function visibleModal(selector) {
 let nodes;
 try {
 nodes = document.querySelectorAll(selector);
-} catch (e) {
+} catch (_e) {
 return null;
 }
 for (const el of nodes) {
@@ -964,7 +963,7 @@ const state = { any: null, media: null, mermaid: null, settingsBackdrop: null, s
 let nodes;
 try {
 nodes = document.querySelectorAll(MODAL_SELECTOR);
-} catch (e) {
+} catch (_e) {
 return state;
 }
 for (const el of nodes) {
@@ -982,7 +981,7 @@ if (!el) return false;
 try {
 const rect = el.getBoundingClientRect();
 return rect.width >= innerWidth * 0.9 && rect.height >= innerHeight * 0.9;
-} catch (e) {
+} catch (_e) {
 return false;
 }
 }
@@ -1151,7 +1150,7 @@ if (collectVisibleModals().any) syncModalChrome();
 }, MODAL_CLOSE_GRACE_MS);
 }
 function isModalDismissTarget(target) {
-if (!target || target.nodeType !== 1) return false;
+if (target?.nodeType !== 1) return false;
 const modal = target.closest(MODAL_SELECTOR);
 if (!modal) return false;
 if (target === modal) return true;
@@ -1192,7 +1191,7 @@ document,
 'click',
 (e) => {
 if (activeThemeId() === 'stock') return;
-const target = e.target && e.target.closest ? e.target.closest(TOGGLE_MAXIMIZE_SELECTOR) : null;
+const target = e.target?.closest ? e.target.closest(TOGGLE_MAXIMIZE_SELECTOR) : null;
 if (target) {
 rt.auxPaneResizingUntil = performance.now() + 350;
 setTimeout(() => {
@@ -1271,7 +1270,7 @@ break;
 }
 if (maximized) setAttrIfChanged(root, 'data-aux-pane-maximized', 'true');
 else removeAttrIfPresent(root, 'data-aux-pane-maximized');
-} catch (e) {}
+} catch (_e) {}
 }
 onDispose(() => {
 stopModalChromePulse();
@@ -1418,7 +1417,7 @@ const rect = el.getBoundingClientRect();
 if (rect.width > 0 && rect.height > 0) {
 measured.push({ el, rect });
 }
-} catch (e) {}
+} catch (_e) {}
 }
 if (measured.length === 1) return measured[0].el;
 if (measured.length > 1) {
@@ -1470,15 +1469,15 @@ if (appRegion === 'no-drag' || /app-region\s*:\s*no-drag/i.test(inlineStyle) || 
 return child;
 }
 }
-} catch (e) {}
+} catch (_e) {}
 return toolbar;
 }
 function applyNoDragStyle(el) {
-if (!el || !el.style) return;
+if (!el?.style) return;
 try {
 el.style.setProperty('-webkit-app-region', 'no-drag', 'important');
 el.style.setProperty('app-region', 'no-drag', 'important');
-} catch (e) {}
+} catch (_e) {}
 }
 function getDropdownMenuItems(dropdown) {
 if (!dropdown) return [];
@@ -1520,7 +1519,7 @@ targetBtn.setAttribute('aria-expanded', 'true');
 }
 dropdown.style.display = 'block';
 dropdown.setAttribute('data-browser-occluder', 'true');
-if (opts && opts.focusActive) {
+if (opts?.focusActive) {
 const items = getDropdownMenuItems(dropdown);
 let idx = items.findIndex((el) => el.dataset.themeId === activeThemeId());
 if (opts.focusEdge === 'first') idx = 0;
@@ -1532,7 +1531,7 @@ focusDropdownItem(dropdown, idx);
 if (targetBtn) targetBtn.setAttribute('aria-expanded', 'false');
 dropdown.style.display = 'none';
 dropdown.removeAttribute('data-browser-occluder');
-if (opts && opts.restoreFocus && targetBtn && typeof targetBtn.focus === 'function') {
+if (opts?.restoreFocus && targetBtn && typeof targetBtn.focus === 'function') {
 targetBtn.focus();
 }
 }
@@ -1676,7 +1675,7 @@ function openUpdateBanner(restoreFocus) {
 const targetUrl = resolveTrustedReleaseUrl(updateBanner.dataset.releaseUrl);
 try {
 window.open(targetUrl, '_blank', 'noopener,noreferrer');
-} catch (err) {}
+} catch (_err) {}
 setDropdownOpenState(dropdown, false, btn, restoreFocus ? { restoreFocus: true } : undefined);
 }
 updateBanner.onclick = (e) => {
@@ -1720,12 +1719,12 @@ e.preventDefault();
 focusDropdownItem(dropdown, items.length - 1);
 } else if (e.key === 'Enter' || e.key === ' ') {
 e.preventDefault();
-const focusedItem = items[curIdx >= 0 ? curIdx : 0];
+const focusedItem = items[Math.max(curIdx, 0)];
 if (focusedItem && focusedItem.id === 'antigravity-theme-update-banner') {
 openUpdateBanner(true);
 return;
 }
-if (focusedItem && focusedItem.dataset.themeId) {
+if (focusedItem?.dataset.themeId) {
 applyTheme(focusedItem.dataset.themeId);
 }
 setDropdownOpenState(dropdown, false, btn, { restoreFocus: true });
@@ -1781,7 +1780,7 @@ removeDomByIds(['antigravity-theme-selector', 'antigravity-theme-dropdown']);
 });
 function isInsideXterm(node) {
 const el = node && (node.nodeType === 1 ? node : node.parentElement);
-return Boolean(el && el.closest && el.closest(ARIA_PRIMITIVES.xterm));
+return Boolean(el?.closest?.(ARIA_PRIMITIVES.xterm));
 }
 const cloneHealth = (h) => (h ? { ...h, staticMissing: h.staticMissing.slice(), ondemandMissing: h.ondemandMissing.slice() } : null);
 function probeHealth() {
@@ -1789,14 +1788,14 @@ let entries = HOST_SELECTORS;
 try {
 const c = window.__AGT_TEST_HOST_SELECTORS__;
 if (Array.isArray(c) && c.length) entries = c;
-} catch (e) {}
+} catch (_e) {}
 let st = 0;
 let sm = 0;
 const staticMissing = [];
 const ondemandMissing = [];
 matchedIds.clear();
 for (const e of entries) {
-if (!e || !e.id || !e.selector) continue;
+if (!e?.id || !e.selector) continue;
 const isS = e.kind === 'static';
 if (isS) st++;
 let hit = false;
@@ -1826,12 +1825,12 @@ measuredAt: new Date().toISOString()
 rt.healthSnap = snap;
 try {
 if (window.__antigravityThemeEngine) window.__antigravityThemeEngine.health = cloneHealth(snap);
-} catch (e) {}
+} catch (_e) {}
 if (mode === 'fallback' && !rt.fallbackLogged) {
 rt.fallbackLogged = true;
 try {
 console.warn('event=engine.fallback reason=selector-ratio');
-} catch (e) {}
+} catch (_e) {}
 }
 return snap;
 }
@@ -1862,11 +1861,11 @@ updateSelectorUI(activeId);
 return true;
 }
 function nodeMatchesOrContains(node, selector) {
-if (!node || node.nodeType !== 1) return false;
+if (node?.nodeType !== 1) return false;
 try {
-if (node.matches && node.matches(selector)) return true;
-return Boolean(node.querySelector && node.querySelector(selector));
-} catch (e) {
+if (node.matches?.(selector)) return true;
+return Boolean(node.querySelector?.(selector));
+} catch (_e) {
 return false;
 }
 }
@@ -1907,12 +1906,12 @@ function endHealth() {
 if (hDone) return;
 try {
 probeHealth();
-} catch (e) {}
+} catch (_e) {}
 try {
 ensureSelectorMounted(true);
 syncMaximizeControls(activeThemeId() !== 'stock');
 if (rt.engineMode === 'fallback' && rt.modalChromeActive) restoreModalChrome();
-} catch (e) {}
+} catch (_e) {}
 resolveH(cloneHealth(rt.healthSnap));
 }
 function armFrames() {
@@ -1933,7 +1932,7 @@ if (hDone || hClosed || rt.disposed) return;
 const prev = rt.engineMode;
 try {
 probeHealth();
-} catch (e) {}
+} catch (_e) {}
 if (rt.engineMode !== prev || !document.getElementById('antigravity-theme-selector')) ensureSelectorMounted(true);
 if (matchedIds.has('pane.toolbar')) armFrames();
 if (!hDone && !hClosed) pollHealth();
@@ -1945,7 +1944,7 @@ installModalDismissListeners();
 installAuxPaneListeners();
 try {
 probeHealth();
-} catch (e) {}
+} catch (_e) {}
 loadAppearancePrefs();
 applyTheme(getActiveThemeId(), false);
 reconcileAllPrefs();
@@ -1962,7 +1961,7 @@ else schemeQueryRef.addEventListener('change', onSchemeChangeRef);
 } else if (schemeQueryRef.addListener) {
 schemeQueryRef.addListener(onSchemeChangeRef);
 }
-} catch (e) {}
+} catch (_e) {}
 ensureSelectorMounted(true);
 if (activeThemeId() !== 'stock') syncModalChrome();
 let bodySchemeObserved = false;
@@ -2070,7 +2069,7 @@ if (recreated && activeId !== 'stock') {
 enforceTitleBarColor(true);
 }
 ensureSelectorMounted(false);
-} catch (e) {}
+} catch (_e) {}
 }
 const selfHealTimerId = setInterval(selfHealTick, SELF_HEAL_INTERVAL_MS);
 function dispose() {
@@ -2078,7 +2077,7 @@ if (rt.disposed) return;
 rt.disposed = true;
 try {
 if (engineController) engineController.abort();
-} catch (e) {}
+} catch (_e) {}
 try {
 if (schemeQueryRef && onSchemeChangeRef) {
 if (schemeQueryRef.removeEventListener) {
@@ -2087,7 +2086,7 @@ schemeQueryRef.removeEventListener('change', onSchemeChangeRef);
 schemeQueryRef.removeListener(onSchemeChangeRef);
 }
 }
-} catch (e) {}
+} catch (_e) {}
 clearInterval(selfHealTimerId);
 resolveH(undefined);
 schemeObs.disconnect();

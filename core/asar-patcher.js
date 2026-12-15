@@ -7,11 +7,11 @@ if (require.main === module) {
     /** @type {NodeJS.Process & { noAsar?: boolean }} */ (process).noAsar = true;
 }
 
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
-const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 
 const MANIFEST_PATH = path.resolve(__dirname, '..', 'manifest.json');
 const HOOK_BODY_PATH = path.resolve(__dirname, 'hook-body.js');
@@ -58,7 +58,7 @@ function detectHookProtocol(text, cfg = null) {
         }
     }
     if (maxProto !== null) return maxProto;
-    if (cfg && cfg.legacyMarker && String(text).includes(cfg.legacyMarker)) {
+    if (cfg?.legacyMarker && String(text).includes(cfg.legacyMarker)) {
         return 1;
     }
     return null;
@@ -387,7 +387,7 @@ function verifyNodeIntegrity(parsed, node) {
 function verifyAllBounds(parsed, root) {
     let ok = true;
     function walk(n) {
-        if (!n || !n.files) return;
+        if (!n?.files) return;
         for (const v of Object.values(n.files)) {
             if (!v || typeof v !== 'object') continue;
             if (v.files) {
@@ -429,7 +429,7 @@ function writeRebuiltAsar(parsed, newUtilsStr, outputAsar) {
     };
 
     function shiftOffsets(node) {
-        if (!node || !node.files) return;
+        if (!node?.files) return;
         for (const v of Object.values(node.files)) {
             if (!v || typeof v !== 'object') continue;
             if (v.files) {
@@ -624,7 +624,7 @@ function formatSnapshotAge(measuredAt) {
 function getCurrentUsername() {
     try {
         const info = os.userInfo();
-        if (info && info.username) return info.username;
+        if (info?.username) return info.username;
     } catch {}
     return process.env.USER || process.env.USERNAME || 'unknown';
 }
@@ -723,7 +723,7 @@ function inspectDoctorUserData(userDataDir) {
         dirExists = st.isDirectory();
         if (process.platform === 'win32') {
             let aclSummary = 'unavailable';
-            let owner = expectedUser;
+            const owner = expectedUser;
             try {
                 const out = execFileSync('icacls', [themeDir], { encoding: 'utf8', windowsHide: true });
                 const lines = out
@@ -978,7 +978,14 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
                         : fuses.asarIntegrityValidationEnabled === false
                           ? 'Disabled (safe)'
                           : 'Unavailable';
-                const plistLabel = fuses.plistHeaderMatch === true ? 'Match' : fuses.plistHeaderMatch === false ? 'Mismatch' : 'N/A';
+                const plistLabel =
+                    fuses.plistHeaderMatch === true
+                        ? 'Match'
+                        : fuses.plistHeaderMatch === false
+                          ? String(report.status || '').startsWith('PATCHED_')
+                              ? 'Mismatch (expected when patched)'
+                              : 'Mismatch'
+                          : 'N/A';
                 io.log('--- Antigravity Theme Doctor ---');
                 io.log(`Theme Version  : ${report.manifestVersion} (${report.repo})`);
                 io.log(`Platform       : ${report.platform}/${report.arch} (Node ${report.nodeVersion})`);
@@ -1022,7 +1029,7 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
             const boundsOk = verifyAllBounds(parsed, parsed.tree);
             const hasCandidates =
                 parsed.content.includes('_ctCandidates') &&
-                parsed.content.includes("require('path')") &&
+                (parsed.content.includes("require('node:path')") || parsed.content.includes("require('path')")) &&
                 parsed.content.includes("app.getPath('userData')");
             if (hasCurrentHook && hasAnchor && hasCandidates && integrityOk && boundsOk) {
                 io.log('VERIFY_OK');
@@ -1093,7 +1100,7 @@ function runCli(argv = process.argv.slice(2), io = console, manifestPath = MANIF
 
         throw new Error(`未知操作: ${action}`);
     } catch (err) {
-        io.error(err && err.message ? err.message : String(err));
+        io.error(err?.message ? err.message : String(err));
         return 1;
     }
 }

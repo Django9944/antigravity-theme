@@ -1,0 +1,98 @@
+<div id="root">
+  <div class="agy-shell h-screen w-screen flex z-0 flex-1 min-h-0 h-full">
+    <div data-testid="title-menu-bar" class="bg-[var(--shell-canvas)]">
+      <div class="absolute left-0 top-0">
+        <button type="button" data-testid="title-menu-bar-item">
+          <svg width="14" height="14" viewBox="0 0 16 16"><title>icon</title></svg>
+        </button>
+      </div>
+      <div data-testid="title-menu-bar-option"><span>File</span></div>
+      <div class="absolute right-0 top-0">
+        <button type="button" aria-label="Toggle Pane"></button>
+      </div>
+    </div>
+
+    <aside class="flex-col bg-sidebar min-h-0 h-full">
+      <div class="overflow-y-auto overscroll-none">
+        <div style="position: sticky" data-index="0" data-sidebar-section-drop-id="main-section-header">
+          <div data-testid="section-header" data-title="Projects" class="group/section-header">
+            <button type="button"><span>Workspace</span></button>
+          </div>
+        </div>
+        <div class="bg-card">
+          <input type="search" data-testid="history-search-input" aria-label="Search conversations" />
+        </div>
+        <div class="bg-sidebar-secondary">
+          <div class="bg-secondary"><span class="text-sidebar-muted">Recent</span></div>
+          <div class="bg-muted"><span class="text-muted">Filter</span></div>
+        </div>
+        <div data-sidebar-section-drop-id="threads">
+          <div data-testid="conversation-row-1" data-selected="true" class="agy-sidebar-row">
+            <div class="flex-col min-w-0"><span>Active thread</span></div>
+            <div class="agy-row-actions top-0 bottom-0">
+              <button type="button" aria-label="Pin"><svg width="12" height="12"><title>icon</title></svg></button>
+            </div>
+          </div>
+          <div data-testid="conversation-row-history" class="agy-sidebar-row">
+            <a href="/">Home</a>
+            <a href="/thread/2">Older thread</a>
+            <button type="button">Archive</button>
+          </div>
+        </div>
+        <hr />
+        <div class="bg-border"></div>
+      </div>
+    </aside>
+
+    <div class="agy-sheet" data-sheet-inset="true">
+      <div class="agy-inset-shell bg-[var(--shell-canvas)]">
+        <header data-testid="pane-titlebar-toolbar">
+          <div class="flex items-center"></div>
+        </header>
+        <main class="ag-workbench-body bg-background bg-content">
+          <section data-testid="conversation-view" class="ag-chat-pane">
+            <div data-testid="conversation-navigator">
+              <div data-testid="conversation-navigator-group">
+                <div data-testid="conversation-navigator-turn"><span>Turn 1</span></div>
+              </div>
+            </div>
+            <button type="button" data-testid="file-diff-accordion-toggle">
+              <span>src/theme.ts</span>
+            </button>
+            <div class="prose">
+              <blockquote><p>Note</p></blockquote>
+              <pre><code>const x = 1;</code></pre>
+              <table><thead><tr><th>Token</th></tr></thead><tbody><tr><td>Surface</td></tr></tbody></table>
+            </div>
+            <div data-testid="ask-question-option">
+              <span data-testid="ask-question-option-text">Option A</span>
+              <input data-testid="ask-question-writein" type="text" />
+              <button type="button" data-testid="ask-question-collapse-button"></button>
+              <button type="button" data-testid="ask-question-dismiss-button"></button>
+            </div>
+            <div data-testid="status-loading-spinner"></div>
+            <button type="button" aria-label="Scroll to Bottom"><svg width="14" height="14"><title>icon</title></svg></button>
+            <div data-testid="overlay-scrollbar"><div data-testid="overlay-scrollbar-thumb"></div></div>
+          </section>
+
+          <div data-testid="user-input-step">
+            <div data-testid="context-usage-panel">
+              <div class="bg-muted"><div></div></div>
+            </div>
+            <button type="button" data-testid="model-selector-trigger"><span>Model</span></button>
+            <button type="button" data-testid="permissions-selector-trigger"><span>Permissions</span></button>
+            <button type="button" data-testid="send-button"><span>Send</span></button>
+          </div>
+
+          <div class="selection-popup selection-quote-popup">
+            <button type="button" data-testid="selection-quote-button" data-tooltip-id="quote-btn">
+              <span>Quote</span>
+              <span class="opacity-50">Cmd+L</span>
+            </button>
+            <div class="bg-border"></div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+</div>

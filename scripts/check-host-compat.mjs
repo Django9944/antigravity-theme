@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // @ts-check
-'use strict';
 
 import fs from 'node:fs';
 import os from 'node:os';

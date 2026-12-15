@@ -34,11 +34,11 @@ export function extractAntigravityAppEntries(markdown: string): string[] {
 
   for (const line of lines) {
     const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
-    if (fenceMatch && fenceMatch[1]) {
+    if (fenceMatch?.[1]) {
       const fenceToken = fenceMatch[1];
       if (activeFence === null) {
-        activeFence = fenceToken[0]!;
-      } else if (fenceToken[0] === activeFence && fenceToken.length >= 3) {
+        activeFence = fenceToken.charAt(0);
+      } else if (fenceToken.charAt(0) === activeFence && fenceToken.length >= 3) {
         activeFence = null;
       }
       continue;

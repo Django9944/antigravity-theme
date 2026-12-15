@@ -12,16 +12,8 @@ import {
     SETTINGS_WRAP_SELECTOR,
     TOGGLE_MAXIMIZE_SELECTOR
 } from './01-bootstrap-selectors.js';
-import {
-    activeThemeId,
-    contrastColor,
-    getTheme,
-    isDarkMode,
-    isEffectiveDark,
-    parseCssColor,
-    readCssVarHex,
-    toHex
-} from './03-theme-prefs-and-color.js';
+import { activeThemeId, getTheme, isDarkMode, isEffectiveDark } from './03a-theme-prefs.js';
+import { contrastColor, parseCssColor, readCssVarHex, toHex } from './03b-color-and-xterm.js';
 import {
     compositeOverBase,
     enforceTitleBarColor,
@@ -49,12 +41,12 @@ let modalDismissListenersInstalled = false;
 let auxPaneListenersInstalled = false;
 
 function isVisibleNode(el) {
-    if (!el || !el.isConnected) return false;
+    if (!el?.isConnected) return false;
     try {
         if (el.offsetWidth <= 1 && el.offsetHeight <= 1) return false;
         const cs = getComputedStyle(el);
         return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0;
-    } catch (e) {
+    } catch (_e) {
         return true;
     }
 }
@@ -63,7 +55,7 @@ function visibleModal(selector) {
     let nodes;
     try {
         nodes = document.querySelectorAll(selector);
-    } catch (e) {
+    } catch (_e) {
         return null;
     }
     for (const el of nodes) {
@@ -77,7 +69,7 @@ function collectVisibleModals() {
     let nodes;
     try {
         nodes = document.querySelectorAll(MODAL_SELECTOR);
-    } catch (e) {
+    } catch (_e) {
         return state;
     }
     for (const el of nodes) {
@@ -96,7 +88,7 @@ function coversViewport(el) {
     try {
         const rect = el.getBoundingClientRect();
         return rect.width >= innerWidth * 0.9 && rect.height >= innerHeight * 0.9;
-    } catch (e) {
+    } catch (_e) {
         return false;
     }
 }
@@ -282,7 +274,7 @@ function beginModalDismiss() {
 }
 
 function isModalDismissTarget(target) {
-    if (!target || target.nodeType !== 1) return false;
+    if (target?.nodeType !== 1) return false;
     const modal = target.closest(MODAL_SELECTOR);
     if (!modal) return false;
     if (target === modal) return true;
@@ -325,7 +317,7 @@ export function installAuxPaneListeners() {
         'click',
         (e) => {
             if (activeThemeId() === 'stock') return;
-            const target = e.target && e.target.closest ? e.target.closest(TOGGLE_MAXIMIZE_SELECTOR) : null;
+            const target = e.target?.closest ? e.target.closest(TOGGLE_MAXIMIZE_SELECTOR) : null;
             if (target) {
                 rt.auxPaneResizingUntil = performance.now() + 350;
                 setTimeout(() => {
@@ -408,7 +400,7 @@ export function syncAuxPaneState(btnsInput) {
         }
         if (maximized) setAttrIfChanged(root, 'data-aux-pane-maximized', 'true');
         else removeAttrIfPresent(root, 'data-aux-pane-maximized');
-    } catch (e) {}
+    } catch (_e) {}
 }
 
 onDispose(() => {

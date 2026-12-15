@@ -4,12 +4,12 @@
 
 /** @type {NodeJS.Process & { noAsar?: boolean }} */ (process).noAsar = true;
 
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const https = require('https');
-const crypto = require('crypto');
-const { spawnSync } = require('child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const https = require('node:https');
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const MANIFEST_PATH = path.join(ROOT_DIR, 'manifest.json');
@@ -41,7 +41,7 @@ const VALID_ENGINE_PLATFORMS = new Set(['all', 'macos', 'windows']);
 function loadEngineFilesManifest(rootDir = ROOT_DIR) {
     const targetPath = rootDir === ROOT_DIR ? ENGINE_FILES_PATH : path.join(rootDir, 'engine-files.json');
     const parsed = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
-    if (!parsed || parsed.schema !== 1 || !Array.isArray(parsed.runtimeExempt) || !Array.isArray(parsed.entries)) {
+    if (parsed?.schema !== 1 || !Array.isArray(parsed.runtimeExempt) || !Array.isArray(parsed.entries)) {
         throw new Error(`Invalid engine-files.json schema: ${targetPath}`);
     }
     for (const entry of parsed.entries) {
@@ -405,9 +405,7 @@ function verifyChecksumsSignature(sumsBuffer, sigText, signingKeys) {
             if (crypto.verify(null, sumsBuffer, keyObj, sigBuf)) {
                 return { ok: true, keyId: String(entry.id || '<unknown>'), reason: 'OK' };
             }
-        } catch {
-            continue;
-        }
+        } catch {}
     }
     if (usableKeys === 0) {
         return { ok: false, keyId: null, reason: '本地 manifest.json 中没有可用的 Ed25519 公钥' };
@@ -449,15 +447,15 @@ function decideUpdateMode({ oldHookVersion, newHookVersion, asarState }) {
 }
 
 function assertChecksumPresent(rel) {
-    if (!rel || !rel.checksumUrl) {
-        const tag = rel && rel.tag ? rel.tag : '<unknown>';
+    if (!rel?.checksumUrl) {
+        const tag = rel?.tag ? rel.tag : '<unknown>';
         throw new VerificationError(`远端 Release ${tag} 缺少 SHA256SUMS.txt 校验文件，已拒绝更新`);
     }
 }
 
 function assertSignaturePresent(rel) {
-    if (!rel || !rel.signatureUrl) {
-        const tag = rel && rel.tag ? rel.tag : '<unknown>';
+    if (!rel?.signatureUrl) {
+        const tag = rel?.tag ? rel.tag : '<unknown>';
         throw new VerificationError(`远端 Release ${tag} 缺少 SHA256SUMS.txt.sig 签名文件，已拒绝更新`);
     }
 }
@@ -542,7 +540,7 @@ function httpGetBuffer(url, maxRedirects = 5, timeoutMs = 15000, maxBytes = DEFA
                     res.resume();
                     return finishError(new Error(`HTTP ${res.statusCode}: ${url}`));
                 }
-                const contentLenHeader = res.headers && res.headers['content-length'];
+                const contentLenHeader = res.headers?.['content-length'];
                 if (contentLenHeader !== undefined) {
                     const declaredLen = Number(contentLenHeader);
                     if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
@@ -953,7 +951,7 @@ function acquireWriteLock(userDataDir, { entry = 'updater', timeoutMs = readLock
             renameWithRetrySync(tmpOwner, ownerFile);
             return { lockDir, userDataDir, token, isOwner: true };
         } catch (err) {
-            if (!err || err.code !== 'EEXIST') {
+            if (err?.code !== 'EEXIST') {
                 throw err;
             }
         }
@@ -965,7 +963,7 @@ function acquireWriteLock(userDataDir, { entry = 'updater', timeoutMs = readLock
                 const owner = JSON.parse(fs.readFileSync(ownerFile, 'utf8'));
                 const pid = owner && typeof owner.pid === 'number' ? owner.pid : -1;
                 const alive = isPidAlive(pid);
-                const createdMs = Date.parse(String((owner && owner.createdAt) || ''));
+                const createdMs = Date.parse(String(owner?.createdAt || ''));
                 const ageMs = Number.isFinite(createdMs) ? Date.now() - createdMs : 0;
                 stalePid = pid > 0 ? String(pid) : 'unknown';
                 if (!alive || (ageMs > staleMaxAgeMs && !alive)) {
@@ -999,7 +997,7 @@ function acquireWriteLock(userDataDir, { entry = 'updater', timeoutMs = readLock
 }
 
 function releaseWriteLock(handle) {
-    if (!handle || !handle.isOwner) return;
+    if (!handle?.isOwner) return;
     const ownerFile = path.join(handle.lockDir, 'owner.json');
     try {
         if (fs.existsSync(ownerFile)) {
@@ -1015,7 +1013,7 @@ function readThemePayloadPolicy(themeDir) {
         const prefsPath = path.join(themeDir, 'prefs.json');
         if (!fs.existsSync(prefsPath)) return 'record';
         const prefs = JSON.parse(fs.readFileSync(prefsPath, 'utf8'));
-        return prefs && prefs.payload && prefs.payload.policy === 'block' ? 'block' : 'record';
+        return prefs?.payload && prefs.payload.policy === 'block' ? 'block' : 'record';
     } catch {
         return 'record';
     }
@@ -1236,7 +1234,7 @@ function applyUpdate(stagingDir, repoDir, themeDirs = [], { platform, payloadPol
                     } catch (err) {
                         throw new PayloadIntegrityError(`integrity.json 写入后无法解析: ${err.message}`);
                     }
-                    const integFiles = parsedInteg && parsedInteg.files;
+                    const integFiles = parsedInteg?.files;
                     if (!integFiles || typeof integFiles !== 'object') {
                         throw new PayloadIntegrityError('integrity.json 缺少 files 映射');
                     }
@@ -1436,7 +1434,7 @@ async function runCli() {
 
 if (require.main === module) {
     runCli().catch((err) => {
-        console.error(err && err.message ? err.message : String(err));
+        console.error(err?.message ? err.message : String(err));
         process.exit(err && typeof err.exitCode === 'number' ? err.exitCode : 1);
     });
 } else {

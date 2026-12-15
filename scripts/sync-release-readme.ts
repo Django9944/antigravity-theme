@@ -105,7 +105,7 @@ export function parseChangelogReleases(changelogMarkdown: string): ChangelogRele
 
   for (const line of lines) {
     const versionMatch = /^##\s+v?(\d+\.\d+\.\d+(?:[+-][0-9A-Za-z.-]+)?)\b/.exec(line.trim());
-    if (versionMatch && versionMatch[1]) {
+    if (versionMatch?.[1]) {
       flush();
       currentVersion = versionMatch[1];
       currentLines = [];

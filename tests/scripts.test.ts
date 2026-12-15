@@ -11,13 +11,12 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -38,6 +37,7 @@ import {
 import { blendOver, oklch } from '../src/core/color.js';
 import { apcaContrast, wcagContrast, worstCaseGlassContrast } from '../src/core/contrast.js';
 import { buildAllThemes } from '../src/build.js';
+import { assertDefined } from './helpers/assert.js';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const tempDirs: string[] = [];
@@ -52,8 +52,10 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()!;
-    rmSync(dir, { recursive: true, force: true });
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 
@@ -550,15 +552,17 @@ describe('packRelease Purity & Version Enforcement', () => {
       expect(existsSync(resolve(dir, 'release', `.stage-${stageBase}`))).toBe(false);
     }
 
-    const expectedSums = res.archives.map((entry) => `${entry.checksum}  ${entry.name}`).join('\n') + '\n';
+    const expectedSums = `${res.archives.map((entry) => `${entry.checksum}  ${entry.name}`).join('\n')}\n`;
     expect(readFileSync(res.checksumsPath, 'utf8')).toBe(expectedSums);
     const pkgVer = (JSON.parse(readFileSync(resolve(ROOT_DIR, 'package.json'), 'utf8')) as { version: string }).version;
     const escapedVer = pkgVer.replace(/\./g, '\\.');
-    expect(basename(res.archives[0]!.archivePath)).toMatch(new RegExp(`^antigravity-theme-v${escapedVer}\\.zip$`));
-    expect(basename(res.archives[1]!.archivePath)).toMatch(
+    expect(basename(assertDefined(res.archives[0]).archivePath)).toMatch(
+      new RegExp(`^antigravity-theme-v${escapedVer}\\.zip$`),
+    );
+    expect(basename(assertDefined(res.archives[1]).archivePath)).toMatch(
       new RegExp(`^antigravity-theme-v${escapedVer}-macos\\.zip$`),
     );
-    expect(basename(res.archives[2]!.archivePath)).toMatch(
+    expect(basename(assertDefined(res.archives[2]).archivePath)).toMatch(
       new RegExp(`^antigravity-theme-v${escapedVer}-windows\\.zip$`),
     );
   });
@@ -623,7 +627,7 @@ describe('packRelease Purity & Version Enforcement', () => {
       const { dosDate, dosTime } = toDosDateTime(FIXED_SOURCE_DATE_EPOCH);
       second.archives.forEach((archive, index) => {
         const entries = readZipEntries(archive.archivePath);
-        expect(entries.map((entry) => entry.name)).toEqual([...expectedNames[index]!].sort(byCodeUnit));
+        expect(entries.map((entry) => entry.name)).toEqual([...assertDefined(expectedNames[index])].sort(byCodeUnit));
         for (const entry of entries) {
           expect(entry.extraLength, entry.name).toBe(0);
           expect([entry.dosDate, entry.dosTime], entry.name).toEqual([dosDate, dosTime]);
@@ -1864,7 +1868,8 @@ describe('Host CSS Selector Bidirectional Audit (OPT-12)', () => {
     const res = mod.auditCssSelectors({ rootDir: ROOT_DIR });
     expect(res.ok).toBe(true);
     expect(res.summary.hostTargetedRules).toBeGreaterThan(100);
-    expect(res.summary.matchedHostRules).toBeGreaterThan(10);
+    expect(res.summary.matchedHostRules).toBeGreaterThan(250);
+    expect(res.summary.hitRatePercent).toBeGreaterThanOrEqual(40);
     expect(res.summary.criticalMatched).toBe(res.summary.criticalTotal);
     expect(res.summary.styledTargetsMatched).toBe(res.summary.styledTargetsTotal);
     expect(res.summary.opaqueRulesChecked).toBeGreaterThan(0);

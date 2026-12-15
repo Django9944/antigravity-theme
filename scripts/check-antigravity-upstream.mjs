@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // @ts-check
-'use strict';
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -563,7 +562,7 @@ async function runCli() {
 
     // Only a newer, verified-compatible host may move verifiedHostVersion; a rollback never does.
     let manifestSync = null;
-    if (syncManifest && hostVersionStatus === 'new' && asarVerification && asarVerification.compatible) {
+    if (syncManifest && hostVersionStatus === 'new' && asarVerification?.compatible) {
         manifestSync = syncManifestHostVersion(MANIFEST_PATH, latestVersion);
     }
 
@@ -614,7 +613,7 @@ async function runCli() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
     runCli().catch((err) => {
-        console.error(err && err.message ? err.message : String(err));
+        console.error(err?.message ? err.message : String(err));
         process.exit(1);
     });
 }

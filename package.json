@@ -69,7 +69,7 @@
     "check:docs": "node scripts/check-doc-claims.mjs",
     "audit:css": "node scripts/audit-css-selectors.mjs",
     "check:suppressions": "node scripts/check-biome-suppressions.mjs",
-    "lint": "biome lint src core scripts tests",
+    "lint": "biome lint --error-on-warnings src core scripts tests",
     "format:check": "biome format src core scripts tests",
     "check:host-compat": "node scripts/check-host-compat.mjs",
     "check:host-upstream": "node scripts/check-antigravity-upstream.mjs",

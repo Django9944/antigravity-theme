@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // @ts-check
-'use strict';
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -144,7 +143,7 @@ function resolveReleaseBaseRef(rootDir, currentVersion) {
 export function collectPendingPatchInfo(rootDir = DEFAULT_ROOT) {
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
     const currentVersion = String(pkg.version || '').trim();
-    const packageName = String(pkg.name || '').trim();
+    const _packageName = String(pkg.name || '').trim();
     const nextPatchVersion = bumpPatchVersion(currentVersion);
     const headSha = gitText(rootDir, ['rev-parse', 'HEAD']);
     const shortHeadSha = headSha.slice(0, 7);

@@ -727,7 +727,15 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
                 fuse_flag = fuses.get("asarIntegrityValidationEnabled")
                 fuse_label = "Enabled (BLOCKED)" if fuse_flag is True else ("Disabled (safe)" if fuse_flag is False else "Unavailable")
                 plist_match = fuses.get("plistHeaderMatch")
-                plist_label = "Match" if plist_match is True else ("Mismatch" if plist_match is False else "N/A")
+                plist_label = (
+                    "Match"
+                    if plist_match is True
+                    else (
+                        "Mismatch (expected when patched)"
+                        if (plist_match is False and str(status or "").startswith("PATCHED_"))
+                        else ("Mismatch" if plist_match is False else "N/A")
+                    )
+                )
                 print("--- Antigravity Theme Doctor (Python fallback) ---")
                 print(f"Theme Version  : {manifest.get('version')} ({manifest.get('repo')})")
                 print(f"Platform       : {platform.system()}/{platform.machine()} (Python {platform.python_version()})")
@@ -768,7 +776,7 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
             bounds_ok = verify_all_bounds(buf, data_start, tree)
             has_candidates = (
                 "_ctCandidates" in content
-                and "require('path')" in content
+                and ("require('node:path')" in content or "require('path')" in content)
                 and "app.getPath('userData')" in content
             )
             if has_current and has_anchor and has_candidates and integ_ok and bounds_ok:

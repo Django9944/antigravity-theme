@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { blendOver } from '../src/core/color.js';
 import { apcaContrast, wcagContrast, worstCaseGlassContrast } from '../src/core/contrast.js';
 import { VARIANTS } from '../src/variants.js';
-import { parseCssVariableBlocks } from './schema.test.js';
+import { assertDefined } from './helpers/assert.js';
+import { parseCssVariableBlocks } from './helpers/css-blocks.js';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_DIR = resolve(ROOT_DIR, 'dist');
@@ -93,10 +94,10 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
           ['userBubbleBg', val(theme.agent, 'userBubbleBg')],
           ['selected@shell', selectedOnShell],
           ['hover@shell', hoverOnShell],
-          ['reduced.shell', reducedVars.get('--agy-glass-bg-shell')!],
-          ['reduced.canvas', reducedVars.get('--agy-glass-bg-canvas')!],
-          ['reduced.card', reducedVars.get('--agy-glass-bg-card')!],
-          ['reduced.popover', reducedVars.get('--agy-glass-bg-popover')!],
+          ['reduced.shell', assertDefined(reducedVars.get('--agy-glass-bg-shell'), '--agy-glass-bg-shell')],
+          ['reduced.canvas', assertDefined(reducedVars.get('--agy-glass-bg-canvas'), '--agy-glass-bg-canvas')],
+          ['reduced.card', assertDefined(reducedVars.get('--agy-glass-bg-card'), '--agy-glass-bg-card')],
+          ['reduced.popover', assertDefined(reducedVars.get('--agy-glass-bg-popover'), '--agy-glass-bg-popover')],
         ] as const;
 
         for (const [name, bg] of solidBackdrops) {
@@ -179,16 +180,22 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
 
         // Mermaid node text (>= 65), edges (>= 30), and opaque sequence note text (>= 75)
         assertSignedApca(
-          mermaid.themeVariables['primaryTextColor']!,
-          mermaid.themeVariables['primaryColor']!,
+          assertDefined(mermaid.themeVariables.primaryTextColor, 'mermaid.primaryTextColor'),
+          assertDefined(mermaid.themeVariables.primaryColor, 'mermaid.primaryColor'),
           65,
           isDark,
           'mermaid.primaryText',
         );
-        assertSignedApca(mermaid.themeVariables['lineColor']!, canvas, 30, isDark, 'mermaid.lineColor');
         assertSignedApca(
-          mermaid.themeVariables['noteTextColor']!,
-          mermaid.themeVariables['noteBkgColor']!,
+          assertDefined(mermaid.themeVariables.lineColor, 'mermaid.lineColor'),
+          canvas,
+          30,
+          isDark,
+          'mermaid.lineColor',
+        );
+        assertSignedApca(
+          assertDefined(mermaid.themeVariables.noteTextColor, 'mermaid.noteTextColor'),
+          assertDefined(mermaid.themeVariables.noteBkgColor, 'mermaid.noteBkgColor'),
           75,
           isDark,
           'mermaid.noteText',
@@ -228,7 +235,7 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
 
       it('L4 Status badges, solid CTAs, agent/subagent accents & 5-tier Alerts (>= 60) pass', () => {
         for (const level of ['info', 'success', 'warning', 'danger'] as const) {
-          const st = theme.status[level]!;
+          const st = assertDefined(theme.status[level], `status.${level}`);
           for (const [bgName, baseBg] of [
             ['canvas', canvas],
             ['card', card],
@@ -260,7 +267,7 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
         for (const key of ['runningAccent', 'doneAccent', 'errorAccent', 'subagentWorking', 'subagentDone']) {
           assertSignedApca(val(theme.agent, key), card, 58, isDark, `agent.${key}@card`);
         }
-        const importantAlert = theme.artifact.alerts['important']!;
+        const importantAlert = assertDefined(theme.artifact.alerts.important, 'artifact.alerts.important');
         const waitingCardBg = blendOver(val(importantAlert, 'bg'), card);
         assertSignedApca(
           val(theme.agent, 'subagentWaiting'),
@@ -272,7 +279,7 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
 
         // 5-tier Artifact Alerts (strict >= 60 title per Doc 05, >= 75 prose)
         for (const alertName of ['note', 'tip', 'important', 'warning', 'caution'] as const) {
-          const alert = theme.artifact.alerts[alertName]!;
+          const alert = assertDefined(theme.artifact.alerts[alertName], `artifact.alerts.${alertName}`);
           const compositedAlertBg = blendOver(val(alert, 'bg'), canvas);
           assertSignedApca(val(alert, 'fg'), compositedAlertBg, 60, isDark, `alert.${alertName}.fg`);
           expect(wcagContrast(val(alert, 'fg'), compositedAlertBg)).toBeGreaterThanOrEqual(4.5);
@@ -282,11 +289,11 @@ describe('Accessibility & High-Opacity Matte Glass Contrast Gates on dist/ (Laye
 
       it('L5 Focus Rings (APCA >= 35, WCAG >= 3.0) and Borders (APCA >= 20) meet accessibility gates', () => {
         const focusRings = [
-          ['focusRing', baseVars.get('--color-ring-primary')!],
-          ['ring-info', baseVars.get('--color-ring-info')!],
-          ['ring-success', baseVars.get('--color-ring-success')!],
-          ['ring-warning', baseVars.get('--color-ring-warning')!],
-          ['ring-danger', baseVars.get('--color-ring-danger')!],
+          ['focusRing', assertDefined(baseVars.get('--color-ring-primary'), '--color-ring-primary')],
+          ['ring-info', assertDefined(baseVars.get('--color-ring-info'), '--color-ring-info')],
+          ['ring-success', assertDefined(baseVars.get('--color-ring-success'), '--color-ring-success')],
+          ['ring-warning', assertDefined(baseVars.get('--color-ring-warning'), '--color-ring-warning')],
+          ['ring-danger', assertDefined(baseVars.get('--color-ring-danger'), '--color-ring-danger')],
         ] as const;
 
         for (const [name, ringHex] of focusRings) {

@@ -125,7 +125,7 @@ export function resolveShadow(shadow: GlassShadowSpec): ResolvedShadow {
  */
 export function hexToRgb(hex: string): { r: number; g: number; b: number; a: number } {
   const match = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(hex.trim());
-  if (!match || !match[1]) {
+  if (!match?.[1]) {
     throw new Error(`Invalid sRGB hex color: "${hex}"`);
   }
   const rgbHex = match[1];

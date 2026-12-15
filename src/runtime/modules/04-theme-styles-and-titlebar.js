@@ -8,15 +8,13 @@ import {
     isDarkMode,
     isEffectiveDark,
     LEGACY_STYLE_ID,
-    parseCssColor,
-    readCssVarHex,
     STYLE_BASE_ID,
     STYLE_DARK_ID,
     STYLE_VARS_ID,
     saveThemePref,
-    themeVarsCssFor,
-    toHex
-} from './03-theme-prefs-and-color.js';
+    themeVarsCssFor
+} from './03a-theme-prefs.js';
+import { parseCssColor, readCssVarHex, toHex } from './03b-color-and-xterm.js';
 import { resetModalChromeState, syncAuxPaneState, syncModalChrome } from './05-modal-chrome.js';
 import { updateSelectorUI } from './06-switcher-ui.js';
 
@@ -64,7 +62,7 @@ export function ensureThemeAttributes(themeId) {
                 removeAttrIfPresent(root, 'data-ag-glass');
             }
         }
-    } catch (e) {}
+    } catch (_e) {}
 }
 
 function setStyleDisabled(el, disabled) {
@@ -204,9 +202,9 @@ export function compositeOverBase(overlayColor, baseColor) {
 export function safeSetTitleBarOverlay(overlay, forceSurfaceSync = false) {
     try {
         window.electronNative?.setTitleBarOverlay?.(overlay);
-    } catch (e) {}
+    } catch (_e) {}
     try {
-        const rawColor = overlay && overlay.color;
+        const rawColor = overlay?.color;
         if (rawColor) {
             let hex = rawColor;
             if (!/^#[0-9a-fA-F]{6}$/.test(hex)) {
@@ -221,7 +219,7 @@ export function safeSetTitleBarOverlay(overlay, forceSurfaceSync = false) {
                 }
             }
         }
-    } catch (e) {}
+    } catch (_e) {}
 }
 
 export function enforceTitleBarColor(force = false) {
@@ -255,8 +253,8 @@ export function installTitleBarOverlayGuard() {
             if (!wcvDesc || wcvDesc.writable || wcvDesc.set) {
                 const origSetThemeColor = wcv.setThemeColor.bind(wcv);
                 wcv.__antigravityOriginalSetThemeColor = origSetThemeColor;
-                wcv.setThemeColor = function (hex, ...rest) {
-                    if (rt.modalChromeActive && rt.activeModalOverlay && rt.activeModalOverlay.color) {
+                wcv.setThemeColor = (hex, ...rest) => {
+                    if (rt.modalChromeActive && rt.activeModalOverlay?.color) {
                         return origSetThemeColor(rt.activeModalOverlay.color, ...rest);
                     }
                     if (
@@ -272,7 +270,7 @@ export function installTitleBarOverlayGuard() {
                 wcv.__antigravitySurfaceColorGuardInstalled = true;
             }
         }
-    } catch (e) {}
+    } catch (_e) {}
     if (titleBarGuardUnwritable) return false;
     if (typeof native.setTitleBarOverlay !== 'function') return false;
     if (native.__antigravityTitleBarGuardInstalled) return true;
@@ -288,7 +286,7 @@ export function installTitleBarOverlayGuard() {
     const original = native.setTitleBarOverlay.bind(native);
     try {
         native.__antigravityOriginalSetTitleBarOverlay = original;
-        native.setTitleBarOverlay = function (...args) {
+        native.setTitleBarOverlay = (...args) => {
             if (rt.modalChromeActive && rt.activeModalOverlay) {
                 return original(rt.activeModalOverlay);
             }
@@ -296,7 +294,7 @@ export function installTitleBarOverlayGuard() {
         };
         native.__antigravityTitleBarGuardInstalled = true;
         return true;
-    } catch (e) {
+    } catch (_e) {
         titleBarGuardUnwritable = true;
         return false;
     }
@@ -307,16 +305,16 @@ onDispose(() => {
     removeDomByIds([STYLE_VARS_ID, STYLE_BASE_ID, STYLE_DARK_ID, LEGACY_STYLE_ID]);
     try {
         const native = window.electronNative;
-        if (native && native.__antigravityOriginalSetTitleBarOverlay) {
+        if (native?.__antigravityOriginalSetTitleBarOverlay) {
             native.setTitleBarOverlay = native.__antigravityOriginalSetTitleBarOverlay;
             delete native.__antigravityTitleBarGuardInstalled;
             delete native.__antigravityOriginalSetTitleBarOverlay;
         }
-        const wcv = native && native.wcvBrowser;
-        if (wcv && wcv.__antigravityOriginalSetThemeColor) {
+        const wcv = native?.wcvBrowser;
+        if (wcv?.__antigravityOriginalSetThemeColor) {
             wcv.setThemeColor = wcv.__antigravityOriginalSetThemeColor;
             delete wcv.__antigravitySurfaceColorGuardInstalled;
             delete wcv.__antigravityOriginalSetThemeColor;
         }
-    } catch (e) {}
+    } catch (_e) {}
 });
