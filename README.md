@@ -30,7 +30,7 @@
 
 ### 3-Step Desktop Onboarding
 
-1. **Download**: Grab **`antigravity-theme-v0.5.3-macos.zip`** or **`antigravity-theme-v0.5.3-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
+1. **Download**: Grab **`antigravity-theme-v0.5.4-macos.zip`** or **`antigravity-theme-v0.5.4-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
 2. **One-Click Install (Double-Click Launchers)**:
 
 | Action | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -220,7 +220,7 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 
 ## Project Status & Local Development
 
-- **Current Version**: `v0.5.3`
+- **Current Version**: `v0.5.4`
 - **Distribution**: [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) (`ZIP` bundles + `SHA256SUMS.txt`) & [npm (`@django9944/antigravity-theme`)](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **License**: [MIT License](./LICENSE)
 
@@ -256,7 +256,11 @@ pnpm preview          # Launch interactive 3-pane preview at http://127.0.0.1:41
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.5.3](https://github.com/Django9944/antigravity-theme/releases/tag/v0.5.3) (Latest Release)
+### [v0.5.4](https://github.com/Django9944/antigravity-theme/releases/tag/v0.5.4) (Latest Release)
+
+- Automated patch release: refactor(runtime): fix 2.40.0 pane.maximize health, expand DOM fixtures, zero-warning lint, and polish doctor UX (#123) (`1664a4e`)
+
+### [v0.5.3](https://github.com/Django9944/antigravity-theme/releases/tag/v0.5.3)
 
 - Automated patch release: chore(host): sync verifiedHostVersion to 2.40.0 (#116) (`3386ce1`); fix(installer): guard missing Uninstall registry properties under StrictMode (#115) (`118b2d0`)
 

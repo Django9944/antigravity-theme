@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.4
+
+### Patch Changes
+
+- Automated patch release: refactor(runtime): fix 2.40.0 pane.maximize health, expand DOM fixtures, zero-warning lint, and polish doctor UX (#123) (`1664a4e`)
+
 ## 0.5.3
 
 ### Patch Changes
