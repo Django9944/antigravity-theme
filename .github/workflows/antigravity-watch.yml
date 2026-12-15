@@ -321,6 +321,7 @@ jobs:
                 }
               }
               core.setOutput('pr_url', process.env.EXISTING_PR_URL || '');
+              core.setOutput('pr_number', process.env.EXISTING_PR_NUMBER || '');
               return;
             }
 
@@ -333,6 +334,7 @@ jobs:
             const remoteExists = execSync(`git ls-remote --heads origin ${syncBranch}`, { encoding: 'utf8' }).trim();
             if (!remoteExists) {
               core.setOutput('pr_url', '');
+              core.setOutput('pr_number', '');
               return;
             }
             const title = `chore(host): sync verifiedHostVersion to ${ver}`.slice(0, 256);
@@ -401,6 +403,7 @@ jobs:
             }
 
             core.setOutput('pr_url', prUrl);
+            core.setOutput('pr_number', prNumber ? String(prNumber) : '');
 
       - name: Check existing tracking Issue state
         id: issue_state
@@ -431,6 +434,7 @@ jobs:
           ISSUE_NUM: ${{ steps.issue_state.outputs.issue_num }}
           ALREADY_TRACKED: ${{ steps.issue_state.outputs.already_tracked }}
           HOST_PR_URL: ${{ steps.host_pr.outputs.pr_url }}
+          HOST_PR_NUMBER: ${{ steps.host_pr.outputs.pr_number }}
           IS_NEW: ${{ needs.probe.outputs.is_new }}
           HOST_VERSION_STATUS: ${{ needs.probe.outputs.host_version_status }}
           FORCE_VERIFY: ${{ github.event.inputs.force_verify_asar == true }}
@@ -470,7 +474,9 @@ jobs:
             exit 0
           fi
 
+          TRACKER_NUM=""
           if [ -n "$ISSUE_NUM" ]; then
+            TRACKER_NUM="$ISSUE_NUM"
             gh issue edit "$ISSUE_NUM" --body "$BODY"
             if [ "$ALREADY_TRACKED" != "true" ]; then
               COMMENT_BODY="$(node --input-type=module -e '
@@ -485,7 +491,16 @@ jobs:
               gh issue comment "$ISSUE_NUM" --body "$COMMENT_BODY"
             fi
           else
-            gh issue create --title "$TITLE" --body "$BODY"
+            CREATED_URL="$(gh issue create --title "$TITLE" --body "$BODY")"
+            TRACKER_NUM="${CREATED_URL##*/}"
+          fi
+
+          if [ "$COMPAT" = "true" ] && [ -n "$HOST_PR_NUMBER" ] && printf '%s' "$TRACKER_NUM" | grep -Eq '^[0-9]+$'; then
+            CURRENT_PR_BODY="$(gh pr view "$HOST_PR_NUMBER" --json body --jq '.body')"
+            if ! printf '%s' "$CURRENT_PR_BODY" | grep -Eq "(^|[[:space:]])Closes #${TRACKER_NUM}([[:space:]]|$)"; then
+              UPDATED_PR_BODY="$(printf '%s\n\nCloses #%s' "$CURRENT_PR_BODY" "$TRACKER_NUM")"
+              gh pr edit "$HOST_PR_NUMBER" --body "$UPDATED_PR_BODY"
+            fi
           fi
 
           if [ "$COMPAT" != "true" ]; then
@@ -533,4 +548,40 @@ jobs:
               context,
               workflowName: process.env.WORKFLOW_NAME || 'Antigravity Host Watch',
               failedJobs,
+            });
+
+  resolve-alert:
+    name: Resolve Workflow Failure Alert
+    needs: [probe, report]
+    if: ${{ always() && needs.probe.result != 'failure' && needs.probe.result != 'cancelled' && needs.report.result != 'failure' && needs.report.result != 'cancelled' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout alert helper (no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/workflow-failure-alert.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Auto-close resolved workflow failure alert issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          WORKFLOW_NAME: ${{ github.workflow }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+            const { resolveFailureAlert } = await import(
+              pathToFileURL(path.resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/workflow-failure-alert.mjs')).href
+            );
+            await resolveFailureAlert({
+              github,
+              context,
+              workflowName: process.env.WORKFLOW_NAME || 'Antigravity Host Watch',
             });

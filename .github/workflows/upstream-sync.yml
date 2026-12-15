@@ -333,29 +333,45 @@ jobs:
             });
 
             const nonPrIssues = allIssues.filter((i) => !i.pull_request);
-            if (nonPrIssues.some((i) => i.title === issueTitle)) {
-              return;
+            let trackerNumber = 0;
+            const existingSameTitle = nonPrIssues.find((i) => i.title === issueTitle);
+            if (existingSameTitle) {
+              if (existingSameTitle.state === 'open') {
+                trackerNumber = existingSameTitle.number;
+              }
+            } else {
+              const openTracker = nonPrIssues.find((i) => i.state === 'open');
+              if (openTracker) {
+                await github.rest.issues.update({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: openTracker.number,
+                  title: issueTitle,
+                  body: issueBody,
+                });
+                trackerNumber = openTracker.number;
+              } else {
+                const createdIssue = await github.rest.issues.create({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  title: issueTitle,
+                  labels: ['upstream-sync'],
+                  body: issueBody,
+                });
+                trackerNumber = createdIssue.data.number;
+              }
             }
 
-            const openTracker = nonPrIssues.find((i) => i.state === 'open');
-            if (openTracker) {
-              await github.rest.issues.update({
+            if (prNumber > 0 && trackerNumber > 0) {
+              const closesMarker = `Closes #${trackerNumber}`;
+              const updatedPrBody = body.includes(closesMarker) ? body : `${body}\n\n${closesMarker}`;
+              await github.rest.pulls.update({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                issue_number: openTracker.number,
-                title: issueTitle,
-                body: issueBody,
+                pull_number: prNumber,
+                body: updatedPrBody,
               });
-              return;
             }
-
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: issueTitle,
-              labels: ['upstream-sync'],
-              body: issueBody,
-            });
 
   close-converged:
     name: Auto-close Converged Upstream Sync Issues
@@ -451,4 +467,40 @@ jobs:
               context,
               workflowName: process.env.WORKFLOW_NAME || 'Upstream Antigravity App Sync',
               failedJobs,
+            });
+
+  resolve-alert:
+    name: Resolve Workflow Failure Alert
+    needs: [check-upstream, open-sync-pr, close-converged]
+    if: ${{ always() && needs.check-upstream.result != 'failure' && needs.check-upstream.result != 'cancelled' && needs.open-sync-pr.result != 'failure' && needs.open-sync-pr.result != 'cancelled' && needs.close-converged.result != 'failure' && needs.close-converged.result != 'cancelled' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout alert helper (no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/workflow-failure-alert.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Auto-close resolved workflow failure alert issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          WORKFLOW_NAME: ${{ github.workflow }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+            const { resolveFailureAlert } = await import(
+              pathToFileURL(path.resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/workflow-failure-alert.mjs')).href
+            );
+            await resolveFailureAlert({
+              github,
+              context,
+              workflowName: process.env.WORKFLOW_NAME || 'Upstream Antigravity App Sync',
             });

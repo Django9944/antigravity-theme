@@ -15,6 +15,18 @@ function safeCode(value) {
 }
 
 /**
+ * Builds the deterministic issue title for a workflow failure alert.
+ * @param {string} workflowName
+ * @returns {string}
+ */
+export function buildFailureAlertTitle(workflowName) {
+  const cleanName = String(workflowName || 'Workflow')
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+  return `[Workflow Alert] ${cleanName}`.slice(0, 256);
+}
+
+/**
  * Builds the title, body, marker, and label for a workflow failure alert issue.
  * @param {{
  *   workflowName: string;
@@ -27,8 +39,10 @@ function safeCode(value) {
  * }} input
  */
 export function buildFailureAlertIssue(input) {
-  const workflowName = String(input.workflowName || 'Workflow').replace(/[\r\n]+/g, ' ').trim();
-  const title = `[Workflow Alert] ${workflowName}`.slice(0, 256);
+  const workflowName = String(input.workflowName || 'Workflow')
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+  const title = buildFailureAlertTitle(workflowName);
   const marker = `<!-- workflow-alert:${workflowName} -->`;
   const failedJobs = Array.isArray(input.failedJobs) ? input.failedJobs.filter(Boolean) : [];
   const jobsText = failedJobs.length > 0 ? failedJobs.map((job) => safeCode(job)).join(', ') : '_unknown_';
@@ -153,4 +167,51 @@ export async function upsertFailureAlert({ github, context, workflowName, failed
     labels: [spec.label],
   });
   return { action: 'created', issueNumber: created.data.number };
+}
+
+/**
+ * Comments on and closes an open bot-authored failure alert issue once the workflow recovers.
+ * Intended to be imported inside `actions/github-script`.
+ * @param {{
+ *   github: any;
+ *   context: any;
+ *   workflowName: string;
+ * }} params
+ */
+export async function resolveFailureAlert({ github, context, workflowName }) {
+  const { owner, repo } = context.repo;
+  const cleanName = String(workflowName || 'Workflow')
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+  const title = buildFailureAlertTitle(cleanName);
+  const serverUrl = process.env.GITHUB_SERVER_URL || 'https://github.com';
+  const runUrl = `${serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+
+  const openIssues = await github.paginate(github.rest.issues.listForRepo, {
+    owner,
+    repo,
+    state: 'open',
+    labels: ALERT_LABEL,
+    per_page: 100,
+  });
+  const existing = findExistingAlertIssue(openIssues, title);
+
+  if (!existing) {
+    return { action: 'none', issueNumber: null };
+  }
+
+  await github.rest.issues.createComment({
+    owner,
+    repo,
+    issue_number: existing.number,
+    body: `✅ Workflow **${cleanName}** succeeded on \`${context.ref || 'unknown'}\`: ${runUrl}\n\nAuto-closing this failure alert issue.`,
+  });
+  await github.rest.issues.update({
+    owner,
+    repo,
+    issue_number: existing.number,
+    state: 'closed',
+    state_reason: 'completed',
+  });
+  return { action: 'closed', issueNumber: existing.number };
 }

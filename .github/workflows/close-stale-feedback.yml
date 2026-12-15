@@ -92,3 +92,39 @@ jobs:
               workflowName: process.env.WORKFLOW_NAME || 'Close Stale Feedback PRs',
               failedJobs,
             });
+
+  resolve-alert:
+    name: Resolve Workflow Failure Alert
+    needs: [close-stale-feedback]
+    if: ${{ always() && needs.close-stale-feedback.result != 'failure' && needs.close-stale-feedback.result != 'cancelled' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout alert helper (no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/workflow-failure-alert.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Auto-close resolved workflow failure alert issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          WORKFLOW_NAME: ${{ github.workflow }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+            const { resolveFailureAlert } = await import(
+              pathToFileURL(path.resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/workflow-failure-alert.mjs')).href
+            );
+            await resolveFailureAlert({
+              github,
+              context,
+              workflowName: process.env.WORKFLOW_NAME || 'Close Stale Feedback PRs',
+            });
