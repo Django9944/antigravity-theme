@@ -96,6 +96,8 @@ export const SELF_SELECTORS = Object.freeze({
     swatchBase: '.ag-swatch-base',
     swatchAccent: '.ag-swatch-accent',
     updateBanner: '#antigravity-theme-update-banner',
+    autoHealBanner: '#antigravity-theme-autoheal-banner',
+    autoHealDetail: '#antigravity-theme-autoheal-detail',
     followSystemBtn: '#antigravity-theme-follow-system',
     glassBtn: '#antigravity-theme-glass-mode'
 });

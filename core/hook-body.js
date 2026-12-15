@@ -62,6 +62,19 @@ try {
             return null;
         }
     };
+    const _ctReadAutoHealAlert = (themeDir) => {
+        if (!themeDir) return null;
+        try {
+            const _statePath = path_.join(path_.dirname(themeDir), 'autoheal-notify.state');
+            const _st = fs_.statSync(_statePath);
+            if (_st.size <= 0 || _st.size > 256) return null;
+            const _raw = fs_.readFileSync(_statePath, 'utf8').trim();
+            const _m = /^(PERMISSION_DENIED|ANCHOR_MISSING)\s+host=([^\s\r\n]{1,64})/.exec(_raw);
+            return _m ? { code: _m[1], host: _m[2] } : null;
+        } catch (_e) {
+            return null;
+        }
+    };
     const _ctLog = (themeDir, line) => {
         try {
             if (!themeDir || typeof fs_.appendFileSync !== 'function') return;
@@ -228,7 +241,9 @@ try {
             }
             const _js = _jsEntry ? _jsEntry.content : null;
             if (_js?.trim()) {
-                const _execPromise = win.webContents.executeJavaScript(_js, true);
+                const _ahAlert = _ctReadAutoHealAlert(_themeDir);
+                const _jsWithAlert = `window.__antigravityThemeAutoHealAlert=${JSON.stringify(_ahAlert)};\n${_js}`;
+                const _execPromise = win.webContents.executeJavaScript(_jsWithAlert, true);
                 if (_execPromise && typeof _execPromise.then === 'function') {
                     let _timer = null;
                     let _settled = false;

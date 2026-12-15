@@ -1,4 +1,5 @@
 import { ARIA_PRIMITIVES, PANE_TOOLBAR_SELECTOR, rt, SELF_SELECTORS } from './01-bootstrap-selectors.js';
+import { renderAutoHealAlertUI } from './02-update-badge.js';
 import {
     activeThemeId,
     getTheme,
@@ -139,6 +140,7 @@ export function updateSelectorUI(activeId) {
                   ? 'rgba(255, 255, 255, 0.06)'
                   : 'rgba(15, 23, 42, 0.04)';
     }
+    renderAutoHealAlertUI(isDarkTheme);
 }
 
 function sameElementList(a, b) {
@@ -232,6 +234,10 @@ export function getDropdownMenuItems(dropdown) {
     const banner = dropdown.querySelector(SELF_SELECTORS.updateBanner);
     if (banner && banner.style.display !== 'none') {
         items.push(banner);
+    }
+    const ahBanner = dropdown.querySelector(SELF_SELECTORS.autoHealBanner);
+    if (ahBanner && ahBanner.style.display !== 'none') {
+        items.push(ahBanner);
     }
     return items;
 }
