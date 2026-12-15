@@ -1,7 +1,11 @@
 name: Issue Comment Commands
 
 on:
-  issue_comment:
+  # Safe: only runs on non-PR open issues for OWNER/MEMBER/COLLABORATOR,
+  # sparse-checkouts only `.github/scripts/issue-commands.mjs` from `main`
+  # with `persist-credentials: false`, runs no package install, and
+  # re-verifies write/maintain/admin permission via API before closing.
+  issue_comment: # zizmor: ignore[dangerous-triggers]
     types: [created]
 
 permissions: {}
@@ -9,7 +13,11 @@ permissions: {}
 jobs:
   handle-command:
     name: Handle Issue Comment Command
-    if: ${{ !github.event.issue.pull_request && github.event.issue.state == 'open' && startsWith(github.event.comment.body, '/close') }}
+    if: >-
+      !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+      startsWith(github.event.comment.body, '/close')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
