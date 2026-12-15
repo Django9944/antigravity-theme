@@ -1,5 +1,5 @@
 import { GLASS_INTENSITIES, listen, onDispose, PANE_TOOLBAR_SELECTOR, removeDomByIds, rt } from './01-bootstrap-selectors.js';
-import { checkThemeUpdateOnce, renderUpdateBadgeUI, resolveTrustedReleaseUrl } from './02-update-badge.js';
+import { checkThemeUpdateOnce, renderAutoHealAlertUI, renderUpdateBadgeUI, resolveTrustedReleaseUrl } from './02-update-badge.js';
 import { activeThemeId, getTheme, isEffectiveDark, renderThemeIcon, resolveSelectorDark, THEMES, themeNameFor } from './03a-theme-prefs.js';
 import { applyTheme, enforceTitleBarColor } from './04-theme-styles-and-titlebar.js';
 import {
@@ -180,6 +180,33 @@ export function mountThemeSelector(toolbarsInput, asFallback = false) {
     };
     dropdown.appendChild(updateBanner);
 
+    const ahBanner = document.createElement('div');
+    ahBanner.id = 'antigravity-theme-autoheal-banner';
+    ahBanner.setAttribute('role', 'menuitem');
+    ahBanner.setAttribute('tabindex', '-1');
+    ahBanner.setAttribute('aria-expanded', 'false');
+    ahBanner.setAttribute('aria-controls', 'antigravity-theme-autoheal-detail');
+    ahBanner.style.cssText = `display:none;align-items:center;justify-content:center;text-align:center;margin-top:4px;padding:5px 8px;border-radius:6px;font-size:11px;font-weight:600;line-height:1.25;color:${modeHintDark ? '#FCD34D' : '#B45309'};background:${modeHintDark ? 'rgba(245,158,11,.16)' : 'rgba(245,158,11,.12)'};cursor:pointer;user-select:none;pointer-events:auto;transition:background-color .15s ease`;
+    applyNoDragStyle(ahBanner);
+
+    const ahDetail = document.createElement('div');
+    ahDetail.id = 'antigravity-theme-autoheal-detail';
+    ahDetail.style.cssText = `display:none;margin-top:4px;padding:6px 8px;border-radius:6px;border:1px solid ${modeHintDark ? 'rgba(245,158,11,.28)' : 'rgba(217,119,6,.25)'};font-size:10.5px;line-height:1.4;color:${modeHintDark ? 'rgba(254,243,199,.92)' : '#78350F'};background:${modeHintDark ? 'rgba(245,158,11,.10)' : 'rgba(245,158,11,.08)'};word-break:break-word;user-select:text;pointer-events:auto`;
+    applyNoDragStyle(ahDetail);
+
+    function toggleAutoHealDetail() {
+        const nextOpen = ahDetail.style.display !== 'block';
+        ahDetail.style.display = nextOpen ? 'block' : 'none';
+        ahBanner.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+    }
+    ahBanner.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleAutoHealDetail();
+    };
+    dropdown.appendChild(ahBanner);
+    dropdown.appendChild(ahDetail);
+
     btn.onclick = (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -220,6 +247,10 @@ export function mountThemeSelector(toolbarsInput, asFallback = false) {
             const focusedItem = items[Math.max(curIdx, 0)];
             if (focusedItem && focusedItem.id === 'antigravity-theme-update-banner') {
                 openUpdateBanner(true);
+                return;
+            }
+            if (focusedItem && focusedItem.id === 'antigravity-theme-autoheal-banner') {
+                toggleAutoHealDetail();
                 return;
             }
             if (focusedItem?.dataset.themeId) {
@@ -272,6 +303,7 @@ export function mountThemeSelector(toolbarsInput, asFallback = false) {
     }
     updateSelectorUI(currentId);
     renderUpdateBadgeUI();
+    renderAutoHealAlertUI(resolveSelectorDark(currentId));
     checkThemeUpdateOnce();
     if (currentId !== 'stock') {
         enforceTitleBarColor(true);

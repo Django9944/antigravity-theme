@@ -101,6 +101,8 @@ itemText: '.antigravity-theme-item-text',
 swatchBase: '.ag-swatch-base',
 swatchAccent: '.ag-swatch-accent',
 updateBanner: '#antigravity-theme-update-banner',
+autoHealBanner: '#antigravity-theme-autoheal-banner',
+autoHealDetail: '#antigravity-theme-autoheal-detail',
 followSystemBtn: '#antigravity-theme-follow-system',
 glassBtn: '#antigravity-theme-glass-mode'
 });
@@ -168,14 +170,60 @@ if (r[i] < l[i]) return false;
 }
 return false;
 }
-function renderUpdateBadgeUI() {
+function getAutoHealAlert() {
+try {
+const raw = window.__antigravityThemeAutoHealAlert;
+if (!raw || typeof raw !== 'object') return null;
+if (raw.code !== 'PERMISSION_DENIED' && raw.code !== 'ANCHOR_MISSING') return null;
+const host = typeof raw.host === 'string' && raw.host.trim() ? raw.host.trim().slice(0, 64) : '';
+return { code: raw.code, host };
+} catch (_e) {
+return null;
+}
+}
+function renderAutoHealAlertUI(isDarkTheme) {
+const ahAlert = getAutoHealAlert();
+const hasUpdate = Boolean(latestUpdateInfo?.hasUpdate && latestUpdateInfo.tag);
 const dot = document.getElementById('antigravity-theme-update-dot');
+if (dot) {
+if (hasUpdate) {
+dot.style.display = 'block';
+dot.style.background = '#3B82F6';
+} else if (ahAlert) {
+dot.style.display = 'block';
+dot.style.background = '#F59E0B';
+} else {
+dot.style.display = 'none';
+}
+}
+const banner = document.getElementById('antigravity-theme-autoheal-banner');
+const detail = document.getElementById('antigravity-theme-autoheal-detail');
+if (!banner) return;
+if (!ahAlert) {
+banner.style.display = 'none';
+banner.setAttribute('aria-expanded', 'false');
+if (detail) detail.style.display = 'none';
+return;
+}
+const dark = typeof isDarkTheme === 'boolean' ? isDarkTheme : Boolean(rt.lastEffectiveDark);
+const isPerm = ahAlert.code === 'PERMISSION_DENIED';
+banner.style.display = 'flex';
+banner.style.color = dark ? '#FCD34D' : '#B45309';
+banner.style.background = dark ? 'rgba(245, 158, 11, 0.16)' : 'rgba(245, 158, 11, 0.12)';
+banner.textContent = isPerm ? '自动自愈受限（需授予 App 管理权限）· 查看指引' : '宿主更新导致锚点变更 · 查看指引';
+if (detail) {
+detail.style.color = dark ? 'rgba(254, 243, 199, 0.92)' : '#78350F';
+detail.style.background = dark ? 'rgba(245, 158, 11, 0.10)' : 'rgba(245, 158, 11, 0.08)';
+detail.style.borderColor = dark ? 'rgba(245, 158, 11, 0.28)' : 'rgba(217, 119, 6, 0.25)';
+detail.textContent = isPerm
+? '系统设置 → 隐私与安全性 → App 管理 → 允许 AntigravityThemeAutoHeal，或运行 ./install.sh --doctor 检查'
+: `${ahAlert.host ? `Antigravity ${ahAlert.host}：` : ''}请运行 ./install.sh --update 或 ./install.sh --doctor 检查兼容性`;
+}
+}
+function renderUpdateBadgeUI() {
 const banner = document.getElementById('antigravity-theme-update-banner');
 const btn = document.getElementById('antigravity-theme-btn');
 const hasUpdate = Boolean(latestUpdateInfo?.hasUpdate && latestUpdateInfo.tag);
-if (dot) {
-dot.style.display = hasUpdate ? 'block' : 'none';
-}
 if (banner) {
 if (hasUpdate) {
 banner.style.display = 'flex';
@@ -189,6 +237,7 @@ banner.style.display = 'none';
 if (btn && hasUpdate && !btn.title.includes(latestUpdateInfo.tag)) {
 btn.title = `${btn.title} · 有新版本 ${latestUpdateInfo.tag}`;
 }
+renderAutoHealAlertUI();
 }
 function persistFailedUpdateCheck() {
 const info = {
@@ -1409,6 +1458,7 @@ glassMode !== 'default'
 ? 'rgba(255, 255, 255, 0.06)'
 : 'rgba(15, 23, 42, 0.04)';
 }
+renderAutoHealAlertUI(isDarkTheme);
 }
 function sameElementList(a, b) {
 if (a.length !== b.length) return false;
@@ -1496,6 +1546,10 @@ const items = Array.from(dropdown.querySelectorAll(SELF_SELECTORS.item));
 const banner = dropdown.querySelector(SELF_SELECTORS.updateBanner);
 if (banner && banner.style.display !== 'none') {
 items.push(banner);
+}
+const ahBanner = dropdown.querySelector(SELF_SELECTORS.autoHealBanner);
+if (ahBanner && ahBanner.style.display !== 'none') {
+items.push(ahBanner);
 }
 return items;
 }
@@ -1695,6 +1749,30 @@ e.stopPropagation();
 openUpdateBanner(false);
 };
 dropdown.appendChild(updateBanner);
+const ahBanner = document.createElement('div');
+ahBanner.id = 'antigravity-theme-autoheal-banner';
+ahBanner.setAttribute('role', 'menuitem');
+ahBanner.setAttribute('tabindex', '-1');
+ahBanner.setAttribute('aria-expanded', 'false');
+ahBanner.setAttribute('aria-controls', 'antigravity-theme-autoheal-detail');
+ahBanner.style.cssText = `display:none;align-items:center;justify-content:center;text-align:center;margin-top:4px;padding:5px 8px;border-radius:6px;font-size:11px;font-weight:600;line-height:1.25;color:${modeHintDark ? '#FCD34D' : '#B45309'};background:${modeHintDark ? 'rgba(245,158,11,.16)' : 'rgba(245,158,11,.12)'};cursor:pointer;user-select:none;pointer-events:auto;transition:background-color .15s ease`;
+applyNoDragStyle(ahBanner);
+const ahDetail = document.createElement('div');
+ahDetail.id = 'antigravity-theme-autoheal-detail';
+ahDetail.style.cssText = `display:none;margin-top:4px;padding:6px 8px;border-radius:6px;border:1px solid ${modeHintDark ? 'rgba(245,158,11,.28)' : 'rgba(217,119,6,.25)'};font-size:10.5px;line-height:1.4;color:${modeHintDark ? 'rgba(254,243,199,.92)' : '#78350F'};background:${modeHintDark ? 'rgba(245,158,11,.10)' : 'rgba(245,158,11,.08)'};word-break:break-word;user-select:text;pointer-events:auto`;
+applyNoDragStyle(ahDetail);
+function toggleAutoHealDetail() {
+const nextOpen = ahDetail.style.display !== 'block';
+ahDetail.style.display = nextOpen ? 'block' : 'none';
+ahBanner.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+}
+ahBanner.onclick = (e) => {
+e.preventDefault();
+e.stopPropagation();
+toggleAutoHealDetail();
+};
+dropdown.appendChild(ahBanner);
+dropdown.appendChild(ahDetail);
 btn.onclick = (e) => {
 e.preventDefault();
 e.stopPropagation();
@@ -1733,6 +1811,10 @@ e.preventDefault();
 const focusedItem = items[Math.max(curIdx, 0)];
 if (focusedItem && focusedItem.id === 'antigravity-theme-update-banner') {
 openUpdateBanner(true);
+return;
+}
+if (focusedItem && focusedItem.id === 'antigravity-theme-autoheal-banner') {
+toggleAutoHealDetail();
 return;
 }
 if (focusedItem?.dataset.themeId) {
@@ -1781,6 +1863,7 @@ mountTarget.insertBefore(container, mountTarget.firstChild);
 }
 updateSelectorUI(currentId);
 renderUpdateBadgeUI();
+renderAutoHealAlertUI(resolveSelectorDark(currentId));
 checkThemeUpdateOnce();
 if (currentId !== 'stock') {
 enforceTitleBarColor(true);

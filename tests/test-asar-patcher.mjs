@@ -6127,6 +6127,63 @@ try {
             assert.ok(relFiles.every((f) => updater.isAllowedUpdateFile(f, 'macos')));
         }
     );
+
+    test('Hook v4 forwards autoheal-notify.state alerts and null resets into executeJavaScript', () => {
+        const patcher = require(PATCHER);
+        const work = fs.mkdtempSync(path.join(tmpDir, 'ah-alert-'));
+        const userDataDir = path.join(work, 'userdata');
+        const themeDir = path.join(userDataDir, 'custom-theme');
+        fs.mkdirSync(themeDir, { recursive: true });
+        fs.writeFileSync(path.join(themeDir, 'current.css'), '/* css */');
+        fs.writeFileSync(path.join(themeDir, 'current.js'), '/* engine */');
+
+        const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+        const hookBody = fs.readFileSync(HOOK_BODY_PATH, 'utf8');
+        const runOnce = () => {
+            const executed = [];
+            const listeners = {};
+            const sandbox = {
+                require: (mod) => (mod === 'path' || mod === 'node:path' ? path : mod === 'fs' || mod === 'node:fs' ? fs : require(mod)),
+                process: { pid: process.pid, platform: process.platform, env: { HOME: work, APPDATA: work } },
+                Buffer,
+                setTimeout,
+                clearTimeout,
+                win: {
+                    isDestroyed: () => false,
+                    webContents: {
+                        isDestroyed: () => false,
+                        on: (ev, fn) => {
+                            listeners[ev] = fn;
+                        },
+                        insertCSS: () => Promise.resolve('css-1'),
+                        removeInsertedCSS: () => Promise.resolve(),
+                        executeJavaScript: (js) => {
+                            executed.push(js);
+                            return Promise.resolve();
+                        }
+                    }
+                },
+                electron_1: {
+                    app: { getPath: () => userDataDir, getVersion: () => '2.40.1' },
+                    dialog: { showMessageBox: () => Promise.resolve({ response: 0 }) }
+                }
+            };
+            vm.runInNewContext(patcher.buildHookBlock(manifest, hookBody, 'exact'), sandbox);
+            listeners['dom-ready']();
+            return executed[0] || '';
+        };
+
+        assert.ok(runOnce().startsWith('window.__antigravityThemeAutoHealAlert=null;\n/* engine */'));
+
+        const stateFile = path.join(userDataDir, 'autoheal-notify.state');
+        fs.writeFileSync(stateFile, 'PERMISSION_DENIED host=2.40.1\n', 'utf8');
+        assert.ok(
+            runOnce().startsWith('window.__antigravityThemeAutoHealAlert={"code":"PERMISSION_DENIED","host":"2.40.1"};\n/* engine */')
+        );
+
+        fs.writeFileSync(stateFile, 'OK host=2.40.1\n', 'utf8');
+        assert.ok(runOnce().startsWith('window.__antigravityThemeAutoHealAlert=null;\n/* engine */'));
+    });
 } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
 }

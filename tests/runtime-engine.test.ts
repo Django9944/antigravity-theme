@@ -1330,4 +1330,118 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(baseEl?.textContent).not.toContain('§');
     expect(darkEl?.textContent).not.toContain('§');
   });
+
+  it('surfaces macOS auto-heal TCC permission and anchor alerts with amber dot and inline guidance', () => {
+    interface UiNode {
+      style: { display: string; background: string };
+      textContent: string | null;
+      click(): void;
+      getAttribute(name: string): string | null;
+    }
+
+    const winPerm = createWindow((w) => {
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      Object.defineProperty(w, '__antigravityThemeAutoHealAlert', {
+        configurable: true,
+        writable: true,
+        value: { code: 'PERMISSION_DENIED', host: '2.40.1' },
+      });
+    });
+    winPerm.eval(RUNTIME_JS);
+
+    const dot = assertDefined(
+      winPerm.document.getElementById('antigravity-theme-update-dot') as unknown as UiNode | null,
+      'update-dot',
+    );
+    const dropdown = assertDefined(
+      winPerm.document.getElementById('antigravity-theme-dropdown') as unknown as UiNode | null,
+      'dropdown',
+    );
+    const banner = assertDefined(
+      winPerm.document.getElementById('antigravity-theme-autoheal-banner') as unknown as UiNode | null,
+      'autoheal-banner',
+    );
+    const detail = assertDefined(
+      winPerm.document.getElementById('antigravity-theme-autoheal-detail') as unknown as UiNode | null,
+      'autoheal-detail',
+    );
+    const btn = assertDefined(
+      winPerm.document.getElementById('antigravity-theme-btn') as unknown as UiNode | null,
+      'btn',
+    );
+
+    expect(dot.style.display).toBe('block');
+    expect(dot.style.background).toBe('#F59E0B');
+    expect(banner.style.display).toBe('flex');
+    expect(banner.textContent).toContain('自动自愈受限（需授予 App 管理权限）');
+    expect(detail.style.display).toBe('none');
+    expect(detail.textContent).toContain('App 管理');
+
+    btn.click();
+    expect(dropdown.style.display).toBe('block');
+    banner.click();
+    expect(dropdown.style.display).toBe('block');
+    expect(detail.style.display).toBe('block');
+    expect(banner.getAttribute('aria-expanded')).toBe('true');
+
+    banner.click();
+    expect(detail.style.display).toBe('none');
+    expect(banner.getAttribute('aria-expanded')).toBe('false');
+
+    const winAnchor = createWindow((w) => {
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.localStorage.setItem(
+        'ag_custom_theme_update_cache_v1',
+        JSON.stringify({
+          checkedAt: Date.now(),
+          localVersion: ROOT_MANIFEST.version,
+          tag: 'v9.9.9',
+          url: 'https://github.com/Django9944/antigravity-theme/releases/latest',
+          hasUpdate: true,
+        }),
+      );
+      Object.defineProperty(w, '__antigravityThemeAutoHealAlert', {
+        configurable: true,
+        writable: true,
+        value: { code: 'ANCHOR_MISSING', host: '2.40.2' },
+      });
+    });
+    winAnchor.eval(RUNTIME_JS);
+    const anchorDot = assertDefined(
+      winAnchor.document.getElementById('antigravity-theme-update-dot') as unknown as UiNode | null,
+      'anchor-dot',
+    );
+    const anchorBanner = assertDefined(
+      winAnchor.document.getElementById('antigravity-theme-autoheal-banner') as unknown as UiNode | null,
+      'anchor-banner',
+    );
+    const anchorDetail = assertDefined(
+      winAnchor.document.getElementById('antigravity-theme-autoheal-detail') as unknown as UiNode | null,
+      'anchor-detail',
+    );
+    expect(anchorDot.style.display).toBe('block');
+    expect(anchorDot.style.background).toBe('#3B82F6');
+    expect(anchorBanner.style.display).toBe('flex');
+    expect(anchorBanner.textContent).toContain('宿主更新导致锚点变更');
+    expect(anchorDetail.textContent).toContain('Antigravity 2.40.2');
+
+    const winNone = createWindow((w) => {
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      Object.defineProperty(w, '__antigravityThemeAutoHealAlert', {
+        configurable: true,
+        writable: true,
+        value: null,
+      });
+    });
+    winNone.eval(RUNTIME_JS);
+    expect(
+      (winNone.document.getElementById('antigravity-theme-update-dot') as unknown as UiNode | null)?.style.display,
+    ).toBe('none');
+    expect(
+      (winNone.document.getElementById('antigravity-theme-autoheal-banner') as unknown as UiNode | null)?.style.display,
+    ).toBe('none');
+    expect(
+      (winNone.document.getElementById('antigravity-theme-autoheal-detail') as unknown as UiNode | null)?.style.display,
+    ).toBe('none');
+  });
 });

@@ -51,14 +51,65 @@ function isRemoteNewer(remoteTag, localTag) {
     return false;
 }
 
-export function renderUpdateBadgeUI() {
+export function getAutoHealAlert() {
+    try {
+        const raw = window.__antigravityThemeAutoHealAlert;
+        if (!raw || typeof raw !== 'object') return null;
+        if (raw.code !== 'PERMISSION_DENIED' && raw.code !== 'ANCHOR_MISSING') return null;
+        const host = typeof raw.host === 'string' && raw.host.trim() ? raw.host.trim().slice(0, 64) : '';
+        return { code: raw.code, host };
+    } catch (_e) {
+        return null;
+    }
+}
+
+export function renderAutoHealAlertUI(isDarkTheme) {
+    const ahAlert = getAutoHealAlert();
+    const hasUpdate = Boolean(latestUpdateInfo?.hasUpdate && latestUpdateInfo.tag);
     const dot = document.getElementById('antigravity-theme-update-dot');
+    if (dot) {
+        if (hasUpdate) {
+            dot.style.display = 'block';
+            dot.style.background = '#3B82F6';
+        } else if (ahAlert) {
+            dot.style.display = 'block';
+            dot.style.background = '#F59E0B';
+        } else {
+            dot.style.display = 'none';
+        }
+    }
+
+    const banner = document.getElementById('antigravity-theme-autoheal-banner');
+    const detail = document.getElementById('antigravity-theme-autoheal-detail');
+    if (!banner) return;
+    if (!ahAlert) {
+        banner.style.display = 'none';
+        banner.setAttribute('aria-expanded', 'false');
+        if (detail) detail.style.display = 'none';
+        return;
+    }
+
+    const dark = typeof isDarkTheme === 'boolean' ? isDarkTheme : Boolean(rt.lastEffectiveDark);
+    const isPerm = ahAlert.code === 'PERMISSION_DENIED';
+    banner.style.display = 'flex';
+    banner.style.color = dark ? '#FCD34D' : '#B45309';
+    banner.style.background = dark ? 'rgba(245, 158, 11, 0.16)' : 'rgba(245, 158, 11, 0.12)';
+    banner.textContent = isPerm ? '自动自愈受限（需授予 App 管理权限）· 查看指引' : '宿主更新导致锚点变更 · 查看指引';
+
+    if (detail) {
+        detail.style.color = dark ? 'rgba(254, 243, 199, 0.92)' : '#78350F';
+        detail.style.background = dark ? 'rgba(245, 158, 11, 0.10)' : 'rgba(245, 158, 11, 0.08)';
+        detail.style.borderColor = dark ? 'rgba(245, 158, 11, 0.28)' : 'rgba(217, 119, 6, 0.25)';
+        detail.textContent = isPerm
+            ? '系统设置 → 隐私与安全性 → App 管理 → 允许 AntigravityThemeAutoHeal，或运行 ./install.sh --doctor 检查'
+            : `${ahAlert.host ? `Antigravity ${ahAlert.host}：` : ''}请运行 ./install.sh --update 或 ./install.sh --doctor 检查兼容性`;
+    }
+}
+
+export function renderUpdateBadgeUI() {
     const banner = document.getElementById('antigravity-theme-update-banner');
     const btn = document.getElementById('antigravity-theme-btn');
     const hasUpdate = Boolean(latestUpdateInfo?.hasUpdate && latestUpdateInfo.tag);
-    if (dot) {
-        dot.style.display = hasUpdate ? 'block' : 'none';
-    }
     if (banner) {
         if (hasUpdate) {
             banner.style.display = 'flex';
@@ -72,6 +123,7 @@ export function renderUpdateBadgeUI() {
     if (btn && hasUpdate && !btn.title.includes(latestUpdateInfo.tag)) {
         btn.title = `${btn.title} · 有新版本 ${latestUpdateInfo.tag}`;
     }
+    renderAutoHealAlertUI();
 }
 
 function persistFailedUpdateCheck() {
