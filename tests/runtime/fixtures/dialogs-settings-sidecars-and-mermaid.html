@@ -1,0 +1,107 @@
+<div class="agy-shell" data-testid="dialogs-settings-sidecars-view">
+  <div class="settings-modal-container" role="dialog" aria-label="Settings">
+    <div class="divide-border divide-y">
+      <div>Section 1</div>
+      <div>Section 2</div>
+    </div>
+    <div class="group/nav-item">
+      <button type="button" data-testid="settings-nav-item-appearance" class="bg-sidebar-secondary">
+        <span>Appearance</span>
+      </button>
+    </div>
+    <button type="button" class="bg-secondary">Reset defaults</button>
+    <button type="button" role="menuitemradio" aria-label="Accent color" aria-checked="true">Orbital</button>
+    <div data-testid="theme-color-swatch" role="menuitemradio" aria-checked="true" tabindex="0">Swatch</div>
+    <div data-testid="settings-code-preview">const x = 1;</div>
+    <div class="hover:bg-muted">Hover muted</div>
+    <div class="hover:bg-secondary">Hover secondary</div>
+    <div class="hover:bg-sidebar-muted">Hover sidebar</div>
+  </div>
+
+  <div data-testid="sidecars-view">
+    <div class="sticky top-0"><h1>History</h1></div>
+    <div class="sticky top-0"><div><h1>Customizations</h1></div></div>
+    <div class="sticky top-0">
+      <input type="text" data-testid="history-search-input" aria-label="Search history" />
+      <input type="text" data-testid="customizations-search" aria-label="Search customizations" />
+      <button type="button" data-testid="file-diff-accordion-toggle">Diffs</button>
+      <div class="bg-card"><svg aria-hidden="true"><title>icon</title></svg></div>
+    </div>
+    <div style="position: sticky">
+      <button type="button" data-testid="file-diff-accordion-toggle">Sticky diff</button>
+    </div>
+    <div>
+      <button type="button" data-testid="file-diff-accordion-toggle">Toggle diff</button>
+    </div>
+    <div>
+      <input type="text" data-testid="customizations-search" aria-label="Filter customizations" />
+    </div>
+    <div class="relative">
+      <input type="text" aria-label="Filter sidecar" />
+    </div>
+    <nav data-testid="plugins-tabs">
+      <a href="/plugins" data-testid="plugins-tab-installed" aria-current="page">Installed</a>
+      <a href="/plugins" data-testid="plugins-tab-browse">Browse</a>
+    </nav>
+    <div class="inline-flex rounded-full">
+      <a href="/plugins" class="bg-background">Plugins</a>
+    </div>
+  </div>
+
+  <div class="fixed inset-0 z-50">
+    <div class="rounded-lg bg-card border shadow-lg">
+      <button type="button">Confirm action</button>
+    </div>
+  </div>
+
+  <div role="alertdialog" aria-label="Delete item">
+    <button type="button">Delete</button>
+  </div>
+
+  <div data-testid="media-modal-header">
+    <div>
+      <button type="button" aria-label="Close media">
+        <svg aria-hidden="true"><title>close</title></svg>
+      </button>
+    </div>
+  </div>
+  <div data-testid="media-modal-zoom-controls">
+    <button type="button" aria-label="Zoom in">
+      <svg aria-hidden="true"><title>zoom</title></svg>
+    </button>
+  </div>
+
+  <div>
+    <div class="animate-backdropFadeIn"></div>
+    <div class="animate-modalFadeIn">
+      <div data-testid="mermaid-lightbox-viewport">Diagram</div>
+    </div>
+  </div>
+
+  <div data-base-ui-portal="">
+    <div role="presentation">
+      <div class="rounded-md bg-popover"><span class="text-muted">Muted item</span></div>
+      <div data-menu-popup="" role="menu">
+        <div role="menuitem" data-highlighted="" tabindex="0">Highlighted item</div>
+        <hr />
+      </div>
+      <div role="listbox">
+        <hr />
+      </div>
+      <div data-popover-popup="">
+        <hr />
+      </div>
+      <hr />
+    </div>
+    <div data-closed=""><span>Closed portal</span></div>
+    <div data-ending-style=""><span>Ending portal</span></div>
+    <div data-state="closed"><span>Closed state</span></div>
+  </div>
+
+  <div data-radix-popper-content-wrapper="">
+    <div data-state="closed">Radix closed</div>
+  </div>
+
+  <button type="button" id="antigravity-theme-btn">Theme</button>
+  <div id="antigravity-theme-dropdown">Menu</div>
+</div>
