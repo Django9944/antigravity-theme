@@ -1,0 +1,144 @@
+<div class="agy-shell" data-testid="aux-browser-terminal-view">
+  <div class="agy-sheet" data-sheet-inset="true">
+    <div data-testid="tiling-splitter">
+      <div data-splitter-band=""></div>
+    </div>
+    <div class="relative flex w-full h-full outline-none">
+      <div data-tiling-pane="">
+        <div data-pane-id="aux-main">
+          <div data-main-content-header="">Header</div>
+          <div data-main-content-body="">Body</div>
+        </div>
+        <div data-split-sash=""></div>
+        <div data-side-panel-strip=""></div>
+        <div class="browser-hole-opaque"></div>
+        <div>
+          <div class="border-b">
+            <div class="agy-aux-tab">
+              <button type="button" data-tab-id="tab-inactive">
+                <div class="truncate">Changes</div>
+                <span class="agy-aux-tab-title">Changes</span>
+              </button>
+              <span class="agy-hover-actions absolute right-0">
+                <button type="button">Close</button>
+              </span>
+            </div>
+            <div class="agy-aux-tab bg-secondary">
+              <button type="button" data-tab-id="tab-active" class="bg-secondary">
+                <div class="truncate">Terminal</div>
+                <span class="agy-aux-tab-title">Terminal</span>
+              </button>
+              <div class="agy-hover-actions absolute right-0">
+                <button type="button">Close</button>
+              </div>
+            </div>
+          </div>
+          <div data-testid="aux-pane-new-tab-view">
+            <button type="button" class="cursor-pointer">New Terminal</button>
+            <div data-testid="new-tab-card-1" role="tab" data-state="active" aria-selected="true" data-selected="true" tabindex="0">Card</div>
+            <div data-testid="new-tab-card-2" data-state="open">Card 2</div>
+          </div>
+          <div data-testid="side-panel-new-tab-view">
+            <button type="button" class="cursor-pointer">New Browser</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div data-testid="overview-panel">
+    <div data-testid="overview-panel-host-1" data-starting-style="">
+      <div data-testid="overview-panel-row-1" role="option" data-state="active" aria-selected="true" data-selected="true" tabindex="0">Row 1</div>
+      <div data-testid="overview-panel-row-2" data-state="open">Row 2</div>
+      <div role="menuitem" class="cursor-pointer" tabindex="0">Action</div>
+      <div role="option" aria-selected="true" tabindex="0">Option</div>
+      <button type="button">Row button</button>
+      <button type="button">Inspect</button>
+      <button type="button" data-testid="overview-panel-customize-trigger">Customize</button>
+    </div>
+  </div>
+
+  <div data-testid="builtin-browser-pane">
+    <div data-testid="browser-pane">
+      <div data-testid="browser-url-display"><span>https://example.invalid</span></div>
+      <input type="text" data-testid="browser-url-input" class="text-transparent" aria-label="Browser address" />
+      <button type="button" data-testid="url-security-indicator" aria-label="Security info">HTTPS</button>
+      <button type="button" aria-label="Reload">
+        <svg aria-hidden="true"><title>reload</title></svg>
+      </button>
+    </div>
+  </div>
+
+  <div data-testid="terminal-active">
+    <div>
+      <div class="animate-spin">Loading</div>
+      <div class="xterm">
+        <div class="xterm-viewport"></div>
+        <div class="xterm-scrollable-element">
+          <div class="shadow top"></div>
+          <div class="shadow left"></div>
+        </div>
+        <div class="xterm-screen">
+          <div class="xterm-rows">
+            <span class="xterm-fg-0">0</span><span class="xterm-fg-1">1</span><span class="xterm-fg-2">2</span>
+            <span class="xterm-fg-3">3</span><span class="xterm-fg-4">4</span><span class="xterm-fg-5">5</span>
+            <span class="xterm-fg-6">6</span><span class="xterm-fg-7">7</span><span class="xterm-fg-8">8</span>
+            <span class="xterm-fg-9">9</span>
+            <span class="xterm-cursor xterm-cursor-block"></span>
+            <span class="xterm-cursor xterm-cursor-outline"></span>
+            <span class="xterm-cursor xterm-cursor-bar"></span>
+            <span class="xterm-cursor xterm-cursor-underline"></span>
+          </div>
+          <div class="xterm-selection"><div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div data-testid="overlay-scrollbar" data-orientation="vertical" data-expanded="true" data-hovered="true" data-dragging="true">
+    <div data-testid="overlay-scrollbar-thumb"></div>
+  </div>
+  <div data-testid="overlay-scrollbar" data-orientation="horizontal" data-expanded="true" data-hovered="true" data-dragging="true">
+    <div data-testid="overlay-scrollbar-thumb"></div>
+  </div>
+  <div class="md-table-scroll">
+    <table><tr><th>Col</th></tr><tr><td>Val</td></tr></table>
+  </div>
+
+  <div data-testid="live-docked">
+    <div>
+      <div data-testid="live-docked-scroll">Transcript</div>
+    </div>
+  </div>
+  <div data-testid="voice-dock">
+    <div>
+      <button type="button" data-testid="voice-dock-open">Open</button>
+    </div>
+    <div data-testid="voice-dock-composer"><div>Voice note</div></div>
+    <button type="button" data-testid="voice-dock-send">
+      <svg aria-hidden="true"><title>voice send</title></svg>
+    </button>
+    <button type="button" data-testid="voice-dock-send" disabled>Disabled</button>
+    <div data-testid="voice-mic-warning"><span class="text-muted">Mic warning</span></div>
+    <div data-testid="voice-error-tip"><span class="text-muted">Voice error</span></div>
+  </div>
+  <button type="button" data-testid="voice-start-button">
+    <svg aria-hidden="true"><title>voice</title><path class="fill-background" d="M0 0h1v1z" /></svg>
+  </button>
+  <button type="button" data-testid="voice-live-pill" class="bg-red-500" data-state="active" data-active="true" data-live="true" aria-pressed="true">
+    <svg aria-hidden="true"><title>live</title><path class="fill-background" d="M0 0h1v1z" /></svg>
+    <span class="text-background">Live</span>
+  </button>
+  <button type="button" data-testid="voice-live-pill">
+    <svg aria-hidden="true"><title>idle</title><path class="fill-background" d="M0 0h1v1z" /></svg>
+  </button>
+  <button type="button" data-testid="voice-call-speed" aria-expanded="true">
+    <svg aria-hidden="true"><title>speed</title></svg>
+  </button>
+  <button type="button" data-testid="voice-mute-button" class="bg-red-600">
+    <svg aria-hidden="true"><title>mute</title></svg>
+  </button>
+  <button type="button" data-testid="voice-call-end"><svg aria-hidden="true"><title>end</title></svg></button>
+  <button type="button" data-testid="voice-dock-end"><svg aria-hidden="true"><title>dock end</title></svg></button>
+  <div data-popover-popup=""><div data-testid="voice-speed-panel">1.0x</div></div>
+</div>

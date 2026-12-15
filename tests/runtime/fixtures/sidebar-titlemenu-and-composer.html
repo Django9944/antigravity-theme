@@ -1,0 +1,124 @@
+<div class="agy-shell" data-testid="sidebar-and-composer-view">
+  <div class="flex flex-col bg-sidebar">
+    <div data-testid="title-menu-bar">
+      <div class="border-menu-border bg-sidebar">
+        <div role="menu">
+          <button type="button" data-testid="title-menu-bar-option">Workspace</button>
+          <hr />
+        </div>
+      </div>
+    </div>
+    <div class="overflow-y-auto">
+      <div data-index="0" style="position: sticky">
+        <div data-testid="section-header">Pinned</div>
+      </div>
+      <div style="position:sticky">
+        <div data-testid="section-header">Recent</div>
+      </div>
+      <div class="bg-sidebar">
+        <div data-testid="section-header">Sessions</div>
+        <button type="button">Session A</button>
+      </div>
+      <button type="button" data-testid="title-menu-bar-option">Settings</button>
+    </div>
+  </div>
+
+  <div data-testid="pane-titlebar-toolbar">
+    <button type="button" data-testid="open-editor-cursor"><span>Open in Cursor</span></button>
+    <button type="button" data-testid="install-editor"><span>Install</span></button>
+  </div>
+
+  <div class="sticky top-0">
+    <div class="md-sticky-message-bleed">Sticky user prompt</div>
+  </div>
+
+  <div data-testid="conversation-navigator">
+    <ol>
+      <li data-testid="conversation-navigator-group">
+        <span>Turn 1</span>
+      </li>
+      <li data-testid="conversation-navigator-turn" data-active="true" data-popup-open="">
+        <span>Turn 2</span>
+      </li>
+    </ol>
+  </div>
+
+  <div data-testid="status-loading-spinner">
+    <span data-agent-state-dot=""></span>
+    <span data-agent-state-dot=""></span>
+    <span data-agent-state-dot=""></span>
+    <span data-agent-state-dot=""></span>
+  </div>
+
+  <div class="selection-popup">
+    <div role="toolbar">
+      <div class="bg-border"></div>
+      <svg aria-hidden="true"><title>format</title></svg>
+      <button type="button">Copy</button>
+      <div class="rounded">
+        <button type="button" data-tooltip-id="quote-action">Quote</button>
+      </div>
+    </div>
+  </div>
+
+  <div data-testid="user-input-step">
+    <div class="bg-card-border">
+      <div class="bg-card">
+        <label data-testid="ask-question-option" class="bg-secondary">
+          <input type="checkbox" checked />
+          <div class="bg-border"><span>1</span></div>
+          <span data-testid="ask-question-option-text">Option A</span>
+        </label>
+        <label for="q__write_in__0" class="bg-secondary">
+          <input id="q__write_in__0" type="checkbox" checked />
+          <div class="bg-border"><span>2</span></div>
+          <textarea data-testid="ask-question-writein" aria-label="Custom answer"></textarea>
+          <div>
+            <textarea data-testid="ask-question-writein" aria-label="Nested custom answer"></textarea>
+          </div>
+        </label>
+        <div data-testid="ask-question-option-hover-card">Preview hint</div>
+        <div class="user-input-buttons-container">
+          <button type="button">Submit</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bg-card-border">
+    <div class="bg-card">
+      <div contenteditable="true">Draft prompt</div>
+      <p class="absolute">Ask anything...</p>
+      <div role="listbox" data-mention-menu="" aria-label="Mentions">
+        <div role="listbox" aria-label="Typeahead menu">
+          <div>
+            <div id="lex-typeahead-item-0" role="option" aria-selected="true" tabindex="0">
+              <div class="bg-secondary">
+                <svg aria-hidden="true"><title>file</title></svg>
+                <span class="opacity-50 text-muted">src/index.ts</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <button type="button" data-testid="send-button" data-tooltip-id="input-send-button-send-tooltip">
+        <svg aria-hidden="true"><title>send</title></svg>
+      </button>
+      <button type="button" data-testid="send-button" data-tooltip-id="input-send-button-send-tooltip" disabled>
+        Disabled
+      </button>
+      <button type="button" data-tooltip-id="input-send-button-record-tooltip" data-recording="true" data-state="recording" data-active="true" aria-pressed="true" class="bg-red-500">
+        <svg aria-hidden="true"><title>record</title></svg>
+      </button>
+      <button type="button" data-tooltip-id="input-send-button-record-tooltip" data-state="active" disabled>
+        <svg aria-hidden="true"><title>record idle</title></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="surface-composer">
+    <div class="surface-composer-card">
+      <textarea aria-label="Fallback composer"></textarea>
+    </div>
+  </div>
+</div>
