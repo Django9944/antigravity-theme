@@ -1018,6 +1018,7 @@ interface GitHubIssueSummary {
 }
 
 interface WorkflowFailureAlertModule {
+  buildFailureAlertTitle(workflowName: string): string;
   buildFailureAlertIssue(input: {
     workflowName: string;
     runUrl: string;
@@ -1028,10 +1029,94 @@ interface WorkflowFailureAlertModule {
     failedJobs: readonly string[];
   }): AlertIssueSpec;
   findExistingAlertIssue(issues: readonly GitHubIssueSummary[], title: string): GitHubIssueSummary | null;
+  resolveFailureAlert(params: {
+    github: {
+      paginate: (fn: unknown, opts: Record<string, unknown>) => Promise<readonly GitHubIssueSummary[]>;
+      rest: {
+        issues: {
+          listForRepo: unknown;
+          createComment: (args: {
+            owner: string;
+            repo: string;
+            issue_number: number;
+            body: string;
+          }) => Promise<unknown>;
+          update: (args: {
+            owner: string;
+            repo: string;
+            issue_number: number;
+            state: string;
+            state_reason: string;
+          }) => Promise<unknown>;
+        };
+      };
+    };
+    context: {
+      repo: { owner: string; repo: string };
+      runId: number;
+      ref?: string;
+    };
+    workflowName: string;
+  }): Promise<{ action: 'none' | 'closed'; issueNumber: number | null }>;
+}
+
+interface ParsedIssueCommand {
+  readonly command: 'close';
+  readonly stateReason: 'completed' | 'not_planned';
+  readonly note: string;
+}
+
+interface IssueCommandsModule {
+  parseIssueCommand(commentBody: string): ParsedIssueCommand | null;
+  isAuthorizedAssociation(authorAssociation: string | undefined | null): boolean;
+  handleIssueCommentCommand(params: {
+    github: {
+      rest: {
+        repos: {
+          getCollaboratorPermissionLevel: (args: {
+            owner: string;
+            repo: string;
+            username: string;
+          }) => Promise<{ data: { permission: string } }>;
+        };
+        reactions: {
+          createForIssueComment: (args: {
+            owner: string;
+            repo: string;
+            comment_id: number;
+            content: string;
+          }) => Promise<unknown>;
+        };
+        issues: {
+          update: (args: {
+            owner: string;
+            repo: string;
+            issue_number: number;
+            state: string;
+            state_reason: string;
+          }) => Promise<unknown>;
+        };
+      };
+    };
+    context: {
+      repo: { owner: string; repo: string };
+      payload: {
+        issue?: { number: number; state: string; pull_request?: unknown };
+        comment?: { id?: number; body?: string; author_association?: string };
+        sender?: { login?: string; type?: string };
+      };
+    };
+  }): Promise<{
+    action: 'ignored' | 'denied' | 'closed';
+    reason?: string;
+    issueNumber?: number;
+    stateReason?: 'completed' | 'not_planned';
+  }>;
 }
 
 const BOT_GUARD_SCRIPT = resolve(ROOT_DIR, '.github/scripts/bot-branch-guard.mjs');
 const FAILURE_ALERT_SCRIPT = resolve(ROOT_DIR, '.github/scripts/workflow-failure-alert.mjs');
+const ISSUE_COMMANDS_SCRIPT = resolve(ROOT_DIR, '.github/scripts/issue-commands.mjs');
 
 async function loadBotGuard(): Promise<BotBranchGuardModule> {
   return (await import(pathToFileURL(BOT_GUARD_SCRIPT).href)) as BotBranchGuardModule;
@@ -1039,6 +1124,10 @@ async function loadBotGuard(): Promise<BotBranchGuardModule> {
 
 async function loadFailureAlert(): Promise<WorkflowFailureAlertModule> {
   return (await import(pathToFileURL(FAILURE_ALERT_SCRIPT).href)) as WorkflowFailureAlertModule;
+}
+
+async function loadIssueCommands(): Promise<IssueCommandsModule> {
+  return (await import(pathToFileURL(ISSUE_COMMANDS_SCRIPT).href)) as IssueCommandsModule;
 }
 
 describe('CI Automation Bot Branch Guard & Failure Alerts', () => {
@@ -1333,6 +1422,287 @@ describe('CI Automation Bot Branch Guard & Failure Alerts', () => {
       spec.title,
     );
     expect(match?.number).toBe(12);
+  });
+
+  it('auto-resolves open bot-authored failure alert issues on recovery and skips when none match', async () => {
+    const alert = await loadFailureAlert();
+    expect(alert.buildFailureAlertTitle('Release\nExtra')).toBe('[Workflow Alert] Release Extra');
+
+    const emptyComments: Array<{ issue_number: number; body: string }> = [];
+    const emptyUpdates: Array<{ issue_number: number; state: string; state_reason: string }> = [];
+    const noMatch = await alert.resolveFailureAlert({
+      github: {
+        paginate: async () => [
+          {
+            number: 101,
+            title: '[Workflow Alert] Release',
+            state: 'open',
+            user: { login: 'stranger', type: 'User' },
+          },
+          {
+            number: 102,
+            title: '[Workflow Alert] Release',
+            state: 'open',
+            pull_request: { url: 'https://api.github.com/...' },
+            user: { login: 'github-actions[bot]', type: 'Bot' },
+          },
+        ],
+        rest: {
+          issues: {
+            listForRepo: {},
+            createComment: async (args) => {
+              emptyComments.push({ issue_number: args.issue_number, body: args.body });
+            },
+            update: async (args) => {
+              emptyUpdates.push({
+                issue_number: args.issue_number,
+                state: args.state,
+                state_reason: args.state_reason,
+              });
+            },
+          },
+        },
+      },
+      context: {
+        repo: { owner: 'Django9944', repo: 'antigravity-theme' },
+        runId: 999,
+        ref: 'refs/heads/main',
+      },
+      workflowName: 'Release',
+    });
+    expect(noMatch).toEqual({ action: 'none', issueNumber: null });
+    expect(emptyComments).toHaveLength(0);
+    expect(emptyUpdates).toHaveLength(0);
+
+    const comments: Array<{ issue_number: number; body: string }> = [];
+    const updates: Array<{ issue_number: number; state: string; state_reason: string }> = [];
+    const closed = await alert.resolveFailureAlert({
+      github: {
+        paginate: async () => [
+          {
+            number: 11,
+            title: '[Workflow Alert] Release',
+            state: 'open',
+            user: { login: 'stranger', type: 'User' },
+          },
+          {
+            number: 125,
+            title: '[Workflow Alert] Release',
+            state: 'open',
+            user: { login: 'github-actions[bot]', type: 'Bot' },
+          },
+        ],
+        rest: {
+          issues: {
+            listForRepo: {},
+            createComment: async (args) => {
+              comments.push({ issue_number: args.issue_number, body: args.body });
+            },
+            update: async (args) => {
+              updates.push({
+                issue_number: args.issue_number,
+                state: args.state,
+                state_reason: args.state_reason,
+              });
+            },
+          },
+        },
+      },
+      context: {
+        repo: { owner: 'Django9944', repo: 'antigravity-theme' },
+        runId: 49479066058,
+        ref: 'refs/heads/main',
+      },
+      workflowName: 'Release',
+    });
+    expect(closed).toEqual({ action: 'closed', issueNumber: 125 });
+    expect(comments).toHaveLength(1);
+    expect(comments[0]?.issue_number).toBe(125);
+    expect(comments[0]?.body).toContain('49479066058');
+    expect(updates).toEqual([{ issue_number: 125, state: 'closed', state_reason: 'completed' }]);
+  });
+
+  it('parses /close issue commands and enforces maintainer authorization before closing', async () => {
+    const cmd = await loadIssueCommands();
+
+    expect(cmd.parseIssueCommand('/close')).toEqual({
+      command: 'close',
+      stateReason: 'completed',
+      note: '',
+    });
+    expect(cmd.parseIssueCommand('/close fixed in v0.5.4')).toEqual({
+      command: 'close',
+      stateReason: 'completed',
+      note: 'fixed in v0.5.4',
+    });
+    expect(cmd.parseIssueCommand('/close not-planned duplicate')).toEqual({
+      command: 'close',
+      stateReason: 'not_planned',
+      note: 'duplicate',
+    });
+    expect(cmd.parseIssueCommand('/close not_planned')).toEqual({
+      command: 'close',
+      stateReason: 'not_planned',
+      note: '',
+    });
+    expect(cmd.parseIssueCommand('hello world\n/close')).toBeNull();
+    expect(cmd.parseIssueCommand('not a command')).toBeNull();
+
+    expect(cmd.isAuthorizedAssociation('OWNER')).toBe(true);
+    expect(cmd.isAuthorizedAssociation('MEMBER')).toBe(true);
+    expect(cmd.isAuthorizedAssociation('COLLABORATOR')).toBe(true);
+    expect(cmd.isAuthorizedAssociation('NONE')).toBe(false);
+
+    const reactions: Array<{ comment_id: number; content: string }> = [];
+    const issueUpdates: Array<{ issue_number: number; state: string; state_reason: string }> = [];
+    const makeGithub = (permission: string) => ({
+      rest: {
+        repos: {
+          getCollaboratorPermissionLevel: async () => ({ data: { permission } }),
+        },
+        reactions: {
+          createForIssueComment: async (args: { comment_id: number; content: string }) => {
+            reactions.push({ comment_id: args.comment_id, content: args.content });
+          },
+        },
+        issues: {
+          update: async (args: { issue_number: number; state: string; state_reason: string }) => {
+            issueUpdates.push({
+              issue_number: args.issue_number,
+              state: args.state,
+              state_reason: args.state_reason,
+            });
+          },
+        },
+      },
+    });
+
+    // Ignores PRs, closed issues, bots, and prose.
+    expect(
+      await cmd.handleIssueCommentCommand({
+        github: makeGithub('admin'),
+        context: {
+          repo: { owner: 'Django9944', repo: 'antigravity-theme' },
+          payload: {
+            issue: { number: 10, state: 'open', pull_request: {} },
+            comment: { id: 1, body: '/close', author_association: 'OWNER' },
+            sender: { login: 'Django9944', type: 'User' },
+          },
+        },
+      }),
+    ).toEqual({ action: 'ignored', reason: 'is_pull_request' });
+
+    expect(
+      await cmd.handleIssueCommentCommand({
+        github: makeGithub('admin'),
+        context: {
+          repo: { owner: 'Django9944', repo: 'antigravity-theme' },
+          payload: {
+            issue: { number: 11, state: 'closed' },
+            comment: { id: 2, body: '/close', author_association: 'OWNER' },
+            sender: { login: 'Django9944', type: 'User' },
+          },
+        },
+      }),
+    ).toEqual({ action: 'ignored', reason: 'not_open' });
+
+    expect(
+      await cmd.handleIssueCommentCommand({
+        github: makeGithub('admin'),
+        context: {
+          repo: { owner: 'Django9944', repo: 'antigravity-theme' },
+          payload: {
+            issue: { number: 12, state: 'open' },
+            comment: { id: 3, body: '/close', author_association: 'COLLABORATOR' },
+            sender: { login: 'github-actions[bot]', type: 'Bot' },
+          },
+        },
+      }),
+    ).toEqual({ action: 'ignored', reason: 'bot_sender' });
+
+    expect(
+      await cmd.handleIssueCommentCommand({
+        github: makeGithub('admin'),
+        context: {
+          repo: { owner: 'Django9944', repo: 'antigravity-theme' },
+          payload: {
+            issue: { number: 13, state: 'open' },
+            comment: { id: 4, body: 'line 1\n/close', author_association: 'OWNER' },
+            sender: { login: 'Django9944', type: 'User' },
+          },
+        },
+      }),
+    ).toEqual({ action: 'ignored', reason: 'no_command' });
+
+    // Denies unauthorized association or read-only permission.
+    expect(
+      await cmd.handleIssueCommentCommand({
+        github: makeGithub('admin'),
+        context: {
+          repo: { owner: 'Django9944', repo: 'antigravity-theme' },
+          payload: {
+            issue: { number: 14, state: 'open' },
+            comment: { id: 5, body: '/close', author_association: 'NONE' },
+            sender: { login: 'stranger', type: 'User' },
+          },
+        },
+      }),
+    ).toEqual({ action: 'denied', reason: 'unauthorized' });
+
+    expect(
+      await cmd.handleIssueCommentCommand({
+        github: makeGithub('read'),
+        context: {
+          repo: { owner: 'Django9944', repo: 'antigravity-theme' },
+          payload: {
+            issue: { number: 15, state: 'open' },
+            comment: { id: 6, body: '/close', author_association: 'COLLABORATOR' },
+            sender: { login: 'former-collab', type: 'User' },
+          },
+        },
+      }),
+    ).toEqual({ action: 'denied', reason: 'unauthorized' });
+
+    expect(reactions).toHaveLength(0);
+    expect(issueUpdates).toHaveLength(0);
+
+    // Authorized OWNER closes open issues cleanly (both completed and not_planned).
+    expect(
+      await cmd.handleIssueCommentCommand({
+        github: makeGithub('admin'),
+        context: {
+          repo: { owner: 'Django9944', repo: 'antigravity-theme' },
+          payload: {
+            issue: { number: 125, state: 'open' },
+            comment: { id: 701, body: '/close fixed in v0.5.4', author_association: 'OWNER' },
+            sender: { login: 'Django9944', type: 'User' },
+          },
+        },
+      }),
+    ).toEqual({ action: 'closed', issueNumber: 125, stateReason: 'completed' });
+
+    expect(
+      await cmd.handleIssueCommentCommand({
+        github: makeGithub('admin'),
+        context: {
+          repo: { owner: 'Django9944', repo: 'antigravity-theme' },
+          payload: {
+            issue: { number: 127, state: 'open' },
+            comment: { id: 702, body: '/close not-planned', author_association: 'OWNER' },
+            sender: { login: 'Django9944', type: 'User' },
+          },
+        },
+      }),
+    ).toEqual({ action: 'closed', issueNumber: 127, stateReason: 'not_planned' });
+
+    expect(reactions).toEqual([
+      { comment_id: 701, content: '+1' },
+      { comment_id: 702, content: '+1' },
+    ]);
+    expect(issueUpdates).toEqual([
+      { issue_number: 125, state: 'closed', state_reason: 'completed' },
+      { issue_number: 127, state: 'closed', state_reason: 'not_planned' },
+    ]);
   });
 });
 

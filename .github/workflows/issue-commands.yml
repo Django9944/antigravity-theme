@@ -1,0 +1,46 @@
+name: Issue Comment Commands
+
+on:
+  # Safe: only runs on non-PR open issues for OWNER/MEMBER/COLLABORATOR,
+  # sparse-checkouts only `.github/scripts/issue-commands.mjs` from `main`
+  # with `persist-credentials: false`, runs no package install, and
+  # re-verifies write/maintain/admin permission via API before closing.
+  issue_comment: # zizmor: ignore[dangerous-triggers]
+    types: [created]
+
+permissions: {}
+
+jobs:
+  handle-command:
+    name: Handle Issue Comment Command
+    if: >-
+      !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+      startsWith(github.event.comment.body, '/close')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout issue command helper (no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/issue-commands.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Execute maintainer issue command
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+            const { handleIssueCommentCommand } = await import(
+              pathToFileURL(path.resolve(process.env.GITHUB_WORKSPACE, '.github/scripts/issue-commands.mjs')).href
+            );
+            const result = await handleIssueCommentCommand({ github, context });
+            core.info(JSON.stringify(result));
