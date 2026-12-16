@@ -1,6 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, type KeyObject } from 'node:crypto';
-import { request as httpRequest } from 'node:http';
 import {
   chmodSync,
   cpSync,
@@ -15,6 +14,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -34,9 +34,9 @@ import {
   parseChangelogReleases,
   syncReadmeReleaseHistory,
 } from '../scripts/sync-release-readme.js';
+import { buildAllThemes } from '../src/build.js';
 import { blendOver, oklch } from '../src/core/color.js';
 import { apcaContrast, wcagContrast, worstCaseGlassContrast } from '../src/core/contrast.js';
-import { buildAllThemes } from '../src/build.js';
 import { assertDefined } from './helpers/assert.js';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -982,8 +982,15 @@ interface RemoteCommitInfo {
 
 interface PushDecision {
   readonly action: 'push' | 'skip';
-  readonly reason: 'automation_skip_label' | 'new_branch' | 'unchanged_tree' | 'non_bot_commits' | 'update_bot_branch';
+  readonly reason:
+    | 'automation_skip_label'
+    | 'stale_workflow_base'
+    | 'new_branch'
+    | 'unchanged_tree'
+    | 'non_bot_commits'
+    | 'update_bot_branch';
   readonly nonBotCommits: readonly RemoteCommitInfo[];
+  readonly staleWorkflowFiles?: readonly string[];
 }
 
 interface BotBranchGuardModule {
@@ -994,6 +1001,7 @@ interface BotBranchGuardModule {
     remoteTree: string | null;
     remoteCommits: readonly RemoteCommitInfo[];
     prLabels: readonly string[];
+    staleWorkflowFiles?: readonly string[];
   }): PushDecision;
   buildForceWithLeaseArgs(branch: string, remoteSha: string | null): string;
   formatBotSkipComment(input: { branch: string; nonBotCommits: readonly RemoteCommitInfo[] }): string;
@@ -1146,6 +1154,22 @@ describe('CI Automation Bot Branch Guard & Failure Alerts', () => {
       action: 'skip',
       reason: 'automation_skip_label',
       nonBotCommits: [],
+    });
+
+    expect(
+      guard.decideBotBranchPush({
+        remoteExists: false,
+        localTree: 'treeA',
+        remoteTree: null,
+        remoteCommits: [],
+        prLabels: [],
+        staleWorkflowFiles: ['.github/workflows/antigravity-watch.yml'],
+      }),
+    ).toEqual({
+      action: 'skip',
+      reason: 'stale_workflow_base',
+      nonBotCommits: [],
+      staleWorkflowFiles: ['.github/workflows/antigravity-watch.yml'],
     });
 
     expect(
@@ -1375,6 +1399,62 @@ describe('CI Automation Bot Branch Guard & Failure Alerts', () => {
     expect(guarded.reason).toBe('non_bot_commits');
     expect(guarded.nonBotCommits[0]?.subject).toBe('fix: human follow-up');
     expect(git(remoteDir, ['rev-parse', `refs/heads/${branch}`])).toBe(shaWithHuman);
+
+    // 5. Stale workflow base: origin/main moved ahead with a workflow edit while botDir is based on an older commit.
+    const staleBotDir = join(dir, 'stale-bot');
+    const staleBranch = 'chore/host-version-sync-stale';
+    execFileSync('git', ['clone', '-q', '--branch', 'main', remoteDir, staleBotDir], { env });
+    git(devDir, ['checkout', '-q', 'main']);
+    const wfDir = join(devDir, '.github', 'workflows');
+    mkdirSync(wfDir, { recursive: true });
+    writeFileSync(join(wfDir, 'antigravity-watch.yml'), 'name: Watch v2\n', 'utf8');
+    git(devDir, ['add', '.github/workflows/antigravity-watch.yml']);
+    git(devDir, ['commit', '-q', '-m', 'ci(watch): update workflow on main']);
+    git(devDir, ['push', '-q', 'origin', 'main']);
+
+    writeFileSync(join(staleBotDir, 'manifest.json'), '{"verifiedHostVersion":"2.41.1"}\n', 'utf8');
+    git(staleBotDir, ['add', 'manifest.json']);
+    git(
+      staleBotDir,
+      [
+        '-c',
+        'user.name=github-actions[bot]',
+        '-c',
+        'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+        'commit',
+        '-q',
+        '-m',
+        'chore(host): sync 2.41.1 from stale base',
+      ],
+      {
+        GIT_AUTHOR_NAME: 'github-actions[bot]',
+        GIT_AUTHOR_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com',
+        GIT_COMMITTER_NAME: 'github-actions[bot]',
+        GIT_COMMITTER_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com',
+      },
+    );
+    const staleRes = spawnSync(
+      process.execPath,
+      [
+        BOT_GUARD_SCRIPT,
+        '--branch',
+        staleBranch,
+        '--base-ref',
+        'HEAD~1',
+        '--default-branch',
+        'main',
+        '--remote-url',
+        remoteDir,
+        '--push',
+      ],
+      { cwd: staleBotDir, env, encoding: 'utf8' },
+    );
+    expect(staleRes.status, staleRes.stderr).toBe(0);
+    const staleDecision = JSON.parse(staleRes.stdout) as PushDecision;
+    expect(staleDecision.action).toBe('skip');
+    expect(staleDecision.reason).toBe('stale_workflow_base');
+    expect(staleDecision.staleWorkflowFiles).toEqual(['.github/workflows/antigravity-watch.yml']);
+    expect(git(remoteDir, ['ls-remote', '--heads', remoteDir, `refs/heads/${staleBranch}`])).toBe('');
   });
 
   it('builds deterministic failure alert issues and finds only bot-authored open trackers', async () => {

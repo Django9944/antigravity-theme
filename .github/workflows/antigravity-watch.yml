@@ -258,6 +258,7 @@ jobs:
           RES="$(node .github/scripts/bot-branch-guard.mjs \
             --branch "chore/host-version-sync" \
             --base-ref "HEAD~1" \
+            --default-branch "main" \
             --remote-url "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
             --pr-labels-json "$PR_LABELS_JSON" \
             --push)"
@@ -271,6 +272,10 @@ jobs:
               const delim = "EOF_" + crypto.randomBytes(12).toString("hex");
               fs.appendFileSync(outFile, key + "<<" + delim + "\n" + String(val) + "\n" + delim + "\n");
             };
+            if (data.action === "skip" && data.reason === "stale_workflow_base") {
+              const files = Array.isArray(data.staleWorkflowFiles) ? data.staleWorkflowFiles.join(", ") : ".github/workflows/";
+              console.log("::warning::Skipped pushing chore/host-version-sync because origin/main updated workflow files (" + files + ") since this run checked out. Trigger a fresh workflow_dispatch on main instead of clicking Re-run jobs.");
+            }
             writeOutput("push_action", data.action);
             writeOutput("push_reason", data.reason);
             writeOutput("non_bot_json", JSON.stringify(data.nonBotCommits || []));
