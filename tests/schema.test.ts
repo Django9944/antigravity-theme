@@ -850,6 +850,7 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       'data-testid="pane-titlebar-toolbar"',
       'data-testid="toggle-maximize-pane"',
       'id="browser-hole-toggle"',
+      'id="glass-intensity-select"',
       'id="backdrop-white-btn"',
       'id="backdrop-black-btn"',
     ]) {
@@ -887,7 +888,23 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       holeToggle.checked = true;
       holeToggle.dispatchEvent(new win.Event('change', { bubbles: true }));
       expect(win.document.documentElement.getAttribute('data-has-browser-hole')).toBe('true');
+      expect(win.document.body.getAttribute('data-has-browser-hole')).toBe('true');
       expect(holePane.hasAttribute('hidden')).toBe(false);
+
+      // Glass intensity selector toggles data-ag-glass attribute on html root
+      const glassSelect = assertDefined(
+        win.document.getElementById('glass-intensity-select'),
+        'glass-intensity-select',
+      ) as unknown as {
+        value: string;
+        dispatchEvent(ev: unknown): boolean;
+      };
+      glassSelect.value = 'subtle';
+      glassSelect.dispatchEvent(new win.Event('change', { bubbles: true }));
+      expect(win.document.documentElement.getAttribute('data-ag-glass')).toBe('subtle');
+      glassSelect.value = 'default';
+      glassSelect.dispatchEvent(new win.Event('change', { bubbles: true }));
+      expect(win.document.documentElement.hasAttribute('data-ag-glass')).toBe(false);
 
       // Settings modal + Base UI portal model listbox
       const settingsOverlay = assertDefined(

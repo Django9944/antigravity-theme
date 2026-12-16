@@ -3,6 +3,7 @@ const bodyEl = document.body;
 const familySelect = document.getElementById('family-select');
 const backdropSelect = document.getElementById('backdrop-select');
 const quickBackdropBtns = Array.from(document.querySelectorAll('[data-quick-backdrop]'));
+const glassIntensitySelect = document.getElementById('glass-intensity-select');
 const reducedToggle = document.getElementById('reduced-transparency-toggle');
 const browserHoleToggle = document.getElementById('browser-hole-toggle');
 const browserHolePane = document.getElementById('browser-hole-pane');
@@ -183,6 +184,18 @@ if (backdropSelect) {
   });
 }
 
+if (glassIntensitySelect) {
+  glassIntensitySelect.addEventListener('change', (e) => {
+    const target = e.target;
+    if (!(target instanceof HTMLSelectElement)) return;
+    if (target.value === 'subtle' || target.value === 'solid') {
+      htmlEl.setAttribute('data-ag-glass', target.value);
+    } else {
+      htmlEl.removeAttribute('data-ag-glass');
+    }
+  });
+}
+
 if (reducedToggle) {
   const prefersReduced = window.matchMedia?.('(prefers-reduced-transparency: reduce)');
   if (prefersReduced?.matches) {
@@ -300,8 +313,13 @@ quickBackdropBtns.forEach((btn) => {
 if (browserHoleToggle) {
   browserHoleToggle.addEventListener('change', () => {
     const active = browserHoleToggle instanceof HTMLInputElement && browserHoleToggle.checked;
-    if (active) htmlEl.setAttribute('data-has-browser-hole', 'true');
-    else htmlEl.removeAttribute('data-has-browser-hole');
+    if (active) {
+      htmlEl.setAttribute('data-has-browser-hole', 'true');
+      bodyEl.setAttribute('data-has-browser-hole', 'true');
+    } else {
+      htmlEl.removeAttribute('data-has-browser-hole');
+      bodyEl.removeAttribute('data-has-browser-hole');
+    }
     if (browserHolePane) browserHolePane.toggleAttribute('hidden', !active);
   });
 }

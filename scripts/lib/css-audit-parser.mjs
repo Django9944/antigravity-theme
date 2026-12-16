@@ -59,7 +59,11 @@ export function normalizeSelectorForQuery(selector) {
       /::(?:before|after|selection|placeholder|backdrop|file-selector-button|marker|-webkit-scrollbar[a-z-]*)/gi,
       '',
     )
-    .replace(/:(?:hover|focus-visible|focus-within|focus|active|visited|target|placeholder-shown)\b/gi, '')
+    .replace(
+      /:(?:hover|focus-visible|focus-within|focus|active|visited|target|placeholder-shown|horizontal|vertical)\b/gi,
+      '',
+    )
+    .replace(/:(?:is|where)\(\s*,[\s,]*\)|:(?:is|where)\(\s*\)/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return '';
