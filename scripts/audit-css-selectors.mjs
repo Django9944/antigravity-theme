@@ -36,12 +36,29 @@ function runFixtureDriftCheck(fixtures, hostRules, criticalAnchors, styledTarget
             }
 
             const states = [
-                { dark: true, theme: 'antigravity-dark' },
-                { dark: false, theme: 'antigravity-light' }
+                { dark: true, theme: 'antigravity-dark', custom: false, glass: '', maxAux: false, browserHole: false },
+                { dark: false, theme: 'antigravity-light', custom: false, glass: '', maxAux: false, browserHole: false },
+                { dark: true, theme: 'antigravity-dark', custom: true, glass: 'subtle', maxAux: true, browserHole: true },
+                { dark: true, theme: 'antigravity-dark', custom: true, glass: 'solid', maxAux: false, browserHole: false }
             ];
             for (const state of states) {
-                win.document.documentElement.classList.toggle('dark', state.dark);
-                win.document.documentElement.setAttribute('data-ag-theme', state.theme);
+                const rootEl = win.document.documentElement;
+                const bodyEl = win.document.body;
+                rootEl.classList.toggle('dark', state.dark);
+                rootEl.setAttribute('data-ag-theme', state.theme);
+                if (state.custom) rootEl.setAttribute('data-ag-custom-theme', 'true');
+                else rootEl.removeAttribute('data-ag-custom-theme');
+                if (state.glass) rootEl.setAttribute('data-ag-glass', state.glass);
+                else rootEl.removeAttribute('data-ag-glass');
+                if (state.maxAux) rootEl.setAttribute('data-aux-pane-maximized', 'true');
+                else rootEl.removeAttribute('data-aux-pane-maximized');
+                if (state.browserHole) {
+                    rootEl.setAttribute('data-has-browser-hole', 'true');
+                    bodyEl.setAttribute('data-has-browser-hole', 'true');
+                } else {
+                    rootEl.removeAttribute('data-has-browser-hole');
+                    bodyEl.removeAttribute('data-has-browser-hole');
+                }
 
                 for (const anchor of criticalAnchors) {
                     if (win.document.querySelector(anchor)) {

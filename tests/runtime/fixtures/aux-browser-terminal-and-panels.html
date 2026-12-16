@@ -12,6 +12,9 @@
         <div data-split-sash=""></div>
         <div data-side-panel-strip=""></div>
         <div class="browser-hole-opaque"></div>
+        <div class="browser-hole-ancestor" data-has-browser-hole="true">
+          <div>Translucent host layer</div>
+        </div>
         <div>
           <div class="border-b">
             <div class="agy-aux-tab">
@@ -31,6 +34,11 @@
               <div class="agy-hover-actions absolute right-0">
                 <button type="button">Close</button>
               </div>
+            </div>
+            <div class="flex items-center">
+              <button type="button" data-tab-id="tab-direct">
+                <div class="truncate">Preview</div>
+              </button>
             </div>
           </div>
           <div data-testid="aux-pane-new-tab-view">
