@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.7
+
+### Patch Changes
+
+- Automated patch release: refactor(runtime): deepen Token-First slimming in host-surfaces.css (#141) (`37efdf2`)
+
 ## 0.5.6
 
 ### Patch Changes
