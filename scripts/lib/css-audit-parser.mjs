@@ -63,7 +63,10 @@ export function normalizeSelectorForQuery(selector) {
       /:(?:hover|focus-visible|focus-within|focus|active|visited|target|placeholder-shown|horizontal|vertical)\b/gi,
       '',
     )
-    .replace(/:(?:is|where)\(\s*,[\s,]*\)|:(?:is|where)\(\s*\)/gi, '')
+    .replace(/,(\s*,)+/g, ',')
+    .replace(/\(\s*,+\s*/g, '(')
+    .replace(/\s*,+\s*\)/g, ')')
+    .replace(/:(?:is|where)\(\s*\)/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return '';
