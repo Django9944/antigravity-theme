@@ -57,12 +57,25 @@ export function isBotCommit(commit) {
  *   remoteTree: string | null;
  *   remoteCommits: ReadonlyArray<{ sha: string; authorName: string; authorEmail: string; subject: string }>;
  *   prLabels: readonly string[];
+ *   staleWorkflowFiles?: readonly string[];
  * }} input
  */
 export function decideBotBranchPush(input) {
   const labels = Array.isArray(input.prLabels) ? input.prLabels : [];
   if (labels.includes('automation:skip')) {
     return { action: 'skip', reason: 'automation_skip_label', nonBotCommits: [] };
+  }
+
+  const staleWorkflowFiles = Array.isArray(input.staleWorkflowFiles)
+    ? input.staleWorkflowFiles.filter((file) => typeof file === 'string' && file.length > 0)
+    : [];
+  if (staleWorkflowFiles.length > 0) {
+    return {
+      action: 'skip',
+      reason: 'stale_workflow_base',
+      nonBotCommits: [],
+      staleWorkflowFiles,
+    };
   }
 
   if (!input.remoteExists) {
@@ -140,6 +153,7 @@ function parseArgs(argv) {
   const opts = {
     branch: '',
     baseRef: 'HEAD~1',
+    defaultBranch: '',
     remoteUrl: 'origin',
     prLabelsJson: '[]',
     push: false,
@@ -150,6 +164,8 @@ function parseArgs(argv) {
       opts.branch = argv[++i] || '';
     } else if (arg === '--base-ref') {
       opts.baseRef = argv[++i] || 'HEAD~1';
+    } else if (arg === '--default-branch') {
+      opts.defaultBranch = argv[++i] || '';
     } else if (arg === '--remote-url') {
       opts.remoteUrl = argv[++i] || 'origin';
     } else if (arg === '--pr-labels-json') {
@@ -164,6 +180,22 @@ function parseArgs(argv) {
     throw new Error('--branch is required');
   }
   return opts;
+}
+
+/**
+ * Finds `.github/workflows/*` differences between the live default branch and local HEAD.
+ * Prevents stale workflow re-runs from pushing workflow-file diffs that PATs without `workflow` scope reject.
+ * @param {{ remoteUrl: string; defaultBranch: string }} opts
+ * @returns {string[]}
+ */
+function findStaleWorkflowFiles({ remoteUrl, defaultBranch }) {
+  if (!defaultBranch) return [];
+  const defaultLsOut = runGit(['ls-remote', '--heads', remoteUrl, `refs/heads/${defaultBranch}`]);
+  if (!defaultLsOut) return [];
+  const defaultRef = `refs/remotes/bot-default/${defaultBranch}`;
+  runGit(['fetch', '--quiet', '--no-tags', remoteUrl, `+refs/heads/${defaultBranch}:${defaultRef}`]);
+  const diffOut = runGit(['diff', '--name-only', defaultRef, 'HEAD', '--', '.github/workflows/']);
+  return diffOut ? diffOut.split('\n').filter(Boolean) : [];
 }
 
 /**
@@ -204,12 +236,18 @@ function runCli() {
     remoteCommits = parseGitCommits(logRaw);
   }
 
+  const staleWorkflowFiles = findStaleWorkflowFiles({
+    remoteUrl: opts.remoteUrl,
+    defaultBranch: opts.defaultBranch,
+  });
+
   const decision = decideBotBranchPush({
     remoteExists,
     localTree,
     remoteTree,
     remoteCommits,
     prLabels,
+    staleWorkflowFiles,
   });
 
   if (decision.action === 'push' && opts.push) {
