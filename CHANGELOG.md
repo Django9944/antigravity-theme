@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.8
+
+### Patch Changes
+
+- Automated patch release: fix(runtime): move Windows/Linux fallback capsule to bottom-right and flip dropdown upward (#143) (`a51ce3b`)
+
 ## 0.5.7
 
 ### Patch Changes
