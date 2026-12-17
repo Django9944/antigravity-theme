@@ -176,9 +176,9 @@ export function findActiveToolbar(toolbarsInput) {
 }
 
 export function ensureSelectorMounted(forceLayoutCheck = false) {
-    const toolbars = rt.engineMode === 'fallback' ? [] : Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
+    const toolbars = Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
     const activeTb = findActiveToolbar(toolbars);
-    const needFallback = rt.engineMode === 'fallback' || (!activeTb && rt.engineMode === 'degraded');
+    const needFallback = !activeTb && (rt.engineMode === 'fallback' || rt.engineMode === 'degraded');
     const existing = document.getElementById('antigravity-theme-selector');
     if (needFallback) {
         rt.lastToolbarNodes = [];

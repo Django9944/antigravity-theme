@@ -453,4 +453,36 @@ describe('engine', () => {
     expect(dropdown.style.top).toBe('auto');
     expect(dropdown.style.bottom).toBe('52px');
   });
+
+  it('auto-migrates fallback switcher into late-mounted pane toolbar while preserving locked health mode', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const win = createWindow('<div class="booting"></div>', (w) => {
+      syncFakeTimers(w);
+      Object.defineProperty(w.console, 'warn', { configurable: true, value: vi.fn() });
+      Object.defineProperty(w.document, 'readyState', { configurable: true, value: 'complete' });
+    });
+    const { api, promise } = runEngine(win);
+
+    await vi.advanceTimersByTimeAsync(3100);
+    const locked = await promise;
+    expect(locked?.mode).toBe('fallback');
+    expect(win.document.getElementById('antigravity-theme-selector')?.getAttribute('data-ag-fallback-capsule')).toBe(
+      'true',
+    );
+
+    const tb = win.document.createElement('div');
+    tb.setAttribute('data-testid', 'pane-titlebar-toolbar');
+    tb.innerHTML = '<div class="flex"></div>';
+    win.document.body.appendChild(tb);
+
+    await vi.advanceTimersByTimeAsync(100);
+
+    const selectorEl = win.document.getElementById('antigravity-theme-selector');
+    expect(selectorEl).not.toBeNull();
+    if (!selectorEl) throw new Error('missing selector');
+    expect(tb.contains(selectorEl)).toBe(true);
+    expect(selectorEl?.getAttribute('data-ag-fallback-capsule')).toBeNull();
+    expect(api.health?.mode).toBe('fallback');
+  });
 });
