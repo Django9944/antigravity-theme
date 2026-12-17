@@ -176,9 +176,9 @@ export function findActiveToolbar(toolbarsInput) {
 }
 
 export function ensureSelectorMounted(forceLayoutCheck = false) {
-    const toolbars = rt.engineMode === 'fallback' ? [] : Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
+    const toolbars = Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
     const activeTb = findActiveToolbar(toolbars);
-    const needFallback = rt.engineMode === 'fallback' || (!activeTb && rt.engineMode === 'degraded');
+    const needFallback = !activeTb && (rt.engineMode === 'fallback' || rt.engineMode === 'degraded');
     const existing = document.getElementById('antigravity-theme-selector');
     if (needFallback) {
         rt.lastToolbarNodes = [];
@@ -264,7 +264,19 @@ export function setDropdownOpenState(dropdown, open, btn, opts) {
             const rightAnchor = rect.right || rect.left + rect.width;
             const maxLeft = Math.max(8, (window.innerWidth || 1200) - ddWidth - 8);
             const left = Math.max(8, Math.min(Math.round(rightAnchor - ddWidth), maxLeft));
-            dropdown.style.top = `${Math.round(rect.bottom + 6)}px`;
+            const viewportHeight = window.innerHeight || 800;
+            const spaceBelow = viewportHeight - rect.bottom - 14;
+            const spaceAbove = rect.top - 14;
+            const openUpward = spaceBelow < 220 && spaceAbove > spaceBelow;
+            if (openUpward) {
+                dropdown.style.top = 'auto';
+                dropdown.style.bottom = `${Math.max(8, Math.round(viewportHeight - rect.top + 6))}px`;
+                dropdown.style.maxHeight = `${Math.min(360, Math.max(120, Math.round(spaceAbove)))}px`;
+            } else {
+                dropdown.style.top = `${Math.round(rect.bottom + 6)}px`;
+                dropdown.style.bottom = 'auto';
+                dropdown.style.maxHeight = '360px';
+            }
             dropdown.style.left = `${left}px`;
             dropdown.style.right = 'auto';
             dropdown.style.width = `${ddWidth}px`;

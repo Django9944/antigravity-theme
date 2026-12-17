@@ -128,8 +128,12 @@ describe('engine', () => {
     expect(win.document.documentElement.getAttribute('data-ag-custom-theme')).toBe('true');
   });
 
-  it('mounts fixed top-right fallback capsule with inline styles when degraded with missing toolbar (TS-11)', () => {
+  it('mounts fixed top-right fallback capsule on macOS with inline styles when degraded with missing toolbar (TS-11)', () => {
     const win = createWindow('<button data-testid="toggle-maximize-pane" aria-label="Maximize Pane"></button>', (w) => {
+      Object.defineProperty(w.navigator, 'platform', {
+        configurable: true,
+        value: 'MacIntel',
+      });
       Object.defineProperty(w, '__AGT_TEST_HOST_SELECTORS__', {
         configurable: true,
         value: [
@@ -395,5 +399,90 @@ describe('engine', () => {
 
   it('does not leak fallback capsule styles into dist/runtime/current.css (AC-03.6/03.7)', () => {
     expect(RUNTIME_CSS).not.toContain('data-ag-fallback-capsule');
+  });
+
+  it('mounts Windows fallback capsule at bottom-right and opens dropdown upward near bottom edge', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const win = createWindow('<div class="unknown-shell"></div>', (w) => {
+      Object.defineProperty(w.console, 'warn', { configurable: true, value: vi.fn() });
+      Object.defineProperty(w.navigator, 'platform', {
+        configurable: true,
+        value: 'Win32',
+      });
+      Object.defineProperty(w.navigator, 'userAgent', {
+        configurable: true,
+        value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+      });
+      Object.defineProperty(w, 'innerHeight', {
+        configurable: true,
+        writable: true,
+        value: 800,
+      });
+    });
+    runEngine(win);
+
+    const capsule = win.document.getElementById('antigravity-theme-selector') as {
+      style: CSSStyleDeclaration;
+      getAttribute(n: string): string | null;
+    } | null;
+    expect(capsule).not.toBeNull();
+    expect(capsule?.getAttribute('data-ag-fallback-capsule')).toBe('true');
+    expect(capsule?.style.position).toBe('fixed');
+    expect(capsule?.style.bottom).toBe('14px');
+    expect(capsule?.style.right).toBe('14px');
+    expect(capsule?.style.top).toBe('');
+
+    const btn = win.document.getElementById('antigravity-theme-btn') as {
+      getBoundingClientRect(): DOMRect;
+      click(): void;
+    } | null;
+    const dropdown = win.document.getElementById('antigravity-theme-dropdown') as {
+      style: CSSStyleDeclaration;
+    } | null;
+    expect(btn).not.toBeNull();
+    expect(dropdown).not.toBeNull();
+    if (!btn || !dropdown) throw new Error('missing switcher button or dropdown');
+
+    Object.defineProperty(btn, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ top: 754, bottom: 780, left: 1160, right: 1186, width: 26, height: 26 }),
+    });
+    btn.click();
+
+    expect(dropdown.style.display).toBe('block');
+    expect(dropdown.style.top).toBe('auto');
+    expect(dropdown.style.bottom).toBe('52px');
+  });
+
+  it('auto-migrates fallback switcher into late-mounted pane toolbar while preserving locked health mode', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const win = createWindow('<div class="booting"></div>', (w) => {
+      syncFakeTimers(w);
+      Object.defineProperty(w.console, 'warn', { configurable: true, value: vi.fn() });
+      Object.defineProperty(w.document, 'readyState', { configurable: true, value: 'complete' });
+    });
+    const { api, promise } = runEngine(win);
+
+    await vi.advanceTimersByTimeAsync(3100);
+    const locked = await promise;
+    expect(locked?.mode).toBe('fallback');
+    expect(win.document.getElementById('antigravity-theme-selector')?.getAttribute('data-ag-fallback-capsule')).toBe(
+      'true',
+    );
+
+    const tb = win.document.createElement('div');
+    tb.setAttribute('data-testid', 'pane-titlebar-toolbar');
+    tb.innerHTML = '<div class="flex"></div>';
+    win.document.body.appendChild(tb);
+
+    await vi.advanceTimersByTimeAsync(100);
+
+    const selectorEl = win.document.getElementById('antigravity-theme-selector');
+    expect(selectorEl).not.toBeNull();
+    if (!selectorEl) throw new Error('missing selector');
+    expect(tb.contains(selectorEl)).toBe(true);
+    expect(selectorEl?.getAttribute('data-ag-fallback-capsule')).toBeNull();
+    expect(api.health?.mode).toBe('fallback');
   });
 });

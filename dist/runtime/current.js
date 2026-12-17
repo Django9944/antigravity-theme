@@ -1491,9 +1491,9 @@ return measured[0].el;
 return toolbars[0] || null;
 }
 function ensureSelectorMounted(forceLayoutCheck = false) {
-const toolbars = rt.engineMode === 'fallback' ? [] : Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
+const toolbars = Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
 const activeTb = findActiveToolbar(toolbars);
-const needFallback = rt.engineMode === 'fallback' || (!activeTb && rt.engineMode === 'degraded');
+const needFallback = !activeTb && (rt.engineMode === 'fallback' || rt.engineMode === 'degraded');
 const existing = document.getElementById('antigravity-theme-selector');
 if (needFallback) {
 rt.lastToolbarNodes = [];
@@ -1574,7 +1574,19 @@ const ddWidth = Math.max(Math.round(rect.width), 168);
 const rightAnchor = rect.right || rect.left + rect.width;
 const maxLeft = Math.max(8, (window.innerWidth || 1200) - ddWidth - 8);
 const left = Math.max(8, Math.min(Math.round(rightAnchor - ddWidth), maxLeft));
+const viewportHeight = window.innerHeight || 800;
+const spaceBelow = viewportHeight - rect.bottom - 14;
+const spaceAbove = rect.top - 14;
+const openUpward = spaceBelow < 220 && spaceAbove > spaceBelow;
+if (openUpward) {
+dropdown.style.top = 'auto';
+dropdown.style.bottom = `${Math.max(8, Math.round(viewportHeight - rect.top + 6))}px`;
+dropdown.style.maxHeight = `${Math.min(360, Math.max(120, Math.round(spaceAbove)))}px`;
+} else {
 dropdown.style.top = `${Math.round(rect.bottom + 6)}px`;
+dropdown.style.bottom = 'auto';
+dropdown.style.maxHeight = '360px';
+}
 dropdown.style.left = `${left}px`;
 dropdown.style.right = 'auto';
 dropdown.style.width = `${ddWidth}px`;
@@ -1602,6 +1614,16 @@ targetBtn.focus();
 }
 }
 let themeMenuListenersInstalled = false;
+function isMacPlatform() {
+try {
+const uaDataPlat = navigator?.userAgentData?.platform || '';
+const plat = navigator?.platform || '';
+const ua = navigator?.userAgent || '';
+return /\bmac/i.test(uaDataPlat) || /\bmac/i.test(plat) || /macintosh|mac os x/i.test(ua);
+} catch (_e) {
+return false;
+}
+}
 const scheduleFrame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
 function mountThemeSelector(toolbarsInput, asFallback = false) {
 const toolbars = asFallback ? [] : toolbarsInput || Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
@@ -1625,9 +1647,9 @@ const currentTheme = getTheme(currentId);
 const container = document.createElement('div');
 container.id = 'antigravity-theme-selector';
 if (asFallback) {
+const anchorPos = isMacPlatform() ? 'top:10px;right:14px;' : 'bottom:14px;right:14px;';
 container.setAttribute('data-ag-fallback-capsule', 'true');
-container.style.cssText =
-'position:fixed;top:10px;right:14px;display:inline-flex;align-items:center;user-select:none;pointer-events:auto;z-index:2147483640;padding:2px;border-radius:8px;background:rgba(24,24,27,0.92);border:1px solid rgba(255,255,255,0.16);';
+container.style.cssText = `position:fixed;${anchorPos}display:inline-flex;align-items:center;user-select:none;pointer-events:auto;z-index:2147483640;padding:2px;border-radius:8px;background:rgba(24,24,27,0.92);border:1px solid rgba(255,255,255,0.16);`;
 } else {
 container.style.cssText =
 'position:relative;display:inline-flex;align-items:center;margin-right:2px;flex:0 0 auto;user-select:none;pointer-events:auto;z-index:10000;';

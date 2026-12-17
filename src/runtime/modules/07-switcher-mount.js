@@ -16,6 +16,17 @@ import {
 
 let themeMenuListenersInstalled = false;
 
+function isMacPlatform() {
+    try {
+        const uaDataPlat = navigator?.userAgentData?.platform || '';
+        const plat = navigator?.platform || '';
+        const ua = navigator?.userAgent || '';
+        return /\bmac/i.test(uaDataPlat) || /\bmac/i.test(plat) || /macintosh|mac os x/i.test(ua);
+    } catch (_e) {
+        return false;
+    }
+}
+
 export const scheduleFrame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
 
 export function mountThemeSelector(toolbarsInput, asFallback = false) {
@@ -43,9 +54,9 @@ export function mountThemeSelector(toolbarsInput, asFallback = false) {
     const container = document.createElement('div');
     container.id = 'antigravity-theme-selector';
     if (asFallback) {
+        const anchorPos = isMacPlatform() ? 'top:10px;right:14px;' : 'bottom:14px;right:14px;';
         container.setAttribute('data-ag-fallback-capsule', 'true');
-        container.style.cssText =
-            'position:fixed;top:10px;right:14px;display:inline-flex;align-items:center;user-select:none;pointer-events:auto;z-index:2147483640;padding:2px;border-radius:8px;background:rgba(24,24,27,0.92);border:1px solid rgba(255,255,255,0.16);';
+        container.style.cssText = `position:fixed;${anchorPos}display:inline-flex;align-items:center;user-select:none;pointer-events:auto;z-index:2147483640;padding:2px;border-radius:8px;background:rgba(24,24,27,0.92);border:1px solid rgba(255,255,255,0.16);`;
     } else {
         container.style.cssText =
             'position:relative;display:inline-flex;align-items:center;margin-right:2px;flex:0 0 auto;user-select:none;pointer-events:auto;z-index:10000;';
