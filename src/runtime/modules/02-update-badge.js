@@ -1,4 +1,4 @@
-import { rt } from './01-bootstrap-selectors.js';
+import { listenerSignal, rt } from './01-bootstrap-selectors.js';
 
 const THEME_PACK_REPO = __THEME_PACK_REPO__;
 const DEFAULT_RELEASE_URL = `https://github.com/${THEME_PACK_REPO}/releases/latest`;
@@ -158,12 +158,18 @@ export function checkThemeUpdateOnce() {
     } catch (_e) {}
 
     if (typeof fetch !== 'function') return;
-    fetch(`https://api.github.com/repos/${THEME_PACK_REPO}/releases/latest`, {
+    const fetchOpts = {
         headers: { Accept: 'application/vnd.github+json' },
         cache: 'no-store'
-    })
-        .then((res) => (res?.ok ? res.json() : null))
+    };
+    if (listenerSignal) fetchOpts.signal = listenerSignal;
+    fetch(`https://api.github.com/repos/${THEME_PACK_REPO}/releases/latest`, fetchOpts)
+        .then((res) => {
+            if (rt.disposed) return null;
+            return res?.ok ? res.json() : null;
+        })
         .then((data) => {
+            if (rt.disposed) return;
             if (!data?.tag_name) {
                 persistFailedUpdateCheck();
                 return;
@@ -184,6 +190,7 @@ export function checkThemeUpdateOnce() {
             renderUpdateBadgeUI();
         })
         .catch(() => {
+            if (rt.disposed) return;
             persistFailedUpdateCheck();
         });
 }

@@ -62,16 +62,26 @@ try {
             return null;
         }
     };
+    const _ctAlertCache = Object.create(null);
     const _ctReadAutoHealAlert = (themeDir) => {
         if (!themeDir) return null;
+        const _statePath = path_.join(path_.dirname(themeDir), 'autoheal-notify.state');
         try {
-            const _statePath = path_.join(path_.dirname(themeDir), 'autoheal-notify.state');
             const _st = fs_.statSync(_statePath);
-            if (_st.size <= 0 || _st.size > 256) return null;
-            const _raw = fs_.readFileSync(_statePath, 'utf8').trim();
-            const _m = /^(PERMISSION_DENIED|ANCHOR_MISSING)\s+host=([^\s\r\n]{1,64})/.exec(_raw);
-            return _m ? { code: _m[1], host: _m[2] } : null;
+            const _prev = _ctAlertCache[_statePath];
+            if (_prev && _prev.mtimeMs === _st.mtimeMs && _prev.size === _st.size) {
+                return _prev.alert;
+            }
+            let _alert = null;
+            if (_st.size > 0 && _st.size <= 256) {
+                const _raw = fs_.readFileSync(_statePath, 'utf8').trim();
+                const _m = /^(PERMISSION_DENIED|ANCHOR_MISSING)\s+host=([^\s\r\n]{1,64})/.exec(_raw);
+                if (_m) _alert = { code: _m[1], host: _m[2] };
+            }
+            _ctAlertCache[_statePath] = { mtimeMs: _st.mtimeMs, size: _st.size, alert: _alert };
+            return _alert;
         } catch (_e) {
+            delete _ctAlertCache[_statePath];
             return null;
         }
     };
@@ -80,6 +90,14 @@ try {
             if (!themeDir || typeof fs_.appendFileSync !== 'function') return;
             const _logPath = path_.join(path_.dirname(themeDir), 'custom-theme-runtime.log');
             fs_.appendFileSync(_logPath, `${new Date().toISOString()} ${line}\n`, 'utf8');
+            if (typeof fs_.statSync === 'function' && typeof fs_.readFileSync === 'function' && typeof fs_.writeFileSync === 'function') {
+                const _st = fs_.statSync(_logPath);
+                if (_st && _st.size > 262144) {
+                    const _lines = fs_.readFileSync(_logPath, 'utf8').split(/\r?\n/).filter(Boolean);
+                    const _tail = `${_lines.slice(-200).join('\n')}\n`;
+                    fs_.writeFileSync(_logPath, _tail, 'utf8');
+                }
+            }
         } catch (_e) {}
     };
     const _ctAnchorSourceRaw = '__AGT_ANCHOR_SOURCE__';
@@ -256,7 +274,7 @@ try {
                     _execPromise
                         .then((_res) => {
                             if (_timer !== null && typeof clearTimeout === 'function') clearTimeout(_timer);
-                            if (!_settled && _res && typeof _res === 'object') {
+                            if (!_settled && _ctNavSeq === _nav && _res && typeof _res === 'object') {
                                 _ctWriteHealth(_themeDir, _res);
                             }
                         })

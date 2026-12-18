@@ -177,9 +177,16 @@ export function findActiveToolbar(toolbarsInput) {
 
 export function ensureSelectorMounted(forceLayoutCheck = false) {
     const toolbars = Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
+    const existing = document.getElementById('antigravity-theme-selector');
+    if (toolbars.length > 0) {
+        const listChanged = !sameElementList(toolbars, rt.lastToolbarNodes);
+        if (!forceLayoutCheck && !listChanged && existing?.isConnected && existing.getAttribute('data-ag-fallback-capsule') !== 'true') {
+            const parentTb = existing.closest(PANE_TOOLBAR_SELECTOR);
+            if (parentTb && !parentTb.closest(ARIA_PRIMITIVES.ariaHidden)) return;
+        }
+    }
     const activeTb = findActiveToolbar(toolbars);
     const needFallback = !activeTb && (rt.engineMode === 'fallback' || rt.engineMode === 'degraded');
-    const existing = document.getElementById('antigravity-theme-selector');
     if (needFallback) {
         rt.lastToolbarNodes = [];
         if (
@@ -196,13 +203,8 @@ export function ensureSelectorMounted(forceLayoutCheck = false) {
         rt.lastToolbarNodes = [];
         return;
     }
-    const listChanged = !sameElementList(toolbars, rt.lastToolbarNodes);
-    if (!forceLayoutCheck && !listChanged && existing?.isConnected && existing.getAttribute('data-ag-fallback-capsule') !== 'true') {
-        const parentTb = existing.closest(PANE_TOOLBAR_SELECTOR);
-        if (parentTb && !parentTb.closest(ARIA_PRIMITIVES.ariaHidden)) return;
-    }
     rt.lastToolbarNodes = toolbars;
-    mountThemeSelector(toolbars, false);
+    mountThemeSelector(toolbars, false, activeTb);
 }
 
 export function resolveToolbarMountTarget(toolbar) {
@@ -275,7 +277,7 @@ export function setDropdownOpenState(dropdown, open, btn, opts) {
             } else {
                 dropdown.style.top = `${Math.round(rect.bottom + 6)}px`;
                 dropdown.style.bottom = 'auto';
-                dropdown.style.maxHeight = '360px';
+                dropdown.style.maxHeight = `${Math.min(360, Math.max(120, Math.round(spaceBelow)))}px`;
             }
             dropdown.style.left = `${left}px`;
             dropdown.style.right = 'auto';
