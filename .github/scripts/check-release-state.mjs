@@ -15,7 +15,10 @@ const USER_AGENT = 'Antigravity-Theme-ReleaseChecker';
 async function readErrorBody(res) {
   if (typeof res.text !== 'function') return '';
   try {
-    return (await res.text()).slice(0, 300).replace(/[\r\n]+/g, ' ').trim();
+    return (await res.text())
+      .slice(0, 300)
+      .replace(/[\r\n]+/g, ' ')
+      .trim();
   } catch {
     return '';
   }
@@ -57,7 +60,9 @@ export async function checkGitHubReleaseState({ repo, tag, token = '', fetchFn =
 
   if (tagRes.status !== 404) {
     const detail = await readErrorBody(tagRes);
-    throw new Error(`GitHub API error checking release ${tag}: HTTP ${tagRes.status} ${tagRes.statusText || ''} ${detail}`.trim());
+    throw new Error(
+      `GitHub API error checking release ${tag}: HTTP ${tagRes.status} ${tagRes.statusText || ''} ${detail}`.trim(),
+    );
   }
 
   // `/releases/tags/<tag>` returns 404 for unpublished drafts, so check recent releases list before assuming missing.
@@ -65,7 +70,9 @@ export async function checkGitHubReleaseState({ repo, tag, token = '', fetchFn =
   const listRes = await fetchFn(listUrl, { headers });
   if (listRes.status !== 200) {
     const detail = await readErrorBody(listRes);
-    throw new Error(`GitHub API error listing releases for ${tag}: HTTP ${listRes.status} ${listRes.statusText || ''} ${detail}`.trim());
+    throw new Error(
+      `GitHub API error listing releases for ${tag}: HTTP ${listRes.status} ${listRes.statusText || ''} ${detail}`.trim(),
+    );
   }
 
   const releases = /** @type {Array<{ tag_name?: string; draft?: boolean }>} */ (await listRes.json());
@@ -105,7 +112,9 @@ export async function checkNpmPackageVersion({ pkgName, version, fetchFn = fetch
     return 'missing';
   }
   const detail = await readErrorBody(res);
-  throw new Error(`npm registry error checking ${pkgName}@${version}: HTTP ${res.status} ${res.statusText || ''} ${detail}`.trim());
+  throw new Error(
+    `npm registry error checking ${pkgName}@${version}: HTTP ${res.status} ${res.statusText || ''} ${detail}`.trim(),
+  );
 }
 
 /**

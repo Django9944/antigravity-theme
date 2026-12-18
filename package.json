@@ -6,7 +6,7 @@
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.12.0"
   },
   "repository": {
     "type": "git",
@@ -69,8 +69,8 @@
     "check:docs": "node scripts/check-doc-claims.mjs",
     "audit:css": "node scripts/audit-css-selectors.mjs",
     "check:suppressions": "node scripts/check-biome-suppressions.mjs",
-    "lint": "biome lint --error-on-warnings src core scripts tests",
-    "format:check": "biome format src core scripts tests",
+    "lint": "biome lint --error-on-warnings src core scripts tests preview/app.js .github/scripts",
+    "format:check": "biome format src core scripts tests preview/app.js .github/scripts",
     "check:host-compat": "node scripts/check-host-compat.mjs",
     "check:host-upstream": "node scripts/check-antigravity-upstream.mjs",
     "preview": "tsx scripts/serve-preview.ts",

@@ -7,7 +7,16 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["src/**", "core/**", "scripts/**", "tests/**", "!src/runtime/styles/**", "!tests/fixtures/**"]
+    "includes": [
+      "src/**",
+      "core/**",
+      "scripts/**",
+      "tests/**",
+      "preview/app.js",
+      ".github/scripts/**",
+      "!src/runtime/styles/**",
+      "!tests/fixtures/**"
+    ]
   },
   "formatter": {
     "enabled": true,

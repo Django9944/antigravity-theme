@@ -29,10 +29,10 @@ function isMacPlatform() {
 
 export const scheduleFrame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
 
-export function mountThemeSelector(toolbarsInput, asFallback = false) {
+export function mountThemeSelector(toolbarsInput, asFallback = false, activeToolbarInput = null) {
     const toolbars = asFallback ? [] : toolbarsInput || Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
     rt.lastToolbarNodes = toolbars;
-    const toolbar = asFallback ? null : findActiveToolbar(toolbars);
+    const toolbar = asFallback ? null : activeToolbarInput || findActiveToolbar(toolbars);
     const mountTarget = asFallback ? document.body : resolveToolbarMountTarget(toolbar);
     if (!document.body || (!asFallback && (!toolbar || !mountTarget))) return;
 

@@ -11,7 +11,11 @@ const ALERT_LABEL = 'automation-alert';
  * @returns {string}
  */
 function safeCode(value) {
-  return `\`${String(value ?? '').replace(/[\r\n`]+/g, ' ').trim() || 'unknown'}\``;
+  return `\`${
+    String(value ?? '')
+      .replace(/[\r\n`]+/g, ' ')
+      .trim() || 'unknown'
+  }\``;
 }
 
 /**
@@ -86,7 +90,7 @@ export function buildFailureAlertIssue(input) {
 export function findExistingAlertIssue(issues, title) {
   if (!Array.isArray(issues)) return null;
   for (const issue of issues) {
-    if (!issue || issue.state !== 'open' || issue.pull_request) continue;
+    if (issue?.state !== 'open' || issue.pull_request) continue;
     if (issue.title !== title) continue;
     const login = issue.user?.login || '';
     const isBot = login === 'github-actions[bot]' || login === 'app/github-actions' || issue.user?.type === 'Bot';

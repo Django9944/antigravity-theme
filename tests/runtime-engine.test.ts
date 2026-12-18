@@ -294,6 +294,15 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
         return origGetRect.call(this);
       },
     });
+    const tb1El = assertDefined(win.document.getElementById('tb1'), 'tb1-after-eval');
+    const tb1OrigGetRect = tb1El.getBoundingClientRect.bind(tb1El);
+    Object.defineProperty(tb1El, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => {
+        rectCalls++;
+        return tb1OrigGetRect();
+      },
+    });
 
     const chat = assertDefined(win.document.getElementById('chat'), 'chat');
     for (let i = 0; i < 20; i++) {
@@ -1443,5 +1452,65 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(
       (winNone.document.getElementById('antigravity-theme-autoheal-detail') as unknown as UiNode | null)?.style.display,
     ).toBe('none');
+  });
+
+  it('aborts update check fetch on dispose without writing failed cache (OPT-22)', async () => {
+    let capturedSignal: AbortSignal | null | undefined;
+    const win = createWindow((w) => {
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      Object.defineProperty(w, 'fetch', {
+        configurable: true,
+        writable: true,
+        value: (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            capturedSignal = init?.signal;
+            init?.signal?.addEventListener('abort', () => {
+              reject(new Error('Aborted'));
+            });
+          }),
+      });
+    });
+
+    win.eval(RUNTIME_JS);
+    const engine = (win as unknown as { __antigravityThemeEngine: { dispose(): void } }).__antigravityThemeEngine;
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal?.aborted).toBe(false);
+    engine.dispose();
+    expect(capturedSignal?.aborted).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(win.localStorage.getItem('ag_custom_theme_update_cache_v1')).toBeNull();
+  });
+
+  it('clamps downward dropdown maxHeight to available spaceBelow on short viewports (OPT-22)', () => {
+    const win = createWindow((w) => {
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 300 });
+      w.document.body.innerHTML = '<div id="tb1" data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      const tb1 = assertDefined(w.document.getElementById('tb1'), 'tb1');
+      mockBox(tb1, { left: 0, top: 8, width: 400, height: 30 });
+    });
+
+    win.eval(RUNTIME_JS);
+    const btn = assertDefined(
+      win.document.getElementById('antigravity-theme-btn') as unknown as {
+        getBoundingClientRect: () => DOMRect;
+        click: () => void;
+      } | null,
+      'btn',
+    );
+    const dropdown = assertDefined(
+      win.document.getElementById('antigravity-theme-dropdown') as unknown as {
+        style: CSSStyleDeclaration;
+      } | null,
+      'dropdown',
+    );
+    Object.defineProperty(btn, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ top: 40, bottom: 66, left: 340, right: 366, width: 26, height: 26 }),
+    });
+    btn.click();
+    expect(dropdown.style.display).toBe('block');
+    expect(dropdown.style.top).toBe('72px');
+    expect(dropdown.style.bottom).toBe('auto');
+    expect(dropdown.style.maxHeight).toBe('220px');
   });
 });

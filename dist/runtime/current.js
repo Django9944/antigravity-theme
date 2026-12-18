@@ -269,12 +269,18 @@ return;
 }
 } catch (_e) {}
 if (typeof fetch !== 'function') return;
-fetch(`https://api.github.com/repos/${THEME_PACK_REPO}/releases/latest`, {
+const fetchOpts = {
 headers: { Accept: 'application/vnd.github+json' },
 cache: 'no-store'
+};
+if (listenerSignal) fetchOpts.signal = listenerSignal;
+fetch(`https://api.github.com/repos/${THEME_PACK_REPO}/releases/latest`, fetchOpts)
+.then((res) => {
+if (rt.disposed) return null;
+return res?.ok ? res.json() : null;
 })
-.then((res) => (res?.ok ? res.json() : null))
 .then((data) => {
+if (rt.disposed) return;
 if (!data?.tag_name) {
 persistFailedUpdateCheck();
 return;
@@ -295,6 +301,7 @@ localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(info));
 renderUpdateBadgeUI();
 })
 .catch(() => {
+if (rt.disposed) return;
 persistFailedUpdateCheck();
 });
 }
@@ -1492,9 +1499,16 @@ return toolbars[0] || null;
 }
 function ensureSelectorMounted(forceLayoutCheck = false) {
 const toolbars = Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
+const existing = document.getElementById('antigravity-theme-selector');
+if (toolbars.length > 0) {
+const listChanged = !sameElementList(toolbars, rt.lastToolbarNodes);
+if (!forceLayoutCheck && !listChanged && existing?.isConnected && existing.getAttribute('data-ag-fallback-capsule') !== 'true') {
+const parentTb = existing.closest(PANE_TOOLBAR_SELECTOR);
+if (parentTb && !parentTb.closest(ARIA_PRIMITIVES.ariaHidden)) return;
+}
+}
 const activeTb = findActiveToolbar(toolbars);
 const needFallback = !activeTb && (rt.engineMode === 'fallback' || rt.engineMode === 'degraded');
-const existing = document.getElementById('antigravity-theme-selector');
 if (needFallback) {
 rt.lastToolbarNodes = [];
 if (
@@ -1511,13 +1525,8 @@ if (!toolbars.length) {
 rt.lastToolbarNodes = [];
 return;
 }
-const listChanged = !sameElementList(toolbars, rt.lastToolbarNodes);
-if (!forceLayoutCheck && !listChanged && existing?.isConnected && existing.getAttribute('data-ag-fallback-capsule') !== 'true') {
-const parentTb = existing.closest(PANE_TOOLBAR_SELECTOR);
-if (parentTb && !parentTb.closest(ARIA_PRIMITIVES.ariaHidden)) return;
-}
 rt.lastToolbarNodes = toolbars;
-mountThemeSelector(toolbars, false);
+mountThemeSelector(toolbars, false, activeTb);
 }
 function resolveToolbarMountTarget(toolbar) {
 if (!toolbar) return null;
@@ -1585,7 +1594,7 @@ dropdown.style.maxHeight = `${Math.min(360, Math.max(120, Math.round(spaceAbove)
 } else {
 dropdown.style.top = `${Math.round(rect.bottom + 6)}px`;
 dropdown.style.bottom = 'auto';
-dropdown.style.maxHeight = '360px';
+dropdown.style.maxHeight = `${Math.min(360, Math.max(120, Math.round(spaceBelow)))}px`;
 }
 dropdown.style.left = `${left}px`;
 dropdown.style.right = 'auto';
@@ -1625,10 +1634,10 @@ return false;
 }
 }
 const scheduleFrame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
-function mountThemeSelector(toolbarsInput, asFallback = false) {
+function mountThemeSelector(toolbarsInput, asFallback = false, activeToolbarInput = null) {
 const toolbars = asFallback ? [] : toolbarsInput || Array.from(document.querySelectorAll(PANE_TOOLBAR_SELECTOR));
 rt.lastToolbarNodes = toolbars;
-const toolbar = asFallback ? null : findActiveToolbar(toolbars);
+const toolbar = asFallback ? null : activeToolbarInput || findActiveToolbar(toolbars);
 const mountTarget = asFallback ? document.body : resolveToolbarMountTarget(toolbar);
 if (!document.body || (!asFallback && (!toolbar || !mountTarget))) return;
 const existing = document.getElementById('antigravity-theme-selector');
