@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.9
+
+### Patch Changes
+
+- Automated patch release: chore(host): sync verifiedHostVersion to 2.41.3 (#146) (`241ec53`)
+
 ## 0.5.8
 
 ### Patch Changes
