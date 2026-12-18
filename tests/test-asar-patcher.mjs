@@ -1460,6 +1460,11 @@ try {
                 if (key.toLowerCase() === 'path') delete noNodeEnv[key];
             }
             noNodeEnv.Path = `${sys32};${psDir}`;
+            const sandboxUserData = path.join(probeDir, 'UserData');
+            noNodeEnv.AG_USER_DATA_DIR = sandboxUserData;
+            noNodeEnv.AG_ENGINE_DIR = path.join(probeDir, 'Engine');
+            noNodeEnv.APPDATA = path.join(probeDir, 'AppData');
+            noNodeEnv.LOCALAPPDATA = path.join(probeDir, 'LocalAppData');
             const disRes = spawnSync(
                 resolveWindowsPowerShellExe(true),
                 ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path, '-AppPath', appDir, '-DisableAutoHeal', '-NonInteractive'],
@@ -1467,6 +1472,10 @@ try {
             );
             assert.equal(disRes.error, undefined, `Windows -DisableAutoHeal spawn error: ${disRes.error?.message}`);
             assert.equal(disRes.status, 0, `Windows -DisableAutoHeal without node failed:\n${disRes.stdout}\n${disRes.stderr}`);
+            assert.ok(
+                fs.existsSync(path.join(sandboxUserData, 'custom-theme', 'prefs.json')),
+                'Windows -DisableAutoHeal probe test must write prefs.json inside sandboxUserData'
+            );
         });
 
         const withReadLock = async (targetPath, fn) => {
