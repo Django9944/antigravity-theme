@@ -1,10 +1,10 @@
 const htmlEl = document.documentElement;
 const bodyEl = document.body;
-const familySelect = document.getElementById('family-select');
-const backdropSelect = document.getElementById('backdrop-select');
+const familySelect = /** @type {HTMLSelectElement | null} */ (document.getElementById('family-select'));
+const backdropSelect = /** @type {HTMLSelectElement | null} */ (document.getElementById('backdrop-select'));
 const quickBackdropBtns = Array.from(document.querySelectorAll('[data-quick-backdrop]'));
 const glassIntensitySelect = document.getElementById('glass-intensity-select');
-const reducedToggle = document.getElementById('reduced-transparency-toggle');
+const reducedToggle = /** @type {HTMLInputElement | null} */ (document.getElementById('reduced-transparency-toggle'));
 const browserHoleToggle = document.getElementById('browser-hole-toggle');
 const browserHolePane = document.getElementById('browser-hole-pane');
 const maximizePaneBtn = document.querySelector('[data-testid="toggle-maximize-pane"]');
@@ -39,6 +39,7 @@ const approvalCard = document.getElementById('approval-card');
 const approvalStatus = document.getElementById('approval-status');
 const tabLinks = document.querySelectorAll('[data-activate-tab]');
 
+/** @type {Record<string, string>} */
 const FAMILY_LABELS = {
   orbital: 'Orbital',
   prism: 'Prism',
@@ -55,6 +56,10 @@ const themeState = {
   scheme: 'dark',
 };
 
+/**
+ * @param {string} family
+ * @param {string} scheme
+ */
 function resolveThemeAttribute(family, scheme) {
   if (family === 'stock') {
     return `stock-${scheme}`;
@@ -65,6 +70,7 @@ function resolveThemeAttribute(family, scheme) {
   return `antigravity-${family}-${scheme}`;
 }
 
+/** @param {string} backdropClass */
 function setBackdrop(backdropClass) {
   bodyEl.classList.remove(
     'backdrop-aurora',
@@ -113,6 +119,7 @@ function applyThemeState() {
   }
 }
 
+/** @param {boolean} open */
 function setGhostMenuOpen(open) {
   if (!ghostSwitcherMenu || !ghostSwitcherBtn) return;
   ghostSwitcherMenu.toggleAttribute('hidden', !open);
@@ -207,6 +214,10 @@ if (reducedToggle) {
   });
 }
 
+/**
+ * @param {string} targetName
+ * @param {boolean} [focusTab]
+ */
 function activateTab(targetName, focusTab = false) {
   auxTabs.forEach((t) => {
     const active = t.getAttribute('data-tab') === targetName;
@@ -230,7 +241,7 @@ auxTabs.forEach((tab, index) => {
     if (targetName) activateTab(targetName);
   });
 
-  tab.addEventListener('keydown', (e) => {
+  tab.addEventListener('keydown', (/** @type {KeyboardEvent} */ e) => {
     let nextIndex = index;
     if (e.key === 'ArrowRight') nextIndex = (index + 1) % auxTabs.length;
     else if (e.key === 'ArrowLeft') nextIndex = (index - 1 + auxTabs.length) % auxTabs.length;
@@ -254,6 +265,7 @@ tabLinks.forEach((link) => {
   });
 });
 
+/** @param {boolean} open */
 function setPopoverOpen(open) {
   if (!popover || !popoverBtn) return;
   popover.toggleAttribute('hidden', !open);
@@ -337,12 +349,14 @@ if (maximizePaneBtn) {
   });
 }
 
+/** @param {boolean} open */
 function setSelectPortalOpen(open) {
   if (!selectPortal || !settingsModelTrigger) return;
   selectPortal.toggleAttribute('hidden', !open);
   settingsModelTrigger.setAttribute('aria-expanded', String(open));
 }
 
+/** @param {boolean} open */
 function setSettingsOpen(open) {
   if (!settingsOverlay) return;
   settingsOverlay.toggleAttribute('hidden', !open);
@@ -380,6 +394,7 @@ if (settingsModelTrigger && selectPortal) {
   });
 }
 
+/** @param {boolean} open */
 function setNestedMenuOpen(open) {
   if (!nestedMenuPortal) return;
   nestedMenuPortal.toggleAttribute('hidden', !open);
@@ -407,6 +422,7 @@ if (openNestedMenuBtn && nestedMenuPortal) {
   });
 }
 
+/** @param {boolean} open */
 function setAlertDialogOpen(open) {
   if (alertDialogBackdrop) alertDialogBackdrop.toggleAttribute('hidden', !open);
 }

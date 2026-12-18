@@ -4995,6 +4995,18 @@ try {
         assert.ok(fs.existsSync(sharedLock.lockDir), 're-entrant child must NOT release parent lock');
         updater.releaseWriteLock(sharedLock);
         assert.ok(!fs.existsSync(sharedLock.lockDir));
+
+        // OPT-23: Stale lock older than 10 minutes is reclaimed even when PID is alive
+        const staleLiveDir = path.join(lockUser, 'custom-theme.lock');
+        fs.mkdirSync(staleLiveDir, { recursive: true });
+        fs.writeFileSync(
+            path.join(staleLiveDir, 'owner.json'),
+            JSON.stringify({ pid: process.pid, token: 'stale-live', createdAt: '2020-01-01T00:00:00Z' })
+        );
+        const reclaimedLive = updater.acquireWriteLock(lockUser, { entry: 'opt23-stale-age', timeoutMs: 2000 });
+        assert.equal(reclaimedLive.isOwner, true);
+        assert.match(fs.readFileSync(path.join(lockUser, 'custom-theme-runtime.log'), 'utf8'), /event=lock\.stale\.reclaimed/);
+        updater.releaseWriteLock(reclaimedLive);
     });
 
     if (process.platform !== 'win32') {
@@ -6192,6 +6204,110 @@ try {
 
         fs.writeFileSync(stateFile, 'OK host=2.40.1\n', 'utf8');
         assert.ok(runOnce().startsWith('window.__antigravityThemeAutoHealAlert=null;\n/* engine */'));
+    });
+
+    await testAsync('OPT-22: Hook v4 drops stale navigation health write, rotates log > 256 KiB, and refreshes alert cache', async () => {
+        const patcher = require(PATCHER);
+        const work = fs.mkdtempSync(path.join(tmpDir, 'opt22-hook-'));
+        const userDataDir = path.join(work, 'userdata');
+        const themeDir = path.join(userDataDir, 'custom-theme');
+        fs.mkdirSync(themeDir, { recursive: true });
+        fs.writeFileSync(path.join(themeDir, 'current.css'), '/* css */');
+        fs.writeFileSync(path.join(themeDir, 'current.js'), '/* engine */');
+
+        const logFile = path.join(userDataDir, 'custom-theme-runtime.log');
+        const seedLines = Array.from({ length: 3000 }, (_, idx) => `2026-12-19T00:00:00.000Z seed-line-${idx} ${'x'.repeat(80)}`);
+        fs.writeFileSync(logFile, `${seedLines.join('\n')}\n`, 'utf8');
+        assert.ok(fs.statSync(logFile).size > 262144);
+
+        const stateFile = path.join(userDataDir, 'autoheal-notify.state');
+        fs.writeFileSync(stateFile, 'PERMISSION_DENIED host=2.41.3\n', 'utf8');
+
+        const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+        const hookBody = fs.readFileSync(HOOK_BODY_PATH, 'utf8');
+        const listeners = {};
+        const executed = [];
+        let resolveSlowExec = null;
+        let execCount = 0;
+
+        const sandbox = {
+            require: (mod) => (mod === 'path' || mod === 'node:path' ? path : mod === 'fs' || mod === 'node:fs' ? fs : require(mod)),
+            process: { pid: process.pid, platform: process.platform, env: { HOME: work, APPDATA: work } },
+            Buffer,
+            setTimeout,
+            clearTimeout,
+            win: {
+                isDestroyed: () => false,
+                webContents: {
+                    isDestroyed: () => false,
+                    on: (ev, fn) => {
+                        listeners[ev] = fn;
+                    },
+                    insertCSS: () => Promise.resolve('css-1'),
+                    removeInsertedCSS: () => Promise.resolve(),
+                    executeJavaScript: (js) => {
+                        execCount++;
+                        executed.push(js);
+                        if (execCount === 1) {
+                            return new Promise((resolve) => {
+                                resolveSlowExec = resolve;
+                            });
+                        }
+                        return Promise.resolve({
+                            schema: 1,
+                            themeVersion: '0.5.8',
+                            registryVersion: 2,
+                            total: 7,
+                            staticTotal: 2,
+                            staticMatched: 2,
+                            staticRatio: 1,
+                            staticMissing: [],
+                            ondemandMissing: [],
+                            mode: 'full',
+                            measuredAt: '2026-12-19T00:00:02.000Z'
+                        });
+                    }
+                }
+            },
+            electron_1: {
+                app: { getPath: () => userDataDir, getVersion: () => '2.41.3' },
+                dialog: { showMessageBox: () => Promise.resolve({ response: 0 }) }
+            }
+        };
+
+        vm.runInNewContext(patcher.buildHookBlock(manifest, hookBody, 'exact'), sandbox);
+        listeners['dom-ready']();
+        assert.ok(executed[0].startsWith('window.__antigravityThemeAutoHealAlert={"code":"PERMISSION_DENIED","host":"2.41.3"};\n'));
+
+        fs.writeFileSync(stateFile, 'ANCHOR_MISSING host=2.41.4\n', 'utf8');
+        listeners['did-start-navigation']({ isMainFrame: true, isInPlace: false });
+        listeners['dom-ready']();
+        assert.ok(executed[1].startsWith('window.__antigravityThemeAutoHealAlert={"code":"ANCHOR_MISSING","host":"2.41.4"};\n'));
+
+        await new Promise((r) => setTimeout(r, 20));
+        resolveSlowExec({
+            schema: 1,
+            themeVersion: '0.5.8',
+            registryVersion: 2,
+            total: 7,
+            staticTotal: 2,
+            staticMatched: 0,
+            staticRatio: 0,
+            staticMissing: ['pane.toolbar'],
+            ondemandMissing: [],
+            mode: 'fallback',
+            measuredAt: '2026-12-19T00:00:01.000Z'
+        });
+        await new Promise((r) => setTimeout(r, 20));
+
+        const health = JSON.parse(fs.readFileSync(path.join(userDataDir, 'custom-theme-health.json'), 'utf8'));
+        assert.equal(health.mode, 'full', 'stale navigation execution must not overwrite newer health snapshot');
+        const logText = fs.readFileSync(logFile, 'utf8');
+        const rotatedLines = logText.split(/\r?\n/).filter(Boolean);
+        assert.ok(rotatedLines.length <= 205, `expected rotated log <= 205 lines, got ${rotatedLines.length}`);
+        assert.ok(!logText.includes('seed-line-0 '), 'oldest log lines must be trimmed on rotation');
+        assert.ok(logText.includes('seed-line-2999 '), 'most recent tail lines must be preserved on rotation');
+        assert.match(logText, /event=engine\.health.*mode=full/);
     });
 } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

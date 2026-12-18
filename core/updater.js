@@ -481,7 +481,7 @@ function atomicCopyFile(srcPath, dstPath, { executableOnUnix = false } = {}) {
                 fs.chmodSync(tmpPath, 0o755);
             } catch {}
         }
-        fs.renameSync(tmpPath, dstPath);
+        renameWithRetrySync(tmpPath, dstPath);
     } catch (err) {
         try {
             if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
@@ -859,6 +859,13 @@ async function downloadRelease({ workDir, manifest, platform, requestFn = https.
     }
 }
 
+const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSyncMs(ms) {
+    if (ms <= 0) return;
+    Atomics.wait(LOCK_SLEEP_BUF, 0, 0, ms);
+}
+
 function renameWithRetrySync(fromPath, toPath) {
     const maxAttempts = process.platform === 'win32' ? 6 : 1;
     let lastErr;
@@ -874,20 +881,13 @@ function renameWithRetrySync(fromPath, toPath) {
                 err &&
                 (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES')
             ) {
-                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+                sleepSyncMs(50);
                 continue;
             }
             throw err;
         }
     }
     throw lastErr;
-}
-
-const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
-
-function sleepSyncMs(ms) {
-    if (ms <= 0) return;
-    Atomics.wait(LOCK_SLEEP_BUF, 0, 0, ms);
 }
 
 function isPidAlive(pid) {
@@ -914,7 +914,13 @@ function readLockTimeoutMs() {
 function appendRuntimeLog(userDataDir, line) {
     try {
         fs.mkdirSync(userDataDir, { recursive: true });
-        fs.appendFileSync(path.join(userDataDir, 'custom-theme-runtime.log'), `${new Date().toISOString()} ${line}\n`, 'utf8');
+        const logPath = path.join(userDataDir, 'custom-theme-runtime.log');
+        fs.appendFileSync(logPath, `${new Date().toISOString()} ${line}\n`, 'utf8');
+        const st = fs.statSync(logPath);
+        if (st.size > 262144) {
+            const lines = fs.readFileSync(logPath, 'utf8').split(/\r?\n/).filter(Boolean);
+            fs.writeFileSync(logPath, `${lines.slice(-200).join('\n')}\n`, 'utf8');
+        }
     } catch {}
 }
 
@@ -966,7 +972,7 @@ function acquireWriteLock(userDataDir, { entry = 'updater', timeoutMs = readLock
                 const createdMs = Date.parse(String(owner?.createdAt || ''));
                 const ageMs = Number.isFinite(createdMs) ? Date.now() - createdMs : 0;
                 stalePid = pid > 0 ? String(pid) : 'unknown';
-                if (!alive || (ageMs > staleMaxAgeMs && !alive)) {
+                if (!alive || ageMs > staleMaxAgeMs) {
                     shouldReclaim = true;
                 }
             } else {

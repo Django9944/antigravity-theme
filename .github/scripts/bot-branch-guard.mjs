@@ -45,7 +45,9 @@ function runGit(args, cwd = process.cwd()) {
  */
 export function isBotCommit(commit) {
   const name = String(commit?.authorName || '').trim();
-  const email = String(commit?.authorEmail || '').trim().toLowerCase();
+  const email = String(commit?.authorEmail || '')
+    .trim()
+    .toLowerCase();
   return name === BOT_AUTHOR_NAME || email === BOT_AUTHOR_EMAIL;
 }
 
@@ -112,7 +114,9 @@ export function buildForceWithLeaseArgs(branch, remoteSha) {
  * @returns {string}
  */
 function sanitizeCodeText(value) {
-  return String(value ?? '').replace(/[\r\n`]+/g, ' ').trim();
+  return String(value ?? '')
+    .replace(/[\r\n`]+/g, ' ')
+    .trim();
 }
 
 /**
@@ -225,7 +229,9 @@ function runCli() {
   const remoteExists = Boolean(lsOut);
   const remoteSha = remoteExists ? lsOut.split(/\s+/)[0] || null : null;
 
+  /** @type {string | null} */
   let remoteTree = null;
+  /** @type {Array<{ sha: string; authorName: string; authorEmail: string; subject: string }>} */
   let remoteCommits = [];
 
   if (remoteExists && remoteSha) {
