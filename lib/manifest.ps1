@@ -92,13 +92,14 @@ function Read-PrefsAutoHeal([string]$ThemeDir) {
 }
 
 function Read-PrefsAppearance([string]$ThemeDir) {
-    $result = [pscustomobject]@{ FollowSystem = $false; GlassIntensity = 'default' }
+    $result = [pscustomobject]@{ Explicit = $false; FollowSystem = $false; GlassIntensity = 'default' }
     $prefsPath = Join-Path $ThemeDir 'prefs.json'
     if (-not (Test-Path -LiteralPath $prefsPath -PathType Leaf)) { return $result }
     try {
         $obj = Get-Content -LiteralPath $prefsPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $ap = Get-JsonProp $obj 'appearance' $null
         if ($null -eq $ap) { return $result }
+        $result.Explicit = $true
         $fs = Get-JsonProp $ap 'followSystemColorScheme' $false
         if ($fs -is [bool]) { $result.FollowSystem = [bool]$fs }
         $glass = [string](Get-JsonProp $ap 'glassIntensity' 'default')

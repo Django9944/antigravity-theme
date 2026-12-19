@@ -128,8 +128,10 @@ function Invoke-UninstallAction {
     }
     Enter-WriteLock -Entry 'uninstall'
     try {
-        $healthFile = Join-Path $Script:UserDataDir 'custom-theme-health.json'
-        if (Test-Path -LiteralPath $healthFile -PathType Leaf) { Remove-Item -LiteralPath $healthFile -Force -ErrorAction SilentlyContinue }
+        foreach ($cleanupName in @('custom-theme-health.json', 'autoheal-notify.state', 'custom-theme-autoheal.state')) {
+            $cleanupFile = Join-Path $Script:UserDataDir $cleanupName
+            if (Test-Path -LiteralPath $cleanupFile -PathType Leaf) { Remove-Item -LiteralPath $cleanupFile -Force -ErrorAction SilentlyContinue }
+        }
         Invoke-UninstallCleanup -LegacyAppDir $Script:LegacyAppThemeDir -UserThemeDirs $Script:ThemeDirs -AutoHealEngineDir $Script:EngineDir
         Write-Host (Get-Msg 'ok_uninst_done')
         exit 0
@@ -262,6 +264,9 @@ function Invoke-InstallAction {
         Ok (Get-Msg 'ok_final_verify')
         if (-not $Script:AutoHealMode) { Update-EngineAndTasks -AutoHealMode $effectiveAutoHealMode }
         Write-AutoHealLog -Result 'HEALED'
+        foreach ($stateFile in @($Script:AutoHealState, (Join-Path $Script:UserDataDir 'custom-theme-autoheal.state'))) {
+            if ($stateFile -and (Test-Path -LiteralPath $stateFile -PathType Leaf)) { Remove-Item -LiteralPath $stateFile -Force -ErrorAction SilentlyContinue }
+        }
         Write-Host ""
         Write-Host (Get-Msg 'banner_done_title') -ForegroundColor Cyan
         Write-Host (Get-Msg 'banner_done_body')

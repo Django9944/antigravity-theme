@@ -404,9 +404,14 @@ function byCodeUnit(a: string, b: string): number {
 }
 
 function listFilesPosix(dir: string, prefix = ''): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? listFilesPosix(join(dir, entry.name), `${prefix}${entry.name}/`) : [`${prefix}${entry.name}`],
-  );
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.isFile() && (entry.name === '.DS_Store' || entry.name === 'Thumbs.db')) {
+      return [];
+    }
+    return entry.isDirectory()
+      ? listFilesPosix(join(dir, entry.name), `${prefix}${entry.name}/`)
+      : [`${prefix}${entry.name}`];
+  });
 }
 
 interface ZipCentralEntry {
@@ -476,7 +481,10 @@ describe('packRelease Purity & Version Enforcement', () => {
 
   function stageValidWorkspace(): string {
     const dir = makeTempDir('agy-pack-');
-    cpSync(resolve(ROOT_DIR, 'dist'), resolve(dir, 'dist'), { recursive: true });
+    cpSync(resolve(ROOT_DIR, 'dist'), resolve(dir, 'dist'), {
+      recursive: true,
+      filter: (src) => basename(src) !== '.DS_Store' && basename(src) !== 'Thumbs.db',
+    });
     cpSync(resolve(ROOT_DIR, 'core'), resolve(dir, 'core'), { recursive: true });
     cpSync(resolve(ROOT_DIR, 'lib'), resolve(dir, 'lib'), { recursive: true });
     cpSync(resolve(ROOT_DIR, 'i18n'), resolve(dir, 'i18n'), { recursive: true });
@@ -517,8 +525,13 @@ describe('packRelease Purity & Version Enforcement', () => {
     writeFileSync(resolve(dirRuntimeEvil, 'dist', 'runtime', 'evil.sh'), '#!/bin/sh\n', 'utf8');
     expect(() => packRelease(dirRuntimeEvil)).toThrow(/Unauthorized runtime file/i);
 
+    const dirOsJunk = stageValidWorkspace();
+    writeFileSync(resolve(dirOsJunk, 'dist', '.DS_Store'), 'junk', 'utf8');
+    writeFileSync(resolve(dirOsJunk, 'dist', 'antigravity-dark', 'Thumbs.db'), 'junk', 'utf8');
+    expect(() => packRelease(dirOsJunk)).not.toThrow();
+
     const dir2 = stageValidWorkspace();
-    writeFileSync(resolve(dir2, 'dist', '.DS_Store'), 'junk', 'utf8');
+    writeFileSync(resolve(dir2, 'dist', '.env'), 'SECRET=1\n', 'utf8');
     expect(() => packRelease(dir2)).toThrow(/Hidden dotfile forbidden/i);
 
     const dir3 = stageValidWorkspace();

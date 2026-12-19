@@ -69,6 +69,14 @@ function Enter-WriteLock {
                     $alive = $null -ne (Get-Process -Id $opid -ErrorAction SilentlyContinue)
                     if (-not $alive) {
                         $shouldReclaim = $true
+                    } else {
+                        $rawCreated = [string](Get-JsonProp $owner 'createdAt' '')
+                        $createdDto = [DateTimeOffset]::MinValue
+                        if ($rawCreated -and [DateTimeOffset]::TryParse($rawCreated, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$createdDto)) {
+                            if (([DateTimeOffset]::UtcNow - $createdDto.ToUniversalTime()).TotalSeconds -gt 600) {
+                                $shouldReclaim = $true
+                            }
+                        }
                     }
                 }
             } catch { [void]$_ }

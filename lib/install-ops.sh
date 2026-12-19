@@ -70,7 +70,7 @@ cmd_uninstall() {
     fi
 
     if { ! is_sandbox_app_path || [ -n "${AG_USER_DATA_DIR:-}" ]; }; then
-        rm -f "${udata}/custom-theme-health.json" 2>/dev/null || true
+        rm -f "${udata}/custom-theme-health.json" "${udata}/autoheal-notify.state" "${udata}/custom-theme-autoheal.state" 2>/dev/null || true
         if [ -d "$utdir" ]; then
             rm -f "${utdir}/current.css" "${utdir}/current.js" "${utdir}/integrity.json" 2>/dev/null || true
             rm -rf "${utdir}"/.staging.* "${utdir}"/.rollback.* 2>/dev/null || true
@@ -256,6 +256,7 @@ cmd_install() {
         refresh_engine_and_agents "$eff_ah_mode"
     fi
     set_autoheal_result "HEALED"
+    rm -f "${AUTOHEAL_STATE:-}" "${udata}/custom-theme-autoheal.state" 2>/dev/null || true
 
     echo ""
     note_cyan "$(msg banner_done_title)"

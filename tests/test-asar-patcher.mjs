@@ -66,10 +66,15 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const TEST_SCOPE = process.env.AGT_ASAR_TEST_SCOPE || 'all';
+const TEST_FILTER_RAW = process.env.AGT_ASAR_TEST_FILTER || '';
+const TEST_FILTER_RE = TEST_FILTER_RAW ? new RegExp(TEST_FILTER_RAW) : null;
 const WINDOWS_PS_TEST_RE =
     /^(?:Windows |install\.sh and install\.ps1 |TS-04, TS-06, TS-07 & TS-27 \(install\.ps1\)|TS-18 \(Windows\)|TS-19 \(OPT-05\)|TS-24 \(OPT-08\))/;
 
 function shouldRunTest(name) {
+    if (TEST_FILTER_RE && !TEST_FILTER_RE.test(name)) {
+        return false;
+    }
     if (TEST_SCOPE === 'windows-ps') {
         return WINDOWS_PS_TEST_RE.test(name);
     }
@@ -1139,12 +1144,28 @@ try {
                 `a missing anchor must be inspected 3 times:\n${winOutput(r)}`
             );
             assert.equal(sha256(fs.readFileSync(fakeAsar)), sha256(anchorlessBuf));
+            const winNotifyState = path.join(fakeUserData, 'autoheal-notify.state');
+            assert.equal(fs.readFileSync(winNotifyState, 'utf8'), 'ANCHOR_MISSING host=unknown\n');
 
             // Doctor keeps its exit code (2 for a missing anchor) and appends the auto-heal status and log tail.
             r = runPs([...psBase, '-Doctor']);
             assert.equal(r.status, 2, `install.ps1 -Doctor must keep the engine exit code:\n${winOutput(r)}`);
             assert.match(r.stdout, /Auto-Heal Log/, 'doctor must print the auto-heal log tail');
             assert.match(r.stdout, /ANCHOR_MISSING host=unknown/, 'doctor must show the latest result lines');
+            assert.match(r.stdout, /localStorage \/ nativeStorage/, 'doctor without prefs.json appearance must cite host storage');
+
+            // Re-installing after an auto-heal failure clears autoheal-notify.state, and >600s live-PID lock is reclaimed.
+            fs.writeFileSync(fakeAsar, stockBuf);
+            const winLockDir = path.join(fakeUserData, 'custom-theme.lock');
+            fs.mkdirSync(winLockDir, { recursive: true });
+            const winStaleIso = new Date(Date.now() - 15 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+            fs.writeFileSync(
+                path.join(winLockDir, 'owner.json'),
+                JSON.stringify({ pid: process.pid, token: 'win-stale-live', createdAt: winStaleIso, entry: 'hung-win' })
+            );
+            r = spawnSync(psExe, psBase, { encoding: 'utf8', env: { ...winEnv, AG_LOCK_TIMEOUT_SEC: '1' } });
+            assert.equal(r.status, 0, `Windows >600s stale lock must reclaim and install:\n${winOutput(r)}`);
+            assert.ok(!fs.existsSync(winNotifyState), 'Windows install must clear autoheal-notify.state');
 
             // Die before the client is even located still ends with exactly one ERROR line.
             r = runPs([...psScript, '-AppPath', path.join(tmpDir, 'MissingAntigravityHeal'), '-NonInteractive', '-AutoHeal']);
@@ -2589,7 +2610,8 @@ try {
                 agentPlist: path.join(launchAgentsDir, `${LAUNCH_AGENT_LABEL}.plist`),
                 legacyPlist: path.join(launchAgentsDir, `${LEGACY_LAUNCH_AGENT_LABEL}.plist`),
                 log: path.join(userData, 'custom-theme-autoheal.log'),
-                state: path.join(userData, 'custom-theme-autoheal.state'),
+                state: path.join(userData, 'autoheal-notify.state'),
+                legacyState: path.join(userData, 'custom-theme-autoheal.state'),
                 host: plistHostVersion('2.36.0'),
                 stubLog: stub.logPath,
                 launchctlCalls: stub.calls,
@@ -2918,6 +2940,149 @@ try {
             r = sb.run('--uninstall');
             assert.equal(r.status, 0, `install.sh --uninstall failed:\n${output(r)}`);
             assert.deepEqual(fs.readdirSync(sb.engineDir), ['unrelated.txt'], 'a foreign directory must never be deleted');
+        });
+
+        test('OPT-26: autoheal state bridges end-to-end into Hook v4, install/uninstall clean state, hot --update reloads engine-files, and >600s live-PID lock reclaims', () => {
+            const patcher = require(PATCHER);
+            const stockBuf = createSyntheticAsar(INS01_STOCK_UTILS);
+            const sb = makeAutoHealSandbox('Opt26E2E', stockBuf);
+            assert.equal(sb.run('--install').status, 0);
+            assert.equal(sb.run('--enable-auto-heal').status, 0);
+
+            // 1. Auto-heal failure writes autoheal-notify.state and Hook v4 reads it without hardcoding filenames in test
+            const anchorlessBuf = createSyntheticAsar(INS01_ANCHORLESS_UTILS);
+            fs.writeFileSync(sb.fakeAsar, anchorlessBuf);
+            const ahFail = sb.run('--auto-heal');
+            assert.equal(ahFail.status, 2);
+            assert.ok(fs.existsSync(sb.state), 'auto-heal failure must write autoheal-notify.state');
+
+            const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+            const hookBody = fs.readFileSync(HOOK_BODY_PATH, 'utf8');
+            const runHookOnce = () => {
+                const executed = [];
+                const listeners = {};
+                const sandbox = {
+                    require: (mod) =>
+                        mod === 'path' || mod === 'node:path' ? path : mod === 'fs' || mod === 'node:fs' ? fs : require(mod),
+                    process: { pid: process.pid, platform: process.platform, env: { HOME: sb.base, APPDATA: sb.base } },
+                    Buffer,
+                    setTimeout,
+                    clearTimeout,
+                    win: {
+                        isDestroyed: () => false,
+                        webContents: {
+                            isDestroyed: () => false,
+                            on: (ev, fn) => {
+                                listeners[ev] = fn;
+                            },
+                            insertCSS: () => Promise.resolve('css-1'),
+                            removeInsertedCSS: () => Promise.resolve(),
+                            executeJavaScript: (js) => {
+                                executed.push(js);
+                                return Promise.resolve();
+                            }
+                        }
+                    },
+                    electron_1: {
+                        app: { getPath: () => sb.userData, getVersion: () => sb.host },
+                        dialog: { showMessageBox: () => Promise.resolve({ response: 0 }) }
+                    }
+                };
+                vm.runInNewContext(patcher.buildHookBlock(manifest, hookBody, 'exact'), sandbox);
+                listeners['dom-ready']();
+                return executed[0] || '';
+            };
+            assert.ok(
+                runHookOnce().startsWith(
+                    `window.__antigravityThemeAutoHealAlert={"code":"ANCHOR_MISSING","host":${JSON.stringify(sb.host)}};\n`
+                ),
+                'Hook v4 must consume state file written by install.sh --auto-heal'
+            );
+
+            // 2. Manual --install clears both autoheal-notify.state and legacy custom-theme-autoheal.state
+            fs.writeFileSync(sb.fakeAsar, stockBuf);
+            fs.writeFileSync(sb.legacyState, `PERMISSION_DENIED host=${sb.host}\n`, 'utf8');
+            const manualHeal = sb.run('--install');
+            assert.equal(manualHeal.status, 0, output(manualHeal));
+            assert.ok(!fs.existsSync(sb.state), 'manual --install must clear autoheal-notify.state');
+            assert.ok(!fs.existsSync(sb.legacyState), 'manual --install must clear legacy custom-theme-autoheal.state');
+            assert.ok(runHookOnce().startsWith('window.__antigravityThemeAutoHealAlert=null;\n'));
+
+            // 3. Doctor without prefs.json appearance reports host-managed localStorage / nativeStorage
+            const docNoAp = sb.run('--doctor');
+            assert.equal(docNoAp.status, 0, output(docNoAp));
+            assert.match(docNoAp.stdout, /localStorage \/ nativeStorage/);
+
+            // 4. Stale write-lock > 600s owned by a LIVE PID (process.pid) is reclaimed
+            const lockDir = path.join(sb.userData, 'custom-theme.lock');
+            fs.mkdirSync(lockDir, { recursive: true });
+            const staleIso = new Date(Date.now() - 15 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+            fs.writeFileSync(
+                path.join(lockDir, 'owner.json'),
+                JSON.stringify({ pid: process.pid, token: 'stale-live-pid', createdAt: staleIso, entry: 'hung-install' })
+            );
+            const reclaimInstall = sb.runWith({ AG_LOCK_TIMEOUT_SEC: '1' }, '--install');
+            assert.equal(reclaimInstall.status, 0, `stale >600s lock must be reclaimed:\n${output(reclaimInstall)}`);
+            assert.match(fs.readFileSync(path.join(sb.userData, 'custom-theme-runtime.log'), 'utf8'), /event=lock\.stale\.reclaimed/);
+
+            // 5. Hot --update reloads updated lib/engine-files.sh and new version before syncing ENGINE_DIR
+            const updBox = fs.mkdtempSync(path.join(tmpDir, 'opt26-upd-'));
+            const updPkg = path.join(updBox, 'pkg');
+            const updStage = path.join(updBox, 'stage');
+            copyInstallerSandboxBundle(updPkg, 'install.sh');
+            copyInstallerSandboxBundle(updStage, 'install.sh');
+            fs.writeFileSync(path.join(updPkg, 'manifest.json'), JSON.stringify({ ...manifest, version: 'v0.5.9' }, null, 2));
+            fs.writeFileSync(path.join(updStage, 'manifest.json'), JSON.stringify({ ...manifest, version: 'v0.5.10' }, null, 2));
+            fs.writeFileSync(path.join(updStage, 'lib', 'hot-added-mod.sh'), '#!/usr/bin/env bash\n# hot module\n', { mode: 0o755 });
+            const origEngineFilesSh = fs.readFileSync(path.join(updStage, 'lib', 'engine-files.sh'), 'utf8');
+            const updatedEngineFilesSh = origEngineFilesSh.replace(
+                /engine_sync_files_list\(\) \{\n\s*cat <<'EOF'\n/,
+                "engine_sync_files_list() {\n    cat <<'EOF'\nlib/hot-added-mod.sh\n"
+            );
+            fs.writeFileSync(path.join(updStage, 'lib', 'engine-files.sh'), updatedEngineFilesSh, 'utf8');
+            fs.writeFileSync(
+                path.join(updPkg, 'core', 'updater.js'),
+                [
+                    `'use strict';`,
+                    `const fs = require('node:fs');`,
+                    `const path = require('node:path');`,
+                    `const realUpdater = require(${JSON.stringify(UPDATER)});`,
+                    `const args = process.argv.slice(2);`,
+                    `const flagIdx = args[0] === '--policy' ? 2 : 0;`,
+                    `const cmd = args[flagIdx];`,
+                    `if (cmd === 'check') {`,
+                    `  process.stdout.write(realUpdater.formatEnvLines({ REPO: 'Django9944/antigravity-theme', CURRENT_VERSION: 'v0.5.9', REMOTE_TAG: 'v0.5.10', HAS_UPDATE: true, PUBLISHED_AT: '2026-12-20', HTML_URL: 'https://github.com/Django9944/antigravity-theme/releases/tag/v0.5.10', SUMMARY_LINE: ['Hot engine sync'] }));`,
+                    `} else if (cmd === 'download') {`,
+                    `  process.stdout.write(realUpdater.formatEnvLines({ REMOTE_TAG: 'v0.5.10', OLD_VERSION: 'v0.5.9', NEW_VERSION: 'v0.5.10', OLD_HOOK_VERSION: ${JSON.stringify(manifest.hookVersion)}, NEW_HOOK_VERSION: ${JSON.stringify(manifest.hookVersion)}, HOOK_CHANGED: false, SIGNATURE_VERIFIED: true, SIGNING_KEY_ID: '2026-11', CHECKSUM_VERIFIED: true, STAGING_DIR: ${JSON.stringify(updStage)} }));`,
+                    `} else if (cmd === 'apply') {`,
+                    `  const sdir = args[flagIdx + 4];`,
+                    `  fs.copyFileSync(path.join(${JSON.stringify(updStage)}, 'manifest.json'), path.join(sdir, 'manifest.json'));`,
+                    `  fs.copyFileSync(path.join(${JSON.stringify(updStage)}, 'lib', 'engine-files.sh'), path.join(sdir, 'lib', 'engine-files.sh'));`,
+                    `  fs.copyFileSync(path.join(${JSON.stringify(updStage)}, 'lib', 'hot-added-mod.sh'), path.join(sdir, 'lib', 'hot-added-mod.sh'));`,
+                    `  console.log('APPLY_OK');`,
+                    `} else { process.exit(1); }`
+                ].join('\n'),
+                'utf8'
+            );
+            const hotUpdRes = spawnSync(
+                'bash',
+                [path.join(updPkg, 'install.sh'), '--update', '--app-path', sb.fakeApp, '--non-interactive'],
+                {
+                    encoding: 'utf8',
+                    env: {
+                        ...process.env,
+                        HOME: sb.base,
+                        AG_USER_DATA_DIR: sb.userData,
+                        AG_ENGINE_DIR: sb.engineDir,
+                        AG_LAUNCH_AGENTS_DIR: path.dirname(sb.helperPlist),
+                        AG_NO_NOTIFY: '1',
+                        LC_ALL: 'C'
+                    }
+                }
+            );
+            assert.equal(hotUpdRes.status, 0, `hot --update failed:\n${output(hotUpdRes)}`);
+            assert.equal(fs.readFileSync(path.join(sb.engineDir, '.antigravity-theme-engine'), 'utf8').trim(), 'v0.5.10');
+            assert.ok(fs.existsSync(path.join(sb.engineDir, 'lib', 'hot-added-mod.sh')), 'ENGINE_DIR must receive newly added module');
         });
     }
 

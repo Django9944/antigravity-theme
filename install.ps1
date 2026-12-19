@@ -64,6 +64,7 @@ $Script:LegacyAutoHealTask = 'AntigravityCustomThemes-AutoHeal'
 $Script:AutoHealMode = [bool]$AutoHeal
 $Script:UserDataDir = if ($env:AG_USER_DATA_DIR) { $env:AG_USER_DATA_DIR } else { Join-Path $env:APPDATA 'Antigravity' }
 $Script:AutoHealLog = Join-Path $Script:UserDataDir 'custom-theme-autoheal.log'
+$Script:AutoHealState = Join-Path $Script:UserDataDir 'autoheal-notify.state'
 $Script:EngineDir = if ($env:AG_ENGINE_DIR) { $env:AG_ENGINE_DIR.TrimEnd('\', '/') } else { Join-Path $env:LOCALAPPDATA 'antigravity-theme\engine' }
 $Script:EngineScript = Join-Path $Script:EngineDir 'install.ps1'
 $Script:EngineMarker = '.antigravity-theme-engine'

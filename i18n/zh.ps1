@@ -6,6 +6,7 @@
         info_checking_update = '正在检测 GitHub 最新发行版 ({0})...'
         info_doctor_header = 'Antigravity 版本: {0} | 运行时: {1}'
         info_doctor_appearance = '外观偏好: 跟随系统={0} | 毛玻璃={1}'
+        info_doctor_appearance_host = '外观偏好: 由桌面客户端托管 (localStorage / nativeStorage)'
         label_recent = '近期'
         ok_new_version = '发现新版本：{0} （当前版本：{1}）'
         label_published_at = '    发布时间：{0}'

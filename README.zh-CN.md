@@ -69,7 +69,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 ```
 
 > [!TIP]
-> **偏好记忆**：通过右上角悬浮胶囊选中的色系、系统深浅色跟随开关（`followSystemColorScheme`）与毛玻璃强度（`glassIntensity`）会同步持久化至 `localStorage`、`window.nativeStorage` 及 `<themeDir>/prefs.json`（`appearance`），并在 `--update` 更新与自动自愈后持续保留。
+> **偏好记忆**：通过右上角悬浮胶囊选中的色系、系统深浅色跟随开关（`followSystemColorScheme`）与毛玻璃强度（`glassIntensity`）会同步持久化至宿主 `localStorage` 与 `window.nativeStorage`（在 `--update` 更新与自动自愈后持续保留），CLI 侧策略（`payload.policy` 与 `autoheal`）则持久化在 `<themeDir>/prefs.json` 中。
 
 ### 首次运行说明
 
@@ -93,23 +93,23 @@ Antigravity Theme（`Hook v4`）仅写入以下位置，且绝不改动 `Info.pl
 | **稳定自愈引擎副本（`engine/`）** | `~/Library/Application Support/antigravity-theme/engine/` | `%LOCALAPPDATA%\antigravity-theme\engine\` |
 | **macOS 自愈薄壳 Helper App** | `~/Library/Application Support/antigravity-theme/AntigravityThemeAutoHeal.app` | — |
 | **后台自动恢复触发器** | `~/Library/LaunchAgents/com.django9944.antigravity-theme.autoheal-helper.plist` | 计划任务：`AntigravityTheme-AutoHeal` 与 `AntigravityTheme-AutoHeal-Periodic` |
-| **自愈运行日志与通知状态** | `~/Library/Application Support/Antigravity/custom-theme-autoheal.{log,state}` | `%APPDATA%\Antigravity\custom-theme-autoheal.log` |
+| **自愈运行日志与通知状态** | `~/Library/Application Support/Antigravity/{custom-theme-autoheal.log,autoheal-notify.state}` | `%APPDATA%\Antigravity\{custom-theme-autoheal.log,autoheal-notify.state}` |
 
 运行 `--uninstall`（macOS）或 `-Uninstall`（Windows）会从当前 `app.asar` 剥离注入钩子（仅当 `app.asar.stock.json` 校验版本与 SHA-256 一致且剥离失败时才使用原厂备份回退，绝不用旧版备份覆盖新版客户端），同时自动清理 `custom-theme/`、自愈 `engine/` 目录以及新旧版 LaunchAgent / 计划任务。如需连同原厂备份与历史日志一并手动清除，可在卸载后执行：
 
 ```bash
 # macOS 可选：清理原厂备份目录与自愈日志
-rm -rf ~/Library/Application\ Support/Antigravity/custom-theme-backup ~/Library/Application\ Support/Antigravity/custom-theme-autoheal.{log,state} ~/Library/Application\ Support/antigravity-theme
+rm -rf ~/Library/Application\ Support/Antigravity/custom-theme-backup ~/Library/Application\ Support/Antigravity/custom-theme-autoheal.log ~/Library/Application\ Support/Antigravity/autoheal-notify.state ~/Library/Application\ Support/antigravity-theme
 ```
 
 ```powershell
 # Windows 可选：清理原厂备份目录与自愈日志
-Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$env:APPDATA\Antigravity\custom-theme-autoheal.log", "$env:LOCALAPPDATA\antigravity-theme" -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$env:APPDATA\Antigravity\custom-theme-autoheal.log", "$env:APPDATA\Antigravity\autoheal-notify.state", "$env:LOCALAPPDATA\antigravity-theme" -ErrorAction SilentlyContinue
 ```
 
 ### 常见问题与排错
 
-- **第一步先做只读体检**：运行 `./install.sh --doctor`（macOS）或 `install.ps1 -Doctor`（Windows），只读检查注入状态、锚点匹配、4 MB 分块完整性、Fuse 状态、当前保存的外观偏好（`Appearance Prefs`：`followSystem` / `glass`）以及最近 5 条自愈日志。
+- **第一步先做只读体检**：运行 `./install.sh --doctor`（macOS）或 `install.ps1 -Doctor`（Windows），只读检查注入状态、锚点匹配、4 MB 分块完整性、Fuse 状态、自愈模式状态以及最近 5 条自愈日志。
 - **遇到 `PERMISSION_DENIED` / `Operation not permitted`（退出码 `3`）**：请在 macOS「系统设置 -> 隐私与安全性 -> App 管理」中授权终端；Windows 请先完全退出 Antigravity 以释放 `app.asar` 文件占用；同时确保 Antigravity 安装在可写目录而非只读 DMG 挂载卷中。
 - **宿主升级后提示 `ANCHOR_MISSING`（退出码 `2`）**：说明新版 Antigravity 修改了窗口启动锚点。请运行 `--update` / `-Update` 更新适配版本，或查看 [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases)。
 - **诊断输出 `Fuse Integrity: Enabled (BLOCKED)`**：说明官方客户端已启用 Electron ASAR 完整性 Fuse；为防止修改后应用闪退，安装器会主动拒绝注入。

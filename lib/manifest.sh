@@ -5,11 +5,11 @@ if [ "${BASH_SOURCE[0]:-$0}" = "$0" ] && [ "${1:-}" = "--help" ]; then
 fi
 
 read_json_number_field() {
-    sed -n -E "s/^[[:space:]]*\"$2\"[[:space:]]*:[[:space:]]*([0-9]+)[[:space:]]*,?[[:space:]]*\$/\1/p" "$1" 2>/dev/null || true
+    grep -Eo "\"$2\"[[:space:]]*:[[:space:]]*[0-9]+" "$1" 2>/dev/null | head -n 1 | sed -E 's/.*:[[:space:]]*//' || true
 }
 
 read_json_string_field() {
-    sed -n -E "s/^[[:space:]]*\"$2\"[[:space:]]*:[[:space:]]*\"([^\"]*)\"[[:space:]]*,?[[:space:]]*\$/\1/p" "$1" 2>/dev/null || true
+    grep -Eo "\"$2\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$1" 2>/dev/null | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*"(.*)"$/\1/' || true
 }
 
 json_bool_field() {
@@ -278,15 +278,15 @@ stage_and_deploy_payloads() {
 }
 
 read_prefs_appearance_field() {
-    local field="$1" prefs_path="${USER_THEME_DIR:-}/prefs.json" def_val="default"
-    [ "$field" = "followSystemColorScheme" ] && def_val="false"
+    local field="$1" prefs_path="${USER_THEME_DIR:-}/prefs.json" def_val="unset"
     [ -f "$prefs_path" ] || { printf '%s\n' "$def_val"; return 0; }
     if run_prefs_js_or_py \
-        "try{const p=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));const a=p&&p.appearance&&typeof p.appearance==='object'?p.appearance:{};const k=process.argv[2],v=a[k];console.log(k==='followSystemColorScheme'?(v===true?'true':'false'):(v==='subtle'||v==='solid'?v:'default'));}catch{console.log(process.argv[3])}" \
+        "try{const p=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));const a=p&&p.appearance&&typeof p.appearance==='object'?p.appearance:null;if(!a){console.log('unset');process.exit(0);}const k=process.argv[2],v=a[k];console.log(k==='followSystemColorScheme'?(v===true?'true':'false'):(v==='subtle'||v==='solid'?v:'default'));}catch{console.log(process.argv[3])}" \
         "import json,sys
 try:
  d=json.load(open(sys.argv[1],encoding='utf-8'))
- a=d.get('appearance') if isinstance(d,dict) and isinstance(d.get('appearance'),dict) else {}
+ a=d.get('appearance') if isinstance(d,dict) and isinstance(d.get('appearance'),dict) else None
+ if a is None: print('unset'); sys.exit(0)
  k=sys.argv[2]; v=a.get(k)
  print(('true' if v is True else 'false') if k=='followSystemColorScheme' else (v if v in ('subtle','solid') else 'default'))
 except Exception: print(sys.argv[3])" "$prefs_path" "$field" "$def_val" 2>/dev/null; then
