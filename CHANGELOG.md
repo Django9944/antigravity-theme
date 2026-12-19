@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.10
+
+### Patch Changes
+
+- Automated patch release: feat(runtime): add bilingual switcher i18n, platform alert commands, and migrate switcher styles to CSS (#156) (`1b9102a`)
+
 ## 0.5.9
 
 ### Patch Changes
