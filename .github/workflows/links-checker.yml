@@ -98,6 +98,7 @@ jobs:
           WORKFLOW_NAME: ${{ github.workflow }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          retries: 3
           script: |
             const path = require('node:path');
             const { pathToFileURL } = require('node:url');
@@ -139,6 +140,7 @@ jobs:
           WORKFLOW_NAME: ${{ github.workflow }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          retries: 3
           script: |
             const path = require('node:path');
             const { pathToFileURL } = require('node:url');
