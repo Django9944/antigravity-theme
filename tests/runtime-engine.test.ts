@@ -1167,6 +1167,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     const changeListeners = new Set<() => void>();
     const nativeUpdates: Record<string, unknown>[] = [];
     const win = createWindow((w) => {
+      Object.defineProperty(w.navigator, 'language', { configurable: true, value: 'zh-CN' });
       w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       Object.defineProperty(w, 'matchMedia', {
         configurable: true,
@@ -1349,6 +1350,8 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     }
 
     const winPerm = createWindow((w) => {
+      Object.defineProperty(w.navigator, 'language', { configurable: true, value: 'zh-CN' });
+      Object.defineProperty(w.navigator, 'platform', { configurable: true, value: 'MacIntel' });
       w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       Object.defineProperty(w, '__antigravityThemeAutoHealAlert', {
         configurable: true,
@@ -1398,6 +1401,7 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(banner.getAttribute('aria-expanded')).toBe('false');
 
     const winAnchor = createWindow((w) => {
+      Object.defineProperty(w.navigator, 'language', { configurable: true, value: 'zh-CN' });
       w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
       w.localStorage.setItem(
         'ag_custom_theme_update_cache_v1',
@@ -1512,5 +1516,56 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(dropdown.style.top).toBe('72px');
     expect(dropdown.style.bottom).toBe('auto');
     expect(dropdown.style.maxHeight).toBe('220px');
+  });
+
+  it('localizes switcher UI to English and adapts alert commands for Windows (OPT-24 & OPT-25)', () => {
+    const win = createWindow((w) => {
+      Object.defineProperty(w.navigator, 'language', { configurable: true, value: 'en-US' });
+      Object.defineProperty(w.navigator, 'platform', { configurable: true, value: 'Win32' });
+      Object.defineProperty(w.navigator, 'userAgent', { configurable: true, value: 'Windows NT 10.0; Win64; x64' });
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      w.localStorage.setItem(
+        'ag_custom_theme_update_cache_v1',
+        JSON.stringify({
+          checkedAt: Date.now(),
+          localVersion: ROOT_MANIFEST.version,
+          tag: 'v9.9.9',
+          url: 'https://github.com/Django9944/antigravity-theme/releases/latest',
+          hasUpdate: true,
+        }),
+      );
+      Object.defineProperty(w, '__antigravityThemeAutoHealAlert', {
+        configurable: true,
+        writable: true,
+        value: { code: 'ANCHOR_MISSING', host: '2.42.0' },
+      });
+    });
+
+    win.eval(RUNTIME_JS);
+    const btn = assertDefined(win.document.getElementById('antigravity-theme-btn'), 'btn');
+    const dropdown = assertDefined(win.document.getElementById('antigravity-theme-dropdown'), 'dropdown');
+    const followBtn = assertDefined(win.document.getElementById('antigravity-theme-follow-system'), 'follow');
+    const glassBtn = assertDefined(win.document.getElementById('antigravity-theme-glass-mode'), 'glass');
+    const modeHint = assertDefined(win.document.getElementById('antigravity-theme-mode-hint'), 'hint');
+    const updateBanner = assertDefined(win.document.getElementById('antigravity-theme-update-banner'), 'update');
+    const ahBanner = assertDefined(win.document.getElementById('antigravity-theme-autoheal-banner'), 'ah-banner');
+    const ahDetail = assertDefined(win.document.getElementById('antigravity-theme-autoheal-detail'), 'ah-detail');
+    const firstItem = assertDefined(win.document.querySelector('.antigravity-theme-item'), 'first-item');
+
+    expect(btn.getAttribute('title')).toContain('Theme:');
+    expect(followBtn.textContent).toBe('Mode: Host');
+    expect(glassBtn.textContent).toBe('Glass: Default');
+    expect(glassBtn.getAttribute('data-glass-active')).toBe('false');
+    expect(modeHint.textContent).toContain('Host');
+    expect(updateBanner.textContent).toBe('New version v9.9.9 · View');
+    expect(ahBanner.textContent).toBe('Host update changed anchor · Guide');
+    expect(ahDetail.textContent).toContain('.\\install.ps1 -Update');
+    expect(ahDetail.textContent).toContain('.\\install.ps1 -Doctor');
+    expect(ahDetail.textContent).not.toContain('./install.sh');
+
+    expect(dropdown.getAttribute('data-theme-mode')).toBeTruthy();
+    expect(dropdown.getAttribute('data-theme-stock')).toBe('false');
+    expect((firstItem as unknown as { onmouseenter: unknown }).onmouseenter).toBeNull();
+    expect((firstItem as unknown as { onmouseleave: unknown }).onmouseleave).toBeNull();
   });
 });

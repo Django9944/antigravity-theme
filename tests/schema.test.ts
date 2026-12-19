@@ -1036,8 +1036,12 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
         .trim(),
     ).not.toBe('none');
 
-    const btnCssMatch = assertDefined(/btn\.style\.cssText\s*=\s*`([\s\S]*?)`;/.exec(engineJs), 'btn.style.cssText');
-    expect(assertDefined(btnCssMatch[1], 'btn cssText')).not.toMatch(/outline\s*:\s*none/i);
+    const btnBaseMatch = assertDefined(
+      /#antigravity-theme-btn\s*\{([^}]*)\}/.exec(companionCss),
+      'companion.css must define #antigravity-theme-btn',
+    );
+    expect(assertDefined(btnBaseMatch[1], 'btn rule body')).not.toMatch(/outline\s*:\s*none/i);
+    expect(engineJs).not.toMatch(/btn\.style\.cssText\s*=[\s\S]*outline\s*:\s*none/i);
   });
 
   it('excludes dialog popups from [data-base-ui-portal] popover rules and keeps modal/popover opacity high', () => {
@@ -1108,13 +1112,11 @@ describe('Distributable Theme Pack Schema & Purity (Layer 1)', () => {
       expect(parseRgbaAlpha(tdArr[popoverIdx]), `${family.id} dark --ag-surface-popover alpha`).toBe(1);
     }
 
-    const engineTemplate = assembleRuntimeEngineTemplate();
-    expect(engineTemplate).toContain(
-      "const fallbackBg = isDarkTheme ? 'rgba(18, 24, 34, 1)' : 'rgba(248, 251, 255, 1)';",
-    );
-    expect(engineTemplate).toContain("dropdown.style.background = 'rgba(24, 24, 27, 1)';");
-    expect(engineTemplate).toContain("dropdown.style.background = 'rgba(255, 255, 255, 1)';");
-    expect(engineTemplate).toContain('background: rgba(255, 255, 255, 1);');
+    const companionCss = readFileSync(resolve(ROOT_DIR, 'src/runtime/styles/companion.css'), 'utf8');
+    expect(companionCss).toContain('var(--ag-surface-popover, rgba(248, 251, 255, 1))');
+    expect(companionCss).toContain('var(--ag-surface-popover, rgba(18, 24, 34, 1))');
+    expect(companionCss).toContain('background: rgba(24, 24, 27, 1);');
+    expect(companionCss).toContain('background: rgba(255, 255, 255, 1);');
 
     for (const rel of ['src/runtime/styles/host-surfaces.css', 'src/runtime/styles/host-dark-overrides.css']) {
       const css = readFileSync(resolve(ROOT_DIR, rel), 'utf8');

@@ -118,6 +118,84 @@ export const MERMAID_BACKDROP_SELECTOR = HOST_MAP['mermaid.backdrop'];
 export const MODAL_SELECTOR = [MEDIA_MODAL_SELECTOR, MERMAID_VIEWPORT_SELECTOR, SETTINGS_DIALOG_SELECTOR].join(', ');
 
 export const matchedIds = new Set();
+
+export function isMacPlatform() {
+    try {
+        const uaDataPlat = navigator?.userAgentData?.platform || '';
+        const plat = navigator?.platform || '';
+        const ua = navigator?.userAgent || '';
+        return /\bmac/i.test(uaDataPlat) || /\bmac/i.test(plat) || /macintosh|mac os x/i.test(ua);
+    } catch (_e) {
+        return false;
+    }
+}
+
+export function isZhLocale() {
+    try {
+        const raw = (navigator?.language || navigator?.languages?.[0] || '').toLowerCase();
+        return raw.startsWith('zh');
+    } catch (_e) {
+        return true;
+    }
+}
+
+const ZH_TEXT = Object.freeze({
+    prefsAria: '外观偏好',
+    ahPermBanner: '自动自愈受限（需授予 App 管理权限）· 查看指引',
+    ahAnchorBanner: '宿主更新导致锚点变更 · 查看指引',
+    themeTitle: (label) => `主题: ${label}`,
+    switchThemeAria: (label) => `切换主题 (${label})`,
+    modeHint: (dark, followSys) => `${dark ? '深色外观' : '浅色外观'} · ${followSys ? '跟随系统' : '跟随宿主'}`,
+    followBtn: (followSys) => (followSys ? '外观: 跟随系统' : '外观: 跟随宿主'),
+    glassBtn: (mode) => {
+        const labels = { default: '标准', subtle: '柔和', solid: '纯色' };
+        return `毛玻璃: ${labels[mode] || labels.default}`;
+    },
+    updateBanner: (tag) => `发现新版本 ${tag} · 点击查看`,
+    updateTitle: (cur, tag) => `当前 ${cur} -> 最新 ${tag}（可运行检查更新脚本一键升级）`,
+    updateBtnSuffix: (tag) => ` · 有新版本 ${tag}`,
+    ahPermDetail: (isMac) =>
+        isMac
+            ? '系统设置 → 隐私与安全性 → App 管理 → 允许 AntigravityThemeAutoHeal，或运行 ./install.sh --doctor 检查'
+            : '请以当前用户检查安装目录写权限，或运行 .\\install.ps1 -Doctor 诊断',
+    ahAnchorDetail: (host, isMac) => {
+        const prefix = host ? `Antigravity ${host}：` : '';
+        return isMac
+            ? `${prefix}请运行 ./install.sh --update 或 ./install.sh --doctor 检查兼容性`
+            : `${prefix}请运行 .\\install.ps1 -Update 或 .\\install.ps1 -Doctor 检查兼容性`;
+    }
+});
+
+const EN_TEXT = Object.freeze({
+    prefsAria: 'Appearance preferences',
+    ahPermBanner: 'Auto-heal restricted (App Management permission needed) · Guide',
+    ahAnchorBanner: 'Host update changed anchor · Guide',
+    themeTitle: (label) => `Theme: ${label}`,
+    switchThemeAria: (label) => `Switch theme (${label})`,
+    modeHint: (dark, followSys) => `${dark ? 'Dark' : 'Light'} · ${followSys ? 'System' : 'Host'}`,
+    followBtn: (followSys) => (followSys ? 'Mode: System' : 'Mode: Host'),
+    glassBtn: (mode) => {
+        const labels = { default: 'Default', subtle: 'Subtle', solid: 'Solid' };
+        return `Glass: ${labels[mode] || labels.default}`;
+    },
+    updateBanner: (tag) => `New version ${tag} · View`,
+    updateTitle: (cur, tag) => `Current ${cur} -> Latest ${tag} (run check-update script to upgrade)`,
+    updateBtnSuffix: (tag) => ` · Update ${tag}`,
+    ahPermDetail: (isMac) =>
+        isMac
+            ? 'System Settings → Privacy & Security → App Management → allow AntigravityThemeAutoHeal, or run ./install.sh --doctor'
+            : 'Check write permissions for the install directory, or run .\\install.ps1 -Doctor',
+    ahAnchorDetail: (host, isMac) => {
+        const prefix = host ? `Antigravity ${host}: ` : '';
+        return isMac
+            ? `${prefix}Run ./install.sh --update or ./install.sh --doctor to check compatibility`
+            : `${prefix}Run .\\install.ps1 -Update or .\\install.ps1 -Doctor to check compatibility`;
+    }
+});
+
+export function uiText() {
+    return isZhLocale() ? ZH_TEXT : EN_TEXT;
+}
 export const isL2Enabled = (id) => rt.engineMode !== 'fallback' && (rt.engineMode === 'full' || !id || matchedIds.has(id));
 export const computeHealthMode = (m, t) =>
     !t || t <= 0 ? 'fallback' : m * 10 >= t * 7 ? 'full' : m * 10 >= t * 4 ? 'degraded' : 'fallback';
