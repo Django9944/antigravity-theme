@@ -1,4 +1,4 @@
-import { listenerSignal, rt } from './01-bootstrap-selectors.js';
+import { isMacPlatform, listenerSignal, rt, uiText } from './01-bootstrap-selectors.js';
 
 const THEME_PACK_REPO = __THEME_PACK_REPO__;
 const DEFAULT_RELEASE_URL = `https://github.com/${THEME_PACK_REPO}/releases/latest`;
@@ -63,7 +63,7 @@ export function getAutoHealAlert() {
     }
 }
 
-export function renderAutoHealAlertUI(isDarkTheme) {
+export function renderAutoHealAlertUI() {
     const ahAlert = getAutoHealAlert();
     const hasUpdate = Boolean(latestUpdateInfo?.hasUpdate && latestUpdateInfo.tag);
     const dot = document.getElementById('antigravity-theme-update-dot');
@@ -89,39 +89,34 @@ export function renderAutoHealAlertUI(isDarkTheme) {
         return;
     }
 
-    const dark = typeof isDarkTheme === 'boolean' ? isDarkTheme : Boolean(rt.lastEffectiveDark);
+    const t = uiText();
     const isPerm = ahAlert.code === 'PERMISSION_DENIED';
     banner.style.display = 'flex';
-    banner.style.color = dark ? '#FCD34D' : '#B45309';
-    banner.style.background = dark ? 'rgba(245, 158, 11, 0.16)' : 'rgba(245, 158, 11, 0.12)';
-    banner.textContent = isPerm ? '自动自愈受限（需授予 App 管理权限）· 查看指引' : '宿主更新导致锚点变更 · 查看指引';
+    banner.textContent = isPerm ? t.ahPermBanner : t.ahAnchorBanner;
 
     if (detail) {
-        detail.style.color = dark ? 'rgba(254, 243, 199, 0.92)' : '#78350F';
-        detail.style.background = dark ? 'rgba(245, 158, 11, 0.10)' : 'rgba(245, 158, 11, 0.08)';
-        detail.style.borderColor = dark ? 'rgba(245, 158, 11, 0.28)' : 'rgba(217, 119, 6, 0.25)';
-        detail.textContent = isPerm
-            ? '系统设置 → 隐私与安全性 → App 管理 → 允许 AntigravityThemeAutoHeal，或运行 ./install.sh --doctor 检查'
-            : `${ahAlert.host ? `Antigravity ${ahAlert.host}：` : ''}请运行 ./install.sh --update 或 ./install.sh --doctor 检查兼容性`;
+        const isMac = isMacPlatform();
+        detail.textContent = isPerm ? t.ahPermDetail(isMac) : t.ahAnchorDetail(ahAlert.host, isMac);
     }
 }
 
 export function renderUpdateBadgeUI() {
+    const t = uiText();
     const banner = document.getElementById('antigravity-theme-update-banner');
     const btn = document.getElementById('antigravity-theme-btn');
     const hasUpdate = Boolean(latestUpdateInfo?.hasUpdate && latestUpdateInfo.tag);
     if (banner) {
         if (hasUpdate) {
             banner.style.display = 'flex';
-            banner.textContent = `发现新版本 ${latestUpdateInfo.tag} · 点击查看`;
-            banner.title = `当前 ${rt.themePackVersion} -> 最新 ${latestUpdateInfo.tag}（可运行检查更新脚本一键升级）`;
+            banner.textContent = t.updateBanner(latestUpdateInfo.tag);
+            banner.title = t.updateTitle(rt.themePackVersion, latestUpdateInfo.tag);
             banner.dataset.releaseUrl = resolveTrustedReleaseUrl(latestUpdateInfo.url);
         } else {
             banner.style.display = 'none';
         }
     }
     if (btn && hasUpdate && !btn.title.includes(latestUpdateInfo.tag)) {
-        btn.title = `${btn.title} · 有新版本 ${latestUpdateInfo.tag}`;
+        btn.title = `${btn.title}${t.updateBtnSuffix(latestUpdateInfo.tag)}`;
     }
     renderAutoHealAlertUI();
 }
