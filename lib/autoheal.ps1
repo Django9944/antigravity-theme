@@ -31,6 +31,18 @@ function Write-AutoHealLog {
     $ts = (Get-Date).ToString("yyyy-MM-dd'T'HH:mm:sszzz", [System.Globalization.CultureInfo]::InvariantCulture)
     $text += "$ts $Result host=$hostVersion hook=$(ConvertTo-SafeVersionToken $Script:HookVersion) theme=$(ConvertTo-SafeVersionToken $Script:CurrentVersion)`n"
     Add-AutoHealLogText $text
+    try {
+        if ($Script:AutoHealState) {
+            $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
+            if ($Result -in @('ANCHOR_MISSING', 'PERMISSION_DENIED', 'ERROR')) {
+                [System.IO.File]::WriteAllText($Script:AutoHealState, "$Result host=$hostVersion`n", $utf8NoBom)
+            } elseif ($Result -in @('OK', 'HEALED')) {
+                if (Test-Path -LiteralPath $Script:AutoHealState) { Remove-Item -LiteralPath $Script:AutoHealState -Force -ErrorAction SilentlyContinue }
+                $legState = Join-Path $Script:UserDataDir 'custom-theme-autoheal.state'
+                if (Test-Path -LiteralPath $legState) { Remove-Item -LiteralPath $legState -Force -ErrorAction SilentlyContinue }
+            }
+        }
+    } catch { [void]$_ }
 }
 
 function Write-AutoHealPendingLog {

@@ -1,4 +1,4 @@
-import { isMacPlatform, listenerSignal, rt, uiText } from './01-bootstrap-selectors.js';
+import { isMacPlatform, listenerSignal, onDispose, rt, uiText } from './01-bootstrap-selectors.js';
 
 const THEME_PACK_REPO = __THEME_PACK_REPO__;
 const DEFAULT_RELEASE_URL = `https://github.com/${THEME_PACK_REPO}/releases/latest`;
@@ -91,11 +91,11 @@ export function renderAutoHealAlertUI() {
 
     const t = uiText();
     const isPerm = ahAlert.code === 'PERMISSION_DENIED';
+    const isMac = isMacPlatform();
     banner.style.display = 'flex';
-    banner.textContent = isPerm ? t.ahPermBanner : t.ahAnchorBanner;
+    banner.textContent = isPerm ? t.ahPermBanner(isMac) : t.ahAnchorBanner;
 
     if (detail) {
-        const isMac = isMacPlatform();
         detail.textContent = isPerm ? t.ahPermDetail(isMac) : t.ahAnchorDetail(ahAlert.host, isMac);
     }
 }
@@ -153,6 +153,7 @@ export function checkThemeUpdateOnce() {
     } catch (_e) {}
 
     if (typeof fetch !== 'function') return;
+    /** @type {RequestInit} */
     const fetchOpts = {
         headers: { Accept: 'application/vnd.github+json' },
         cache: 'no-store'
@@ -189,3 +190,12 @@ export function checkThemeUpdateOnce() {
             persistFailedUpdateCheck();
         });
 }
+
+onDispose(() => {
+    latestUpdateInfo = null;
+    try {
+        delete window.__antigravityThemeUpdateChecked;
+    } catch (_e) {
+        window.__antigravityThemeUpdateChecked = false;
+    }
+});

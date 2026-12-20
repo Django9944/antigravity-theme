@@ -1,3 +1,4 @@
+import { onDispose } from './01-bootstrap-selectors.js';
 import { activeThemeId } from './03a-theme-prefs.js';
 
 function linearToSrgbByte(c) {
@@ -115,6 +116,8 @@ export function contrastColor(hex) {
 }
 
 let xtermBridgeInstalled = false;
+let restoreXtermGetProp = null;
+let restoreXtermGetComputed = null;
 
 // 终端（xterm）浅色基底定向桥接
 export function installXtermBackgroundBridge() {
@@ -125,7 +128,7 @@ export function installXtermBackgroundBridge() {
         const rootDeclarations = new WeakSet();
         let capturingRootDecl = false;
 
-        CSSStyleDeclaration.prototype.getPropertyValue = function (prop) {
+        const wrappedGetPropertyValue = function (prop) {
             if (prop !== '--background') {
                 return origGetPropertyValue.call(this, prop);
             }
@@ -148,6 +151,12 @@ export function installXtermBackgroundBridge() {
             }
             return val;
         };
+        CSSStyleDeclaration.prototype.getPropertyValue = wrappedGetPropertyValue;
+        restoreXtermGetProp = () => {
+            if (CSSStyleDeclaration.prototype.getPropertyValue === wrappedGetPropertyValue) {
+                CSSStyleDeclaration.prototype.getPropertyValue = origGetPropertyValue;
+            }
+        };
 
         const registerRootDeclaration = (decl) => {
             if (!decl) return;
@@ -167,12 +176,18 @@ export function installXtermBackgroundBridge() {
                 if (typeof window.getComputedStyle === 'function') {
                     const origGetComputedStyle = window.getComputedStyle;
                     registerRootDeclaration(origGetComputedStyle.call(window, document.documentElement));
-                    window.getComputedStyle = (el, pseudo) => {
+                    const wrappedGetComputedStyle = (el, pseudo) => {
                         const decl = origGetComputedStyle.call(window, el, pseudo);
                         try {
                             if (el === document.documentElement && !pseudo) registerRootDeclaration(decl);
                         } catch (_e) {}
                         return decl;
+                    };
+                    window.getComputedStyle = wrappedGetComputedStyle;
+                    restoreXtermGetComputed = () => {
+                        if (window.getComputedStyle === wrappedGetComputedStyle) {
+                            window.getComputedStyle = origGetComputedStyle;
+                        }
                     };
                 }
             }
@@ -220,3 +235,19 @@ export function readCssVarHex(varName, fallback) {
     } catch (_e) {}
     return fallback;
 }
+
+onDispose(() => {
+    try {
+        restoreXtermGetProp?.();
+        restoreXtermGetComputed?.();
+    } catch (_e) {}
+    restoreXtermGetProp = null;
+    restoreXtermGetComputed = null;
+    xtermBridgeInstalled = false;
+    if (cssVarProbeEl) {
+        try {
+            cssVarProbeEl.remove();
+        } catch (_e) {}
+        cssVarProbeEl = null;
+    }
+});

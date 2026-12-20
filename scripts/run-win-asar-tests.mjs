@@ -2,34 +2,32 @@
 import { spawn } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CORE_ASAR_SHARDS, EXTRA_ASAR_SHARDS } from './run-asar-tests.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
+const PWSH_SHARDS = ['tests/asar/installer-windows.test.mjs', 'tests/asar/hook-v4.test.mjs', 'tests/asar/installer-contracts.test.mjs'];
+
 const TASKS = [
-    {
-        label: 'test-asar-patcher (PS 5.1 full)',
-        args: ['tests/test-asar-patcher.mjs'],
+    ...CORE_ASAR_SHARDS.map((shard) => ({
+        label: `${shard} (PS 5.1)`,
+        args: [shard],
         env: process.env
-    },
-    {
-        label: 'asar/negative.test.mjs',
-        args: ['tests/asar/negative.test.mjs'],
+    })),
+    ...EXTRA_ASAR_SHARDS.map((shard) => ({
+        label: shard,
+        args: [shard],
         env: process.env
-    },
-    {
-        label: 'asar/parity.test.mjs',
-        args: ['tests/asar/parity.test.mjs'],
-        env: process.env
-    },
-    {
-        label: 'test-asar-patcher (PS 7 windows-ps)',
-        args: ['tests/test-asar-patcher.mjs'],
+    })),
+    ...PWSH_SHARDS.map((shard) => ({
+        label: `${shard} (PS 7 windows-ps)`,
+        args: [shard],
         env: {
             ...process.env,
             AGT_POWERSHELL_BIN: 'pwsh',
             AGT_ASAR_TEST_SCOPE: 'windows-ps'
         }
-    }
+    }))
 ];
 
 function runTask(task) {
@@ -71,20 +69,34 @@ async function main() {
     const totalStart = Date.now();
     const results = await Promise.all(TASKS.map(runTask));
     let failed = false;
+    let pwshPassed = 0;
 
     for (const res of results) {
         const sec = (res.durationMs / 1000).toFixed(1);
         const statusText = res.signal ? `signal=${res.signal}` : `exit=${res.code}`;
         console.log(`\n=== ${res.label} (${statusText}, ${sec}s) ===`);
-        if (res.stdout) process.stdout.write(res.stdout);
+        if (res.stdout) {
+            process.stdout.write(res.stdout);
+            if (res.label.includes('PS 7 windows-ps')) {
+                for (const m of res.stdout.matchAll(/All\s+(\d+)\s+tests\s+passed!/g)) {
+                    pwshPassed += Number.parseInt(m[1], 10);
+                }
+            }
+        }
         if (res.stderr) process.stderr.write(res.stderr);
         if (res.code !== 0 || res.signal) {
             failed = true;
         }
     }
 
+    const minPwsh = process.platform === 'win32' ? 12 : 1;
+    if (pwshPassed < minPwsh) {
+        console.error(`PS 7 windows-ps shards matched only ${pwshPassed} test(s); expected at least ${minPwsh}.`);
+        failed = true;
+    }
+
     const wallSec = ((Date.now() - totalStart) / 1000).toFixed(1);
-    console.log(`\nParallel Windows ASAR suite finished in ${wallSec}s.`);
+    console.log(`\nParallel Windows ASAR suite (${TASKS.length} shards) finished in ${wallSec}s.`);
     if (failed) {
         process.exitCode = 1;
     }

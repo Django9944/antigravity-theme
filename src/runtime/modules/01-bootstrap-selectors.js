@@ -141,7 +141,7 @@ export function isZhLocale() {
 
 const ZH_TEXT = Object.freeze({
     prefsAria: '外观偏好',
-    ahPermBanner: '自动自愈受限（需授予 App 管理权限）· 查看指引',
+    ahPermBanner: (isMac) => (isMac ? '自动自愈受限（需授予 App 管理权限）· 查看指引' : '自动自愈受限（安装目录写权限不足）· 查看指引'),
     ahAnchorBanner: '宿主更新导致锚点变更 · 查看指引',
     themeTitle: (label) => `主题: ${label}`,
     switchThemeAria: (label) => `切换主题 (${label})`,
@@ -168,7 +168,10 @@ const ZH_TEXT = Object.freeze({
 
 const EN_TEXT = Object.freeze({
     prefsAria: 'Appearance preferences',
-    ahPermBanner: 'Auto-heal restricted (App Management permission needed) · Guide',
+    ahPermBanner: (isMac) =>
+        isMac
+            ? 'Auto-heal restricted (App Management permission needed) · Guide'
+            : 'Auto-heal restricted (install directory write permission needed) · Guide',
     ahAnchorBanner: 'Host update changed anchor · Guide',
     themeTitle: (label) => `Theme: ${label}`,
     switchThemeAria: (label) => `Switch theme (${label})`,

@@ -1,4 +1,11 @@
-import { GLASS_INTENSITIES, isL2Enabled, normalizeAppearancePrefs, PANE_TOOLBAR_SELECTOR, rt } from './01-bootstrap-selectors.js';
+import {
+    GLASS_INTENSITIES,
+    isL2Enabled,
+    isZhLocale,
+    normalizeAppearancePrefs,
+    PANE_TOOLBAR_SELECTOR,
+    rt
+} from './01-bootstrap-selectors.js';
 import { parseCssColor } from './03b-color-and-xterm.js';
 import { applyTheme } from './04-theme-styles-and-titlebar.js';
 
@@ -75,6 +82,9 @@ export function currentThemeKey(theme, dark) {
 export function themeNameFor(theme, isDark) {
     if (!theme) return '';
     const dark = isDark === undefined ? isEffectiveDark() : isDark;
+    if (!isZhLocale()) {
+        return dark && theme.nameEnDark ? theme.nameEnDark : theme.nameEn || (dark && theme.nameDark ? theme.nameDark : theme.name);
+    }
     return dark && theme.nameDark ? theme.nameDark : theme.name;
 }
 
@@ -85,7 +95,10 @@ function queueNativeUpdate(patch) {
     if (!(window.nativeStorage && typeof window.nativeStorage.updateItems === 'function')) return;
     nativeWriteQueue = nativeWriteQueue
         .then(() => {
-            return Promise.resolve(window.nativeStorage.updateItems(patch)).catch(() => {});
+            return Promise.resolve(window.nativeStorage.updateItems(patch)).then(
+                () => undefined,
+                () => undefined
+            );
         })
         .catch(() => {});
 }

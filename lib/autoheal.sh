@@ -68,7 +68,7 @@ record_autoheal_result() {
     fi
     case "$result" in
         ANCHOR_MISSING|PERMISSION_DENIED|ERROR) notify_autoheal_failure "$result" "$host" ;;
-        OK|HEALED) rm -f "$astate" 2>/dev/null || true ;;
+        OK|HEALED) rm -f "$astate" "${udata}/custom-theme-autoheal.state" 2>/dev/null || true ;;
     esac
 }
 
@@ -238,6 +238,7 @@ print_autoheal_report() {
     local last_ah="" astate_val=""
     [ -f "$alog" ] && last_ah="$(tail -n 1 "$alog" 2>/dev/null || true)"
     [ -f "${AUTOHEAL_STATE:-}" ] && astate_val="$(cat "${AUTOHEAL_STATE:-}" 2>/dev/null || true)"
+    [ -z "$astate_val" ] && [ -f "${USER_DATA_DIR:-}/custom-theme-autoheal.state" ] && astate_val="$(cat "${USER_DATA_DIR:-}/custom-theme-autoheal.state" 2>/dev/null || true)"
     if [[ "$last_ah" == *" PERMISSION_DENIED "* ]] || [[ "$astate_val" == PERMISSION_DENIED* ]]; then
         printf '%-15s: %s\n' "TCC Action" "$(msg label_tcc_app_management_hint)"
     fi

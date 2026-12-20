@@ -6,7 +6,7 @@ chcp 65001 >nul
 echo ============================================
 echo   Antigravity Theme - Check for Updates
 echo ============================================
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" -CheckUpdate
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" -CheckUpdate %*
 set "EXIT_CODE=%ERRORLEVEL%"
 echo.
 pause

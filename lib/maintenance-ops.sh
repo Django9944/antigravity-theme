@@ -95,9 +95,13 @@ cmd_doctor() {
     asar_state="$(run_asar_engine inspect "${ASAR_PATH:-}" 2>/dev/null || true)"
     print_autoheal_report "$asar_state" || true
     local ap_follow ap_glass
-    ap_follow="$(read_prefs_appearance_field "followSystemColorScheme" 2>/dev/null || echo "false")"
-    ap_glass="$(read_prefs_appearance_field "glassIntensity" 2>/dev/null || echo "default")"
-    info "$(msg info_doctor_appearance "$ap_follow" "$ap_glass")"
+    ap_follow="$(read_prefs_appearance_field "followSystemColorScheme" 2>/dev/null || echo "unset")"
+    if [ "$ap_follow" = "unset" ]; then
+        info "$(msg info_doctor_appearance_host)"
+    else
+        ap_glass="$(read_prefs_appearance_field "glassIntensity" 2>/dev/null || echo "default")"
+        info "$(msg info_doctor_appearance "$ap_follow" "$ap_glass")"
+    fi
     exit "$doctor_rc"
 }
 
@@ -232,6 +236,9 @@ cmd_update() {
             [ -f "${utdir}/integrity.json" ] && chmod 600 "${utdir}/integrity.json" 2>/dev/null || true
             [ -f "${utdir}/prefs.json" ] && chmod 600 "${utdir}/prefs.json" 2>/dev/null || true
         fi
+        [ -f "${sdir}/lib/engine-files.sh" ] && source "${sdir}/lib/engine-files.sh"
+        [ -f "${sdir}/lib/engine.sh" ] && source "${sdir}/lib/engine.sh"
+        CURRENT_VERSION="${remote_tag:-$cver}"
         refresh_engine_and_agents "$(effective_autoheal_mode)"
         ok "$(msg ok_upd_hot_done "$cver" "$remote_tag")"
         exit 0

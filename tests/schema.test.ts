@@ -275,6 +275,9 @@ function collectAllFilesSafe(dir: string): string[] {
     const full = resolve(dir, entry);
     const stat = lstatSync(full);
     expect(stat.isSymbolicLink(), `Symlink forbidden in dist/: ${full}`).toBe(false);
+    if (stat.isFile() && (entry === '.DS_Store' || entry === 'Thumbs.db')) {
+      continue;
+    }
     if (stat.isDirectory()) {
       files.push(...collectAllFilesSafe(full));
     } else {

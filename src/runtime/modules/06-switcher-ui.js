@@ -54,7 +54,8 @@ export function updateSelectorUI(activeId) {
         dropdown.dataset.themeStock = activeId === 'stock' ? 'true' : 'false';
     }
 
-    document.querySelectorAll(SELF_SELECTORS.item).forEach((el) => {
+    document.querySelectorAll(SELF_SELECTORS.item).forEach((node) => {
+        const el = /** @type {HTMLElement} */ (node);
         const tid = el.dataset.themeId;
         const isCurrent = tid === activeId;
         const t = getTheme(tid);
@@ -66,8 +67,8 @@ export function updateSelectorUI(activeId) {
         }
         if (t) {
             const swatch = themePreviewSwatches(t, effectiveDark);
-            const baseDot = el.querySelector(SELF_SELECTORS.swatchBase);
-            const accentDot = el.querySelector(SELF_SELECTORS.swatchAccent);
+            const baseDot = /** @type {HTMLElement | null} */ (el.querySelector(SELF_SELECTORS.swatchBase));
+            const accentDot = /** @type {HTMLElement | null} */ (el.querySelector(SELF_SELECTORS.swatchAccent));
             if (baseDot) baseDot.style.background = swatch.base;
             if (accentDot) accentDot.style.background = swatch.accent;
         }

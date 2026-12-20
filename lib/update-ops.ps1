@@ -188,8 +188,14 @@ function Invoke-UpdateAction {
                     Die (Get-Msg 'err_upd_hot_apply' $ap.Stderr)
                 }
                 foreach ($d in $Script:ThemeDirs) { Set-ThemeDirOwnerOnlyAcl $d }
+                $prevVersion = $Script:CurrentVersion
+                $newEf = Join-Path $Script:ScriptDir 'lib\engine-files.ps1'
+                $newEng = Join-Path $Script:ScriptDir 'lib\engine.ps1'
+                if (Test-Path -LiteralPath $newEf -PathType Leaf) { . $newEf }
+                if (Test-Path -LiteralPath $newEng -PathType Leaf) { . $newEng }
+                if ($dlRemoteTag) { $Script:CurrentVersion = $dlRemoteTag }
                 Update-EngineAndTasks -AutoHealMode (Get-EffectiveAutoHealMode)
-                Ok (Get-Msg 'ok_upd_hot_done' $Script:CurrentVersion $dlRemoteTag)
+                Ok (Get-Msg 'ok_upd_hot_done' $prevVersion $dlRemoteTag)
                 exit 0
             }
             Info (Get-Msg 'info_upd_reinject' $dlHookChanged $curState)

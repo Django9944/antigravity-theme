@@ -31,6 +31,7 @@ const WINDOWS_DESKTOP_FILES = updaterAllowlists.WINDOWS_DESKTOP_FILES;
 
 const ALLOWED_DIST_EXTS = new Set(['.json', '.css']);
 const ALLOWED_RUNTIME_EXTS = new Set(['.css', '.js']);
+const OS_METADATA_JUNK_FILES = new Set(['.DS_Store', 'Thumbs.db']);
 const SEMVER_RE = /^\d+\.\d+\.\d+([+-][0-9A-Za-z.-]+)?$/;
 
 export interface PackedArchiveEntry {
@@ -46,6 +47,9 @@ function assertNoSymlinksAndCollect(dir: string): string[] {
     const stat = lstatSync(full);
     if (stat.isSymbolicLink()) {
       throw new Error(`Symlink forbidden in release bundle: ${full}`);
+    }
+    if (stat.isFile() && OS_METADATA_JUNK_FILES.has(entry)) {
+      continue;
     }
     if (stat.isDirectory()) {
       results.push(...assertNoSymlinksAndCollect(full));
@@ -299,7 +303,11 @@ export function packRelease(
   // 1. Standard W3C DTCG + CSS Variables Theme Pack (wrapped under bundleName/)
   const standardStageDir = resolve(releaseDir, bundleName);
   mkdirSync(standardStageDir, { recursive: true });
-  cpSync(distDir, resolve(standardStageDir, 'dist'), { recursive: true, dereference: false });
+  cpSync(distDir, resolve(standardStageDir, 'dist'), {
+    recursive: true,
+    dereference: false,
+    filter: (src) => lstatSync(src).isSymbolicLink() || !OS_METADATA_JUNK_FILES.has(basename(src)),
+  });
   for (const file of ALLOWLIST_ROOT_FILES) {
     copyCheckedRelativeFile(rootDir, standardStageDir, file);
   }

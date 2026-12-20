@@ -75,7 +75,7 @@ acquire_write_lock() {
                     now_s="$(date -u '+%s')"
                     created_s="$(iso_to_epoch "$ocreated")"
                     age_s=$((now_s - created_s))
-                    if [ "$created_s" -gt 0 ] && [ "$age_s" -gt 600 ] && ! kill -0 "$opid" 2>/dev/null; then
+                    if [ "$created_s" -gt 0 ] && [ "$age_s" -gt 600 ]; then
                         should_reclaim=1
                     fi
                 fi

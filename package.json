@@ -58,10 +58,10 @@
   ],
   "scripts": {
     "build": "tsx src/build.ts",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.js.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.js.json --noEmit && node scripts/typecheck-runtime.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:asar": "node tests/test-asar-patcher.mjs && node tests/asar/negative.test.mjs && node tests/asar/parity.test.mjs",
+    "test:asar": "node scripts/run-asar-tests.mjs",
     "test:summary": "node scripts/test-summary.mjs",
     "pack:release": "tsx scripts/pack-release.ts",
     "doctor": "node scripts/check-host-compat.mjs",

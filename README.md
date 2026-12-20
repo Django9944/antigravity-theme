@@ -69,7 +69,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall    
 ```
 
 > [!TIP]
-> **Preference Persistence**: Theme family, system dark/light follow (`followSystemColorScheme`), and glass intensity (`glassIntensity`) selected via the top-right floating capsule persist across runtime `localStorage`, `window.nativeStorage`, and `<themeDir>/prefs.json` (`appearance`) through `--update` upgrades and host auto-heals.
+> **Preference Persistence**: Theme family, system dark/light follow (`followSystemColorScheme`), and glass intensity (`glassIntensity`) selected via the top-right floating capsule persist across host `localStorage` and `window.nativeStorage` through `--update` upgrades and host auto-heals, while CLI policies (`payload.policy` and `autoheal`) persist in `<themeDir>/prefs.json`.
 
 ### First-Run Notes
 
@@ -93,23 +93,23 @@ Antigravity Theme (`Hook v4`) writes only to the locations below and never modif
 | **Stable Auto-Heal Engine (`engine/`)** | `~/Library/Application Support/antigravity-theme/engine/` | `%LOCALAPPDATA%\antigravity-theme\engine\` |
 | **macOS Auto-Heal Helper App** | `~/Library/Application Support/antigravity-theme/AntigravityThemeAutoHeal.app` | — |
 | **Auto-Heal Trigger** | `~/Library/LaunchAgents/com.django9944.antigravity-theme.autoheal-helper.plist` | Scheduled Tasks: `AntigravityTheme-AutoHeal` & `AntigravityTheme-AutoHeal-Periodic` |
-| **Auto-Heal Logs & Alert State** | `~/Library/Application Support/Antigravity/custom-theme-autoheal.{log,state}` | `%APPDATA%\Antigravity\custom-theme-autoheal.log` |
+| **Auto-Heal Logs & Alert State** | `~/Library/Application Support/Antigravity/{custom-theme-autoheal.log,autoheal-notify.state}` | `%APPDATA%\Antigravity\{custom-theme-autoheal.log,autoheal-notify.state}` |
 
 Running `--uninstall` (macOS) or `-Uninstall` (Windows) strips the hook cleanly from the current `app.asar` (falling back to `app.asar.stock` only when `app.asar.stock.json` confirms the matching host version and SHA-256), deletes the `custom-theme/` payloads, removes the `engine/` copy, and unregisters/deletes both current and legacy LaunchAgents / Scheduled Tasks. To also wipe leftover backups and logs manually after uninstalling:
 
 ```bash
 # macOS optional cleanup of backup & auto-heal logs
-rm -rf ~/Library/Application\ Support/Antigravity/custom-theme-backup ~/Library/Application\ Support/Antigravity/custom-theme-autoheal.{log,state} ~/Library/Application\ Support/antigravity-theme
+rm -rf ~/Library/Application\ Support/Antigravity/custom-theme-backup ~/Library/Application\ Support/Antigravity/custom-theme-autoheal.log ~/Library/Application\ Support/Antigravity/autoheal-notify.state ~/Library/Application\ Support/antigravity-theme
 ```
 
 ```powershell
 # Windows optional cleanup of backup & auto-heal logs
-Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$env:APPDATA\Antigravity\custom-theme-autoheal.log", "$env:LOCALAPPDATA\antigravity-theme" -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force "$env:APPDATA\Antigravity\custom-theme-backup", "$env:APPDATA\Antigravity\custom-theme-autoheal.log", "$env:APPDATA\Antigravity\autoheal-notify.state", "$env:LOCALAPPDATA\antigravity-theme" -ErrorAction SilentlyContinue
 ```
 
 ### Troubleshooting
 
-- **Start with a read-only check**: Run `./install.sh --doctor` (macOS) or `install.ps1 -Doctor` (Windows) to inspect patch status, anchor match, integrity bounds, fuse state, saved `Appearance Prefs` (`followSystem` / `glass`), and recent auto-heal log lines without modifying files.
+- **Start with a read-only check**: Run `./install.sh --doctor` (macOS) or `install.ps1 -Doctor` (Windows) to inspect patch status, anchor match, integrity bounds, fuse state, auto-heal status, and recent auto-heal log lines without modifying files.
 - **`PERMISSION_DENIED` / `Operation not permitted` (exit code `3`)**: Grant **App Management** permission in macOS System Settings, close Antigravity if it holds a file lock on Windows, or move Antigravity out of a read-only DMG mount into `/Applications`.
 - **`ANCHOR_MISSING` (exit code `2`)**: A host Antigravity update changed the window bootstrap anchor. Run `--update` / `-Update` to pull an updated compatible theme release, or check [Releases](https://github.com/Django9944/antigravity-theme/releases).
 - **`Fuse Integrity: Enabled (BLOCKED)`**: Upstream enabled Electron ASAR integrity validation fuse; the installer refuses to patch to avoid crashing the host app. Uninstall/wait for an upstream-compatible strategy.

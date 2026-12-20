@@ -19,5 +19,8 @@
     "scripts/**/*.ts",
     "tests/**/*.ts",
     "vitest.config.ts"
+  ],
+  "exclude": [
+    "src/runtime/runtime-globals.d.ts"
   ]
 }
