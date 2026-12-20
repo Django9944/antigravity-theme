@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.11
+
+### Patch Changes
+
+- Automated patch release: fix(runtime): unify autoheal contracts, eliminate streaming rAF wakeups, and parallelize ASAR tests (#158) (`a6fbdd0`)
+
 ## 0.5.10
 
 ### Patch Changes
