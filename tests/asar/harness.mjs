@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,9 +21,15 @@ export function shouldRunTest(name) {
 }
 
 export function resolveWindowsPowerShellExe(preferFullPath = false) {
-  const custom = process.env.AGT_POWERSHELL_BIN;
-  if (custom?.trim()) {
-    return custom.trim();
+  const custom = process.env.AGT_POWERSHELL_BIN?.trim();
+  if (custom) {
+    if (preferFullPath && !custom.includes('\\') && !custom.includes('/')) {
+      const found = spawnSync('where.exe', [custom], { encoding: 'utf8' });
+      if (found.status === 0 && found.stdout.trim()) {
+        return found.stdout.trim().split(/\r?\n/)[0].trim();
+      }
+    }
+    return custom;
   }
   if (!preferFullPath) {
     return 'powershell.exe';

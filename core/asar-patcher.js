@@ -457,7 +457,7 @@ function writeRebuiltAsar(parsed, newUtilsStr, outputAsar) {
         ? path.join(path.dirname(outputAsar), `.${path.basename(outputAsar)}.rebuild.${process.pid}.${Date.now()}`)
         : outputAsar;
 
-    const inFd = fs.openSync(filePath, 'r');
+    let inFd = fs.openSync(filePath, 'r');
     let outFd = fs.openSync(writeTarget, 'w');
     let renamed = !sameTarget;
     try {
@@ -469,6 +469,8 @@ function writeRebuiltAsar(parsed, newUtilsStr, outputAsar) {
         fs.fsyncSync(outFd);
         fs.closeSync(outFd);
         outFd = -1;
+        fs.closeSync(inFd);
+        inFd = -1;
         if (sameTarget) {
             fs.renameSync(writeTarget, outputAsar);
             renamed = true;
@@ -492,7 +494,9 @@ function writeRebuiltAsar(parsed, newUtilsStr, outputAsar) {
                 fs.closeSync(outFd);
             } catch {}
         }
-        fs.closeSync(inFd);
+        if (inFd !== -1) {
+            fs.closeSync(inFd);
+        }
     }
     return fs.statSync(outputAsar).size;
 }

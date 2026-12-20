@@ -101,9 +101,10 @@ PLIST_EOF
 build_helper_app_clang() {
     local tmp_app="$1"
     local macos_dir="${tmp_app}/Contents/MacOS"
-    local c_src="" bin_out="${macos_dir}/AntigravityThemeAutoHeal"
+    local src_dir="" c_src="" bin_out="${macos_dir}/AntigravityThemeAutoHeal"
     mkdir -p "$macos_dir" || return 1
-    c_src="$(mktemp "${TMPDIR:-/tmp}/ag-helper-main.XXXXXX.c")" || return 1
+    src_dir="$(mktemp -d "${TMPDIR:-/tmp}/ag-helper-main.XXXXXX")" || return 1
+    c_src="${src_dir}/main.c"
     cat <<'C_EOF' > "$c_src"
 #include <limits.h>
 #include <stdio.h>
@@ -130,30 +131,31 @@ int main(void) {
 }
 C_EOF
     if ! clang -O2 -Wall -Wextra -o "$bin_out" "$c_src" >/dev/null 2>&1; then
-        rm -f "$c_src"
+        rm -rf "$src_dir"
         return 1
     fi
-    rm -f "$c_src"
+    rm -rf "$src_dir"
     chmod 755 "$bin_out" || return 1
     write_helper_info_plist "${tmp_app}/Contents/Info.plist" "AntigravityThemeAutoHeal"
 }
 
 build_helper_app_osacompile() {
-    local tmp_app="$1" osa_bin="/usr/bin/osacompile" scpt="" plist="" pure_ver=""
+    local tmp_app="$1" osa_bin="/usr/bin/osacompile" src_dir="" scpt="" plist="" pure_ver=""
     if [ ! -x "$osa_bin" ]; then
         osa_bin="$(command -v osacompile 2>/dev/null || true)"
     fi
     [ -n "$osa_bin" ] && [ -x "$osa_bin" ] || return 1
-    scpt="$(mktemp "${TMPDIR:-/tmp}/ag-helper-osa.XXXXXX.applescript")" || return 1
+    src_dir="$(mktemp -d "${TMPDIR:-/tmp}/ag-helper-osa.XXXXXX")" || return 1
+    scpt="${src_dir}/main.applescript"
     cat <<'OSA_EOF' > "$scpt"
 set scriptPath to (POSIX path of (path to home folder)) & "Library/Application Support/antigravity-theme/engine/install.sh"
 do shell script "/bin/bash " & quoted form of scriptPath & " --auto-heal"
 OSA_EOF
     if ! "$osa_bin" -o "$tmp_app" "$scpt" >/dev/null 2>&1; then
-        rm -f "$scpt"
+        rm -rf "$src_dir"
         return 1
     fi
-    rm -f "$scpt"
+    rm -rf "$src_dir"
     plist="${tmp_app}/Contents/Info.plist"
     [ -f "$plist" ] || return 1
     pure_ver="${CURRENT_VERSION:-0.5.0}"
