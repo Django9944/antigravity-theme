@@ -1470,6 +1470,139 @@ describe('CI Automation Bot Branch Guard & Failure Alerts', () => {
     expect(git(remoteDir, ['ls-remote', '--heads', remoteDir, `refs/heads/${staleBranch}`])).toBe('');
   });
 
+  it('upserts automated bot PRs with default-branch=main guard, deduplicated skip comments, labels, and fallback dispatches (OPT-28)', async () => {
+    const mod = (await import(pathToFileURL(resolve(ROOT_DIR, '.github/scripts/upsert-bot-pr.mjs')).href)) as {
+      upsertBotPullRequest: (opts: Record<string, unknown>) => Promise<{
+        pushAction: string;
+        pushReason: string;
+        prNumber: string;
+        prUrl: string;
+      }>;
+    };
+
+    const guardCalls: Array<Record<string, unknown>> = [];
+    const comments: string[] = [];
+    const addedLabels: Array<{ issue_number: number; labels: string[] }> = [];
+    const dispatches: Array<{ workflow_id: string; ref: string; inputs?: Record<string, string> }> = [];
+    const outputs: Record<string, string> = {};
+    let openPrs: Array<{ number: number; html_url: string; labels: Array<{ name: string }> }> = [];
+
+    const github = {
+      rest: {
+        pulls: {
+          list: async () => ({ data: openPrs }),
+          create: async ({ title, head }: { title: string; head: string }) => {
+            const created = { number: 101, html_url: `https://example.test/pull/101#${head}:${title}`, labels: [] };
+            openPrs = [created];
+            return { data: created };
+          },
+          update: async ({ pull_number, title }: { pull_number: number; title: string }) => ({
+            data: { number: pull_number, html_url: `https://example.test/pull/${pull_number}#${title}` },
+          }),
+        },
+        issues: {
+          listComments: async () => ({ data: comments.map((body) => ({ body })) }),
+          createComment: async ({ body }: { body: string }) => {
+            comments.push(body);
+            return {};
+          },
+          addLabels: async (arg: { issue_number: number; labels: string[] }) => {
+            addedLabels.push(arg);
+            return {};
+          },
+        },
+        actions: {
+          createWorkflowDispatch: async (arg: {
+            workflow_id: string;
+            ref: string;
+            inputs?: Record<string, string>;
+          }) => {
+            dispatches.push(arg);
+            return {};
+          },
+        },
+      },
+    };
+    const context = { repo: { owner: 'Django9944', repo: 'antigravity-theme' } };
+    const core = {
+      setOutput: (k: string, v: string) => {
+        outputs[k] = v;
+      },
+      warning: vi.fn(),
+    };
+
+    // 1. Fresh branch push without AUTO_PR_TOKEN creates PR, adds labels, and dispatches ci + pr-title
+    const res1 = await mod.upsertBotPullRequest({
+      github,
+      context,
+      core,
+      branch: 'chore/upstream-antigravity-sync',
+      hasAutoPrToken: false,
+      title: 'chore(upstream): sync baseline',
+      body: 'Body v1',
+      labels: ['upstream-sync'],
+      runGuard: (opts: Record<string, unknown>) => {
+        guardCalls.push(opts);
+        return { action: 'push', reason: 'new_branch', nonBotCommits: [] };
+      },
+    });
+    expect(guardCalls[0]?.defaultBranch).toBe('main');
+    expect(res1).toEqual({
+      pushAction: 'push',
+      pushReason: 'new_branch',
+      prNumber: '101',
+      prUrl: 'https://example.test/pull/101#chore/upstream-antigravity-sync:chore(upstream): sync baseline',
+    });
+    expect(addedLabels).toEqual([
+      {
+        owner: 'Django9944',
+        repo: 'antigravity-theme',
+        issue_number: 101,
+        labels: ['upstream-sync'],
+      },
+    ]);
+    expect(dispatches.map((d) => d.workflow_id)).toEqual(['ci.yml', 'pr-title.yml']);
+    expect(outputs.pr_number).toBe('101');
+
+    // 2. Non-bot commits on open PR posts deduplicated skip comment once and skips PR update
+    openPrs = [{ number: 101, html_url: 'https://example.test/pull/101', labels: [{ name: 'upstream-sync' }] }];
+    const nonBotDecision = {
+      action: 'skip',
+      reason: 'non_bot_commits',
+      nonBotCommits: [{ sha: 'abcdef123456', authorName: 'Human', subject: 'fix: manual tweak' }],
+    };
+    const res2 = await mod.upsertBotPullRequest({
+      github,
+      context,
+      core,
+      branch: 'chore/upstream-antigravity-sync',
+      hasAutoPrToken: true,
+      title: 'chore(upstream): sync baseline v2',
+      body: 'Body v2',
+      runGuard: (opts: Record<string, unknown>) => {
+        guardCalls.push(opts);
+        return nonBotDecision;
+      },
+    });
+    expect(guardCalls[1]?.prLabels).toEqual(['upstream-sync']);
+    expect(res2.pushAction).toBe('skip');
+    expect(res2.prNumber).toBe('101');
+    expect(comments.length).toBe(1);
+
+    // Second identical skip does not post a duplicate comment
+    await mod.upsertBotPullRequest({
+      github,
+      context,
+      core,
+      branch: 'chore/upstream-antigravity-sync',
+      hasAutoPrToken: true,
+      title: 'chore(upstream): sync baseline v2',
+      body: 'Body v2',
+      runGuard: () => nonBotDecision,
+    });
+    expect(comments.length).toBe(1);
+  });
+
   it('builds deterministic failure alert issues and finds only bot-authored open trackers', async () => {
     const alert = await loadFailureAlert();
 

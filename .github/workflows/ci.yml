@@ -307,12 +307,9 @@ jobs:
           }
           Write-Host "PSScriptAnalyzer 1.24.0 passed across $($psFiles.Count) file(s) with 0 warnings/errors."
 
-      - name: Run ASAR Engine, Updater & Sandbox Installer Tests
+      - name: Run ASAR Engine, Updater & Sandbox Installer Tests (parallel)
         if: runner.os != 'Windows'
-        run: |
-          node tests/test-asar-patcher.mjs
-          node tests/asar/negative.test.mjs
-          node tests/asar/parity.test.mjs
+        run: node scripts/run-asar-tests.mjs
 
       - name: Run ASAR Engine, Updater & Sandbox Installer Tests (PS 5.1 + PS 7 parallel)
         if: runner.os == 'Windows'

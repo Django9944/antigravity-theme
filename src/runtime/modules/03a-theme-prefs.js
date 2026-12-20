@@ -95,7 +95,10 @@ function queueNativeUpdate(patch) {
     if (!(window.nativeStorage && typeof window.nativeStorage.updateItems === 'function')) return;
     nativeWriteQueue = nativeWriteQueue
         .then(() => {
-            return Promise.resolve(window.nativeStorage.updateItems(patch)).catch(() => {});
+            return Promise.resolve(window.nativeStorage.updateItems(patch)).then(
+                () => undefined,
+                () => undefined
+            );
         })
         .catch(() => {});
 }

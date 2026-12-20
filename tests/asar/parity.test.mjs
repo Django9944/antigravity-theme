@@ -272,6 +272,88 @@ try {
     '[PASS] Parity: proto > SUPPORTED_PROTOCOL fails closed (exit 5) on writes and fails open with diagnostic on reads',
   );
   passed += 1;
+
+  // OPT-28: Python fallback streams multi-block (>5 MiB) ASARs in 4 MiB chunks and writes atomically via os.replace
+  const pySource = fs.readFileSync(PY_PATCHER, 'utf8');
+  assert.ok(
+    !/with open\(path,\s*"rb"\)\s*as\s*\w+:\s*\r?\n\s*\w+\s*=\s*\w+\.read\(\)/.test(pySource),
+    'asar_patcher.py must not slurp full ASAR into RAM',
+  );
+  assert.ok(pySource.includes('os.replace('), 'asar_patcher.py must commit output atomically via os.replace');
+
+  const headPayload = crypto.randomBytes(2_600_000);
+  const tailPayload = crypto.randomBytes(2_600_000);
+  const utilsBuf = Buffer.from('void loadHubWindowUrl(win, url, { skipBootstrapMint });\n', 'utf8');
+  const blockIntegrity = (buf) => {
+    const bs = 4194304;
+    const blocks = [];
+    for (let off = 0; off < buf.length; off += bs) {
+      blocks.push(
+        crypto
+          .createHash('sha256')
+          .update(buf.subarray(off, off + bs))
+          .digest('hex'),
+      );
+    }
+    return {
+      algorithm: 'SHA256',
+      hash: crypto.createHash('sha256').update(buf).digest('hex'),
+      blockSize: bs,
+      blocks,
+    };
+  };
+  const multiTree = {
+    files: {
+      'head.bin': { offset: '0', size: headPayload.length, integrity: blockIntegrity(headPayload) },
+      dist: {
+        files: {
+          'utils.js': {
+            offset: String(headPayload.length),
+            size: utilsBuf.length,
+            integrity: blockIntegrity(utilsBuf),
+          },
+        },
+      },
+      'tail.bin': {
+        offset: String(headPayload.length + utilsBuf.length),
+        size: tailPayload.length,
+        integrity: blockIntegrity(tailPayload),
+      },
+    },
+  };
+  const multiJson = Buffer.from(JSON.stringify(multiTree), 'utf8');
+  const multiPad = (4 - (multiJson.length % 4)) % 4;
+  const multiHdr = Buffer.alloc(16 + multiJson.length + multiPad, 0);
+  multiHdr.writeUInt32LE(4, 0);
+  multiHdr.writeUInt32LE(8 + multiJson.length + multiPad, 4);
+  multiHdr.writeUInt32LE(4 + multiJson.length + multiPad, 8);
+  multiHdr.writeUInt32LE(multiJson.length, 12);
+  multiJson.copy(multiHdr, 16);
+  const multiStockBuf = Buffer.concat([multiHdr, headPayload, utilsBuf, tailPayload]);
+  const multiStockHash = crypto.createHash('sha256').update(multiStockBuf).digest('hex');
+
+  const inPlaceJs = path.join(tmpDir, 'inplace-multi-js.asar');
+  const inPlacePy = path.join(tmpDir, 'inplace-multi-py.asar');
+  fs.writeFileSync(inPlaceJs, multiStockBuf);
+  fs.writeFileSync(inPlacePy, multiStockBuf);
+
+  const ipInjJs = runJs(['inject', inPlaceJs, inPlaceJs]);
+  const ipInjPy = runPy(['inject', inPlacePy, inPlacePy]);
+  assert.equal(ipInjJs.status, 0, ipInjJs.stderr);
+  assert.equal(ipInjPy.status, 0, ipInjPy.stderr);
+  assert.equal(ipInjJs.stdout.trim(), ipInjPy.stdout.trim());
+  assert.equal(sha256Hex(inPlaceJs), sha256Hex(inPlacePy));
+
+  const ipStrJs = runJs(['strip', inPlaceJs, inPlaceJs]);
+  const ipStrPy = runPy(['strip', inPlacePy, inPlacePy]);
+  assert.equal(ipStrJs.status, 0, ipStrJs.stderr);
+  assert.equal(ipStrPy.status, 0, ipStrPy.stderr);
+  assert.equal(sha256Hex(inPlacePy), multiStockHash);
+  assert.equal(sha256Hex(inPlaceJs), multiStockHash);
+  console.log(
+    '[PASS] Parity: >5 MiB multi-entry in-place streamed inject & strip match byte-for-byte across JS and Python',
+  );
+  passed += 1;
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

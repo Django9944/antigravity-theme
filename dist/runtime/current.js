@@ -340,6 +340,7 @@ return;
 }
 } catch (_e) {}
 if (typeof fetch !== 'function') return;
+/** @type {RequestInit} */
 const fetchOpts = {
 headers: { Accept: 'application/vnd.github+json' },
 cache: 'no-store'
@@ -459,7 +460,10 @@ function queueNativeUpdate(patch) {
 if (!(window.nativeStorage && typeof window.nativeStorage.updateItems === 'function')) return;
 nativeWriteQueue = nativeWriteQueue
 .then(() => {
-return Promise.resolve(window.nativeStorage.updateItems(patch)).catch(() => {});
+return Promise.resolve(window.nativeStorage.updateItems(patch)).then(
+() => undefined,
+() => undefined
+);
 })
 .catch(() => {});
 }
@@ -1497,7 +1501,8 @@ if (dropdown) {
 dropdown.dataset.themeMode = isDarkTheme ? 'dark' : 'light';
 dropdown.dataset.themeStock = activeId === 'stock' ? 'true' : 'false';
 }
-document.querySelectorAll(SELF_SELECTORS.item).forEach((el) => {
+document.querySelectorAll(SELF_SELECTORS.item).forEach((node) => {
+const el = /** @type {HTMLElement} */ (node);
 const tid = el.dataset.themeId;
 const isCurrent = tid === activeId;
 const t = getTheme(tid);
@@ -1509,8 +1514,8 @@ nameSpan.textContent = themeNameFor(t, effectiveDark);
 }
 if (t) {
 const swatch = themePreviewSwatches(t, effectiveDark);
-const baseDot = el.querySelector(SELF_SELECTORS.swatchBase);
-const accentDot = el.querySelector(SELF_SELECTORS.swatchAccent);
+const baseDot = /** @type {HTMLElement | null} */ (el.querySelector(SELF_SELECTORS.swatchBase));
+const accentDot = /** @type {HTMLElement | null} */ (el.querySelector(SELF_SELECTORS.swatchAccent));
 if (baseDot) baseDot.style.background = swatch.base;
 if (accentDot) accentDot.style.background = swatch.accent;
 }

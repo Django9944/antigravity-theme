@@ -44,8 +44,7 @@
         "core/**/*.js",
         "src/runtime/engine-template.js",
         "src/runtime/modules/*.js",
-        "scripts/*.mjs",
-        "tests/test-asar-patcher.mjs"
+        "scripts/*.mjs"
       ],
       "formatter": {
         "indentWidth": 4,

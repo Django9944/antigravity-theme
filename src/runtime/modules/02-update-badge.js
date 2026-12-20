@@ -153,6 +153,7 @@ export function checkThemeUpdateOnce() {
     } catch (_e) {}
 
     if (typeof fetch !== 'function') return;
+    /** @type {RequestInit} */
     const fetchOpts = {
         headers: { Accept: 'application/vnd.github+json' },
         cache: 'no-store'

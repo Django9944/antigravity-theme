@@ -166,37 +166,46 @@ def collect_utils(root):
 def parse_asar(path, cfg):
     if not os.path.isfile(path):
         raise RuntimeError(f"ASAR 文件不存在: {path}")
-    with open(path, "rb") as f:
-        buf = f.read()
-    file_size = len(buf)
+    file_size = os.path.getsize(path)
     if file_size < 16:
         raise RuntimeError(f"ASAR 文件长度不足 16 字节: {path}")
-    u0, H, _payload_size, json_len = struct.unpack("<IIII", buf[:16])
-    data_start = 8 + H
-    if u0 != 4 or json_len == 0 or 16 + json_len > file_size or data_start > file_size:
-        raise RuntimeError(f"ASAR 头部结构无效 (u0={u0}, H={H}, jsonLen={json_len}, len={file_size})")
-    tree = json.loads(buf[16 : 16 + json_len].decode("utf-8", errors="replace"))
-    candidates = collect_utils(tree)
-    if not candidates:
-        raise RuntimeError("ASAR 头部未找到 utils.js 条目")
-    selected = None
-    for rel, node in candidates:
-        try:
-            off = int(node["offset"])
-            sz = int(node["size"])
-        except (TypeError, ValueError):
-            continue
-        if off < 0 or sz <= 0 or data_start + off + sz > file_size:
-            continue
-        content = buf[data_start + off : data_start + off + sz].decode("utf-8", errors="replace")
-        if find_anchor(content, cfg) or cfg["hook_start"] in content or cfg["legacy_marker"] in content:
-            selected = (rel, node, off, sz, content)
-            break
-        if selected is None:
-            selected = (rel, node, off, sz, content)
+    with open(path, "rb") as f:
+        prefix = f.read(16)
+        if len(prefix) < 16:
+            raise RuntimeError(f"ASAR 文件长度不足 16 字节: {path}")
+        u0, H, _payload_size, json_len = struct.unpack("<IIII", prefix)
+        data_start = 8 + H
+        if u0 != 4 or json_len == 0 or 16 + json_len > file_size or data_start > file_size:
+            raise RuntimeError(f"ASAR 头部结构无效 (u0={u0}, H={H}, jsonLen={json_len}, len={file_size})")
+        json_bytes = f.read(json_len)
+        if len(json_bytes) != json_len:
+            raise RuntimeError(f"ASAR 头部 JSON 读取不完整 (expected={json_len}, actual={len(json_bytes)})")
+        tree = json.loads(json_bytes.decode("utf-8", errors="replace"))
+        candidates = collect_utils(tree)
+        if not candidates:
+            raise RuntimeError("ASAR 头部未找到 utils.js 条目")
+        selected = None
+        for rel, node in candidates:
+            try:
+                off = int(node["offset"])
+                sz = int(node["size"])
+            except (TypeError, ValueError):
+                continue
+            if off < 0 or sz <= 0 or data_start + off + sz > file_size:
+                continue
+            f.seek(data_start + off)
+            raw_entry = f.read(sz)
+            if len(raw_entry) != sz:
+                continue
+            content = raw_entry.decode("utf-8", errors="replace")
+            if find_anchor(content, cfg) or cfg["hook_start"] in content or cfg["legacy_marker"] in content:
+                selected = (rel, node, off, sz, content)
+                break
+            if selected is None:
+                selected = (rel, node, off, sz, content)
     if selected is None:
         raise RuntimeError("ASAR 中的 utils.js 偏移或大小越界")
-    return buf, data_start, json_len, tree, selected[0], selected[1], selected[2], selected[3], selected[4]
+    return json_bytes, file_size, data_start, json_len, tree, selected[0], selected[1], selected[2], selected[3], selected[4]
 
 
 def read_fuse_wire_from_binary(bin_path):
@@ -245,7 +254,7 @@ def read_fuse_wire_from_binary(bin_path):
     return None
 
 
-def inspect_host_fuses(target_path, buf_bytes, jlen):
+def inspect_host_fuses(target_path, json_bytes, jlen):
     abs_asar = os.path.abspath(target_path)
     res_dir = os.path.dirname(abs_asar)
     parent_dir = os.path.dirname(res_dir)
@@ -270,7 +279,7 @@ def inspect_host_fuses(target_path, buf_bytes, jlen):
             wire = read_fuse_wire_from_binary(c)
             if wire:
                 break
-    actual_hdr_sha = hashlib.sha256(buf_bytes[16 : 16 + jlen]).hexdigest()
+    actual_hdr_sha = hashlib.sha256(json_bytes[:jlen]).hexdigest()
     plist_expected = None
     plist_match = None
     if is_mac_bundle:
@@ -313,31 +322,46 @@ def strip_hooks(text, cfg):
     return out
 
 
-def verify_integrity(buf, data_start, node):
+STREAM_CHUNK_BYTES = 4 * 1024 * 1024
+
+
+def verify_integrity(asar_path, file_size, data_start, node):
     try:
         off, sz = int(node["offset"]), int(node["size"])
     except (TypeError, ValueError, KeyError):
         return False
-    if off < 0 or sz < 0 or data_start + off + sz > len(buf):
+    if off < 0 or sz < 0 or data_start + off + sz > file_size:
         return False
     integ = node.get("integrity")
     if not integ:
         return True
-    data = buf[data_start + off : data_start + off + sz]
-    if hashlib.sha256(data).hexdigest() != str(integ.get("hash", "")).lower():
-        return False
-    bs = int(integ.get("blockSize", 4194304)) or 4194304
+    bs = int(integ.get("blockSize", STREAM_CHUNK_BYTES)) or STREAM_CHUNK_BYTES
     blocks = integ.get("blocks", [])
     expected = 0 if sz == 0 else (sz + bs - 1) // bs
     if len(blocks) != expected:
         return False
-    for i, b in enumerate(blocks):
-        if hashlib.sha256(data[i * bs : (i + 1) * bs]).hexdigest() != str(b).lower():
-            return False
-    return True
+    total_hash = hashlib.sha256()
+    with open(asar_path, "rb") as f:
+        f.seek(data_start + off)
+        remaining = sz
+        for i in range(expected):
+            to_read = min(bs, remaining)
+            block_hash = hashlib.sha256()
+            block_rem = to_read
+            while block_rem > 0:
+                chunk = f.read(min(STREAM_CHUNK_BYTES, block_rem))
+                if not chunk:
+                    return False
+                total_hash.update(chunk)
+                block_hash.update(chunk)
+                block_rem -= len(chunk)
+            if block_hash.hexdigest() != str(blocks[i]).lower():
+                return False
+            remaining -= to_read
+    return total_hash.hexdigest() == str(integ.get("hash", "")).lower()
 
 
-def verify_all_bounds(buf, data_start, root):
+def verify_all_bounds(file_size, data_start, root):
     def walk(node):
         if not isinstance(node, dict):
             return True
@@ -355,18 +379,31 @@ def verify_all_bounds(buf, data_start, root):
                     v_off, v_sz = int(v["offset"]), int(v["size"])
                 except (TypeError, ValueError):
                     return False
-                if v_off < 0 or v_sz < 0 or data_start + v_off + v_sz > len(buf):
+                if v_off < 0 or v_sz < 0 or data_start + v_off + v_sz > file_size:
                     return False
         return True
 
     return walk(root)
 
 
-def rebuild_asar(buf, data_start, tree, u_node, old_off, old_sz, new_str):
+def stream_copy_bytes(src_f, dst_f, start_offset, byte_length):
+    if byte_length <= 0:
+        return
+    src_f.seek(start_offset)
+    remaining = byte_length
+    while remaining > 0:
+        chunk = src_f.read(min(STREAM_CHUNK_BYTES, remaining))
+        if not chunk:
+            raise RuntimeError(f"流式复制 ASAR 数据提前遇到 EOF (剩余 {remaining} 字节)")
+        dst_f.write(chunk)
+        remaining -= len(chunk)
+
+
+def rebuild_asar_atomic(target_asar, output_asar, file_size, data_start, tree, u_node, old_off, old_sz, new_str, verify_fn):
     new_bytes = new_str.encode("utf-8")
     delta = len(new_bytes) - old_sz
     u_node["size"] = len(new_bytes)
-    bs = int(u_node.get("integrity", {}).get("blockSize", 4194304)) or 4194304
+    bs = int(u_node.get("integrity", {}).get("blockSize", STREAM_CHUNK_BYTES)) or STREAM_CHUNK_BYTES
     blocks = [hashlib.sha256(new_bytes[i : i + bs]).hexdigest() for i in range(0, len(new_bytes), bs)]
     u_node["integrity"] = {
         "algorithm": "SHA256",
@@ -392,7 +429,33 @@ def rebuild_asar(buf, data_start, tree, u_node, old_off, old_sz, new_str):
     new_payload = 4 + len(new_json) + pad
     new_H = 8 + len(new_json) + pad
     hdr = struct.pack("<IIII", 4, new_H, new_payload, len(new_json)) + new_json + (b"\x00" * pad)
-    return hdr + buf[data_start : data_start + old_off] + new_bytes + buf[data_start + old_off + old_sz :]
+
+    abs_out = os.path.abspath(output_asar)
+    out_dir = os.path.dirname(abs_out) or "."
+    os.makedirs(out_dir, exist_ok=True)
+    tmp_out = os.path.join(out_dir, f".{os.path.basename(abs_out)}.pytmp.{os.getpid()}")
+    tail_start = data_start + old_off + old_sz
+    tail_len = file_size - tail_start
+    new_total_size = len(hdr) + old_off + len(new_bytes) + tail_len
+
+    try:
+        with open(target_asar, "rb") as src_f, open(tmp_out, "wb") as dst_f:
+            dst_f.write(hdr)
+            stream_copy_bytes(src_f, dst_f, data_start, old_off)
+            dst_f.write(new_bytes)
+            stream_copy_bytes(src_f, dst_f, tail_start, tail_len)
+            dst_f.flush()
+            os.fsync(dst_f.fileno())
+        verify_fn(tmp_out)
+        os.replace(tmp_out, abs_out)
+    except Exception:
+        try:
+            if os.path.exists(tmp_out):
+                os.unlink(tmp_out)
+        except Exception:
+            pass
+        raise
+    return new_total_size - file_size
 
 
 def format_snapshot_age(measured_at):
@@ -635,7 +698,7 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
             print(f"操作 {action} 需要提供目标 app.asar 路径", file=sys.stderr)
             return 1
 
-        buf, data_start, json_len, tree, u_path, u_node, off, sz, content = parse_asar(target_asar, cfg)
+        json_bytes, file_size, data_start, json_len, tree, u_path, u_node, off, sz, content = parse_asar(target_asar, cfg)
         detected_proto = detect_hook_protocol(content, cfg)
         protocol_mismatch = detected_proto is not None and detected_proto > SUPPORTED_PROTOCOL
         mismatch_line = (
@@ -692,9 +755,10 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
             if protocol_mismatch:
                 print(mismatch_line, file=sys.stderr)
             doc_json, doc_user_data_dir = parse_doctor_options(rest[2:])
-            integ_ok = verify_integrity(buf, data_start, u_node)
-            bounds_ok = verify_all_bounds(buf, data_start, tree)
-            fuses = inspect_host_fuses(target_asar, buf, json_len)
+            integ_ok = verify_integrity(target_asar, file_size, data_start, u_node)
+            bounds_ok = verify_all_bounds(file_size, data_start, tree)
+            fuses = inspect_host_fuses(target_asar, json_bytes, json_len)
+            asar_sha16 = sha256_file_hex(target_asar)[:16]
             user_data_info = inspect_doctor_user_data(doc_user_data_dir) if doc_user_data_dir else None
             if doc_json:
                 doc_report = {
@@ -704,8 +768,8 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
                     "platform": platform.system().lower(),
                     "arch": platform.machine(),
                     "pythonVersion": platform.python_version(),
-                    "asarSize": len(buf),
-                    "asarSha256": hashlib.sha256(buf).hexdigest()[:16],
+                    "asarSize": file_size,
+                    "asarSha256": asar_sha16,
                     "utilsPath": u_path,
                     "utilsSize": sz,
                     "status": status,
@@ -739,7 +803,7 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
                 print("--- Antigravity Theme Doctor (Python fallback) ---")
                 print(f"Theme Version  : {manifest.get('version')} ({manifest.get('repo')})")
                 print(f"Platform       : {platform.system()}/{platform.machine()} (Python {platform.python_version()})")
-                print(f"ASAR Size      : {len(buf)} bytes (sha256:{hashlib.sha256(buf).hexdigest()[:16]}...)")
+                print(f"ASAR Size      : {file_size} bytes (sha256:{asar_sha16}...)")
                 print(f"Utils Entry    : {u_path} ({sz} bytes)")
                 print(f"Patch Status   : {status}")
                 print(f"Matched Anchor : {matched_anchor or '<NONE>'}")
@@ -772,8 +836,8 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
         if action == "verify-patched":
             if protocol_mismatch:
                 print(mismatch_line, file=sys.stderr)
-            integ_ok = verify_integrity(buf, data_start, u_node)
-            bounds_ok = verify_all_bounds(buf, data_start, tree)
+            integ_ok = verify_integrity(target_asar, file_size, data_start, u_node)
+            bounds_ok = verify_all_bounds(file_size, data_start, tree)
             has_candidates = (
                 "_ctCandidates" in content
                 and ("require('node:path')" in content or "require('path')" in content)
@@ -791,8 +855,8 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
         if action == "verify-clean":
             if protocol_mismatch:
                 print(mismatch_line, file=sys.stderr)
-            integ_ok = verify_integrity(buf, data_start, u_node)
-            bounds_ok = verify_all_bounds(buf, data_start, tree)
+            integ_ok = verify_integrity(target_asar, file_size, data_start, u_node)
+            bounds_ok = verify_all_bounds(file_size, data_start, tree)
             if not has_current and not has_outdated and not has_legacy and has_anchor and integ_ok and bounds_ok:
                 print("CLEAN_OK")
                 return 0
@@ -808,21 +872,20 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
             clean_u = strip_hooks(content, cfg)
             if cfg["hook_start"] in clean_u or cfg["outdated_hook_re"].search(clean_u) or cfg["legacy_marker"] in clean_u:
                 raise RuntimeError("剥离旧版钩子失败，内容仍有残留标记")
-            out = rebuild_asar(buf, data_start, tree, u_node, off, sz, clean_u)
-            with open(output_asar, "wb") as f:
-                f.write(out)
-                f.flush()
-                os.fsync(f.fileno())
-            c_buf, c_ds, _, c_tree, _, c_node, _, _, _ = parse_asar(output_asar, cfg)
-            if not verify_integrity(c_buf, c_ds, c_node) or not verify_all_bounds(c_buf, c_ds, c_tree):
-                raise RuntimeError("剥离后的 ASAR 完整性校验未通过")
+
+            def _verify_strip(tmp_path):
+                _, c_fs, c_ds, _, c_tree, _, c_node, _, _, _ = parse_asar(tmp_path, cfg)
+                if not verify_integrity(tmp_path, c_fs, c_ds, c_node) or not verify_all_bounds(c_fs, c_ds, c_tree):
+                    raise RuntimeError("剥离后的 ASAR 完整性校验未通过")
+
+            rebuild_asar_atomic(target_asar, output_asar, file_size, data_start, tree, u_node, off, sz, clean_u, _verify_strip)
             print("STRIP_OK")
             return 0
 
         if action == "inject":
             if not output_asar:
                 raise RuntimeError("inject 需要提供输出文件路径")
-            fuses = inspect_host_fuses(target_asar, buf, json_len)
+            fuses = inspect_host_fuses(target_asar, json_bytes, json_len)
             if fuses.get("asarIntegrityValidationEnabled") is True:
                 raise RuntimeError(
                     "检测到宿主启用了 Electron EnableEmbeddedAsarIntegrityValidation Fuse，修改 app.asar 将导致应用无法启动，已安全拒绝注入。"
@@ -833,15 +896,18 @@ def run_cli(argv=None, hook_body_path=DEFAULT_HOOK_BODY_PATH):
                 raise RuntimeError("未找到注入锚点（loadHubWindowUrl / win.loadURL）")
             hook_block = build_hook_block(manifest, cfg["hook_body"], anchor_source)
             new_u = clean_u.replace(anchor_to_use, anchor_to_use + hook_block, 1)
-            out = rebuild_asar(buf, data_start, tree, u_node, off, sz, new_u)
-            with open(output_asar, "wb") as f:
-                f.write(out)
-                f.flush()
-                os.fsync(f.fileno())
-            c_buf, c_ds, _, c_tree, _, c_node, _, _, c_content = parse_asar(output_asar, cfg)
-            if cfg["hook_start"] not in c_content or not verify_integrity(c_buf, c_ds, c_node) or not verify_all_bounds(c_buf, c_ds, c_tree):
-                raise RuntimeError("注入后的临时 ASAR 完整性校验未通过")
-            print(f"INJECT_OK:{len(out) - len(buf)}")
+
+            def _verify_inject(tmp_path):
+                _, c_fs, c_ds, _, c_tree, _, c_node, _, _, c_content = parse_asar(tmp_path, cfg)
+                if (
+                    cfg["hook_start"] not in c_content
+                    or not verify_integrity(tmp_path, c_fs, c_ds, c_node)
+                    or not verify_all_bounds(c_fs, c_ds, c_tree)
+                ):
+                    raise RuntimeError("注入后的临时 ASAR 完整性校验未通过")
+
+            size_delta = rebuild_asar_atomic(target_asar, output_asar, file_size, data_start, tree, u_node, off, sz, new_u, _verify_inject)
+            print(f"INJECT_OK:{size_delta}")
             return 0
 
         raise RuntimeError(f"未知操作: {action}")
