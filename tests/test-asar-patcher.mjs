@@ -3889,8 +3889,14 @@ try {
         assert.equal(updater.isAllowedUpdateFile('i18n/zh.sh', 'macos'), true);
         assert.equal(updater.isAllowedUpdateFile('lib/paths.ps1', 'windows'), true);
         assert.equal(updater.isAllowedUpdateFile('i18n/en.ps1', 'windows'), true);
+        assert.equal(updater.isAllowedUpdateFile('core/updater-lock.js', 'macos'), true);
+        assert.equal(updater.isAllowedUpdateFile('core/asar-stream.js', 'windows'), true);
 
         for (const bad of [
+            ['core/sub/updater-lock.js', 'macos'],
+            ['core/UPPER.js', 'macos'],
+            ['core/.hidden.js', 'windows'],
+            ['core/helper.mjs', 'macos'],
             ['lib/paths.ps1', 'macos'],
             ['lib/paths.sh', 'windows'],
             ['i18n/en.ps1', 'macos'],

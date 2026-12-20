@@ -106,6 +106,7 @@ export function nodeMatchesOrContains(node, selector) {
     if (node?.nodeType !== 1) return false;
     try {
         if (node.matches?.(selector)) return true;
+        if (node.childElementCount === 0) return false;
         return Boolean(node.querySelector?.(selector));
     } catch (_e) {
         return false;

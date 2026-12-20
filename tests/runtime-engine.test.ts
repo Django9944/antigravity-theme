@@ -70,6 +70,11 @@ afterEach(async () => {
   while (activeWindows.length > 0) {
     const win = activeWindows.pop();
     if (win) {
+      try {
+        (
+          win as unknown as { __antigravityThemeEngine?: { dispose?: () => void } }
+        ).__antigravityThemeEngine?.dispose?.();
+      } catch (_e) {}
       await win.happyDOM.close();
     }
   }
@@ -312,6 +317,18 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     }
     await flushMicrotasks();
 
+    expect(rafScheduleCount).toBe(0);
+    expect(rafQueue.length).toBe(0);
+    expect(rectCalls).toBe(0);
+
+    // Coalesces multiple toolbar-relevant mutations into a single rAF
+    for (let i = 0; i < 5; i++) {
+      const tbProbe = win.document.createElement('div');
+      tbProbe.setAttribute('data-testid', 'pane-titlebar-toolbar');
+      tb1El.appendChild(tbProbe);
+      tbProbe.remove();
+    }
+    await flushMicrotasks();
     expect(rafScheduleCount).toBe(1);
     expect(rafQueue.length).toBe(1);
     const pending = rafQueue.splice(0);
@@ -1567,5 +1584,141 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     expect(dropdown.getAttribute('data-theme-stock')).toBe('false');
     expect((firstItem as unknown as { onmouseenter: unknown }).onmouseenter).toBeNull();
     expect((firstItem as unknown as { onmouseleave: unknown }).onmouseleave).toBeNull();
+    expect(btn.getAttribute('title')).toBe('Theme: Orbital Light · Update v9.9.9');
+    expect(btn.getAttribute('aria-label')).toBe('Switch theme (Orbital Light)');
+    const itemLabels = Array.from(win.document.querySelectorAll('.antigravity-theme-item')).map(
+      (el) => el.textContent?.trim() ?? '',
+    );
+    expect(itemLabels).toContain('Orbital Light');
+    expect(itemLabels).toContain('Official Stock');
+    expect(itemLabels.some((txt) => /[\u4e00-\u9fff]/.test(txt))).toBe(false);
+
+    const winPerm = createWindow((w) => {
+      Object.defineProperty(w.navigator, 'language', { configurable: true, value: 'en-US' });
+      Object.defineProperty(w.navigator, 'platform', { configurable: true, value: 'Win32' });
+      Object.defineProperty(w.navigator, 'userAgent', { configurable: true, value: 'Windows NT 10.0; Win64; x64' });
+      w.document.body.innerHTML = '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>';
+      Object.defineProperty(w, '__antigravityThemeAutoHealAlert', {
+        configurable: true,
+        writable: true,
+        value: { code: 'PERMISSION_DENIED', host: '2.42.0' },
+      });
+    });
+    winPerm.eval(RUNTIME_JS);
+    const winPermBanner = assertDefined(
+      winPerm.document.getElementById('antigravity-theme-autoheal-banner'),
+      'win-perm-banner',
+    );
+    expect(winPermBanner.textContent).not.toContain('App Management');
+    expect(winPermBanner.textContent).toContain('write permission');
+  });
+
+  it('skips requestAnimationFrame wakeups during non-toolbar streaming DOM mutations once mounted (OPT-27)', async () => {
+    const rafQueue: Array<() => void> = [];
+    const win = createWindow((w) => {
+      Object.defineProperty(w, 'requestAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: (cb: () => void) => {
+          rafQueue.push(cb);
+          return rafQueue.length;
+        },
+      });
+      w.document.body.innerHTML =
+        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div><main id="chat-stream"></main>';
+    });
+
+    win.eval(RUNTIME_JS);
+    drainRafQueue(rafQueue);
+    await flushMicrotasks();
+    drainRafQueue(rafQueue);
+    expect(win.document.getElementById('antigravity-theme-selector')).not.toBeNull();
+
+    const rafBeforeStream = rafQueue.length;
+    const chatStream = assertDefined(win.document.getElementById('chat-stream'), 'chat-stream');
+    for (let i = 0; i < 20; i++) {
+      const p = win.document.createElement('p');
+      p.textContent = `streaming markdown token ${i}`;
+      chatStream.appendChild(p);
+      p.appendChild(win.document.createTextNode(' extra delta'));
+    }
+    await flushMicrotasks();
+    expect(rafQueue.length).toBe(rafBeforeStream);
+
+    // Removing the mounted capsule triggers an immediate rAF self-remount
+    win.document.getElementById('antigravity-theme-selector')?.remove();
+    await flushMicrotasks();
+    expect(rafQueue.length).toBeGreaterThan(rafBeforeStream);
+    drainRafQueue(rafQueue);
+    expect(win.document.getElementById('antigravity-theme-selector')).not.toBeNull();
+  });
+
+  it('restores prototypes, removes probe and html theme attributes, and resets update flag on dispose() hot-reload (OPT-27)', () => {
+    const win = createWindow((w) => {
+      Object.defineProperty(w.navigator, 'language', { configurable: true, value: 'en-US' });
+      w.document.documentElement.style.setProperty('--sidebar', 'rebeccapurple');
+      w.document.body.innerHTML =
+        '<div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div><button aria-label="Restore pane size">Max</button>';
+      w.localStorage.setItem(
+        'ag_custom_theme_update_cache_v1',
+        JSON.stringify({
+          checkedAt: Date.now(),
+          localVersion: ROOT_MANIFEST.version,
+          tag: 'v9.9.9',
+          url: 'https://github.com/Django9944/antigravity-theme/releases/latest',
+          hasUpdate: true,
+        }),
+      );
+    });
+
+    const protoBefore = (win as unknown as { CSSStyleDeclaration: { prototype: CSSStyleDeclaration } })
+      .CSSStyleDeclaration.prototype.getPropertyValue;
+    const gcsBefore = win.getComputedStyle;
+
+    win.eval(RUNTIME_JS);
+    const root = win.document.documentElement;
+    expect(root.getAttribute('data-ag-custom-theme')).toBe('true');
+    expect(root.hasAttribute('data-ag-theme-id')).toBe(true);
+    expect(
+      (win as unknown as { CSSStyleDeclaration: { prototype: CSSStyleDeclaration } }).CSSStyleDeclaration.prototype
+        .getPropertyValue,
+    ).not.toBe(protoBefore);
+
+    // Trigger Stock titlebar read so cssVarProbeEl is exercised if fallback color parsing runs, then switch back
+    const engine = (
+      win as unknown as {
+        __antigravityThemeEngine: { setTheme(id: string): boolean; dispose(): void };
+        __antigravityThemeUpdateChecked?: boolean;
+      }
+    ).__antigravityThemeEngine;
+    engine.setTheme('stock');
+    engine.setTheme('orbital');
+    expect((win as unknown as { __antigravityThemeUpdateChecked?: boolean }).__antigravityThemeUpdateChecked).toBe(
+      true,
+    );
+
+    engine.dispose();
+    expect(
+      (win as unknown as { CSSStyleDeclaration: { prototype: CSSStyleDeclaration } }).CSSStyleDeclaration.prototype
+        .getPropertyValue,
+    ).toBe(protoBefore);
+    expect(win.getComputedStyle).toBe(gcsBefore);
+    expect(root.hasAttribute('data-ag-custom-theme')).toBe(false);
+    expect(root.hasAttribute('data-ag-theme-id')).toBe(false);
+    expect(root.hasAttribute('data-ag-color-scheme')).toBe(false);
+    expect(root.hasAttribute('data-antigravity-theme')).toBe(false);
+    expect(root.hasAttribute('data-aux-pane-maximized')).toBe(false);
+    expect(root.style.getPropertyValue('--antigravity-active-theme-id')).toBe('');
+    expect(
+      (win as unknown as { __antigravityThemeUpdateChecked?: boolean }).__antigravityThemeUpdateChecked,
+    ).toBeUndefined();
+
+    // Hot-reloading the runtime bundle must re-read cached update info and show the update badge again
+    win.eval(RUNTIME_JS);
+    const hotUpdateBanner = assertDefined(
+      win.document.getElementById('antigravity-theme-update-banner') as unknown as { style: CSSStyleDeclaration },
+      'hot-update-banner',
+    );
+    expect(hotUpdateBanner.style.display).toBe('flex');
   });
 });

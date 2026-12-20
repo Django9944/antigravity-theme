@@ -6,7 +6,7 @@ chcp 65001 >nul
 echo ============================================
 echo   Antigravity Theme - Uninstaller
 echo ============================================
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" -Uninstall
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" -Uninstall %*
 set "EXIT_CODE=%ERRORLEVEL%"
 echo.
 pause

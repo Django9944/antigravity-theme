@@ -152,6 +152,8 @@ export function emitDesktopRuntimeBundle(
     variantIdDark: dark.meta.id,
     name: light.meta.nameZh,
     nameDark: dark.meta.nameZh,
+    nameEn: `${light.meta.familyName} Light`,
+    nameEnDark: `${dark.meta.familyName} Dark`,
     titlebarColor: light.runtime.titlebarColor,
     titlebarColorDark: dark.runtime.titlebarColor,
     symbolColor: light.runtime.titlebarSymbolColor,
@@ -165,6 +167,8 @@ export function emitDesktopRuntimeBundle(
     id: 'stock',
     name: '官方原版',
     nameDark: '官方原版',
+    nameEn: 'Official Stock',
+    nameEnDark: 'Official Stock',
     icon: STOCK_ICON_SVG,
   });
 

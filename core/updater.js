@@ -80,6 +80,7 @@ const ALLOWED_PAYLOAD_FILES = Object.freeze(['current.css', 'current.js']);
 const MACOS_DESKTOP_FILE_SET = new Set(MACOS_DESKTOP_FILES);
 const WINDOWS_DESKTOP_FILE_SET = new Set(WINDOWS_DESKTOP_FILES);
 const TRANSITIONAL_SHARED_FILES = new Set(['engine-files.json']);
+const CORE_MODULE_PREFIX_RE = /^core\/[a-z0-9-]+\.js$/;
 const MACOS_MODULE_PREFIX_RE = /^(?:lib|i18n)\/[a-z0-9-]+\.sh$/;
 const WINDOWS_MODULE_PREFIX_RE = /^(?:lib|i18n)\/[a-z0-9-]+\.ps1$/;
 
@@ -180,7 +181,7 @@ function isAllowedUpdateFile(relPosix, platformHint, { allowDefaultOnLinux = fal
     }
     const plat = normalizePlatform(platformHint, { allowDefaultOnLinux });
     if (!plat) return false;
-    if (TRANSITIONAL_SHARED_FILES.has(relPosix)) return true;
+    if (TRANSITIONAL_SHARED_FILES.has(relPosix) || CORE_MODULE_PREFIX_RE.test(relPosix)) return true;
     if (plat === 'macos') {
         return MACOS_DESKTOP_FILE_SET.has(relPosix) || MACOS_MODULE_PREFIX_RE.test(relPosix);
     }

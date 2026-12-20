@@ -15,7 +15,7 @@ import {
     themeVarsCssFor
 } from './03a-theme-prefs.js';
 import { parseCssColor, readCssVarHex, toHex } from './03b-color-and-xterm.js';
-import { resetModalChromeState } from './05a-modal-chrome-core.js';
+import { resetModalChromeState, restoreModalChrome } from './05a-modal-chrome-core.js';
 import { syncAuxPaneState, syncModalChrome } from './05b-modal-chrome-sync.js';
 import { updateSelectorUI } from './06-switcher-ui.js';
 
@@ -302,7 +302,12 @@ export function installTitleBarOverlayGuard() {
 }
 
 onDispose(() => {
-    removeAttrIfPresent(document.documentElement, 'data-ag-glass');
+    try {
+        if (rt.modalChromeActive) restoreModalChrome();
+        else resetModalChromeState();
+    } catch (_e) {}
+    ensureThemeAttributes('stock');
+    removeAttrIfPresent(document.documentElement, 'data-aux-pane-maximized');
     removeDomByIds([STYLE_VARS_ID, STYLE_BASE_ID, STYLE_DARK_ID, LEGACY_STYLE_ID]);
     try {
         const native = window.electronNative;

@@ -7,6 +7,7 @@ import {
     listenerSignal,
     MODAL_SELECTOR,
     matchedIds,
+    PANE_TOOLBAR_SELECTOR,
     rt,
     runDisposeHooks,
     TOGGLE_MAXIMIZE_SELECTOR
@@ -184,15 +185,39 @@ export function startEngineLifecycle() {
     syncMaximizeControls(activeThemeId() !== 'stock');
 
     let structRafQueued = false;
+    let pendingToolbarMutation = false;
     let pendingModalMutation = false;
     let pendingMaximizeMutation = false;
+    let cachedSelectorEl = document.getElementById('antigravity-theme-selector');
+
+    function isSelectorHealthy() {
+        if (!cachedSelectorEl?.isConnected) {
+            cachedSelectorEl = document.getElementById('antigravity-theme-selector');
+        }
+        return Boolean(cachedSelectorEl?.isConnected && cachedSelectorEl.getAttribute('data-ag-fallback-capsule') !== 'true');
+    }
+
+    function recordHasElementNode(record) {
+        for (const n of record.addedNodes) {
+            if (n?.nodeType === 1) return true;
+        }
+        for (const n of record.removedNodes) {
+            if (n?.nodeType === 1) return true;
+        }
+        return false;
+    }
+
     const structObs = new MutationObserver((records) => {
-        let hasRelevantMutation = false;
         const canL2 = rt.engineMode !== 'fallback';
+        if (!pendingToolbarMutation && !isSelectorHealthy()) {
+            pendingToolbarMutation = true;
+        }
         for (const r of records) {
-            if (!r.addedNodes.length && !r.removedNodes.length) continue;
+            if (!recordHasElementNode(r)) continue;
             if (isInsideXterm(r.target)) continue;
-            hasRelevantMutation = true;
+            if (!pendingToolbarMutation && mutationTouchesSelector(r, PANE_TOOLBAR_SELECTOR)) {
+                pendingToolbarMutation = true;
+            }
             if (canL2 && !pendingModalMutation && mutationTouchesSelector(r, MODAL_SELECTOR)) {
                 pendingModalMutation = true;
             }
@@ -200,14 +225,23 @@ export function startEngineLifecycle() {
                 matchedIds.add('pane.maximize');
                 pendingMaximizeMutation = true;
             }
+            if (pendingToolbarMutation && (!canL2 || (pendingModalMutation && pendingMaximizeMutation))) {
+                break;
+            }
         }
-        if (!hasRelevantMutation || structRafQueued) return;
+        const needBodyObs = !bodySchemeObserved && Boolean(document.body);
+        if ((!needBodyObs && !pendingToolbarMutation && !pendingModalMutation && !pendingMaximizeMutation) || structRafQueued) {
+            return;
+        }
         structRafQueued = true;
         scheduleFrame(() => {
             structRafQueued = false;
             if (rt.disposed) return;
             ensureBodySchemeObserved();
-            ensureSelectorMounted(false);
+            if (pendingToolbarMutation || !isSelectorHealthy()) {
+                pendingToolbarMutation = false;
+                ensureSelectorMounted(false);
+            }
             if (rt.engineMode === 'fallback') {
                 pendingModalMutation = pendingMaximizeMutation = false;
                 return;
