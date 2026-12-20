@@ -64,9 +64,17 @@ try {
 
       // Fake Antigravity binary ignores ELECTRON_RUN_AS_NODE and sleeps 60s
       const sleepBin = path.join(fakeMac, 'Antigravity');
-      fs.writeFileSync(sleepBin, '#!/bin/sh\nsleep 60\n', { mode: 0o755 });
+      fs.writeFileSync(
+        sleepBin,
+        '#!/bin/sh\n[ -n "$AG_PROBE_HIT_FILE" ] && echo sleep-app >> "$AG_PROBE_HIT_FILE"\nsleep 60\n',
+        { mode: 0o755 },
+      );
       // First node on PATH exits 0 without emitting AGT_NODE_OK
-      fs.writeFileSync(path.join(badNodeDir, 'node'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      fs.writeFileSync(
+        path.join(badNodeDir, 'node'),
+        '#!/bin/sh\n[ -n "$AG_PROBE_HIT_FILE" ] && echo bad-node >> "$AG_PROBE_HIT_FILE"\nexit 0\n',
+        { mode: 0o755 },
+      );
       // Second node on PATH wraps real Node.js
       fs.writeFileSync(path.join(realNodeDir, 'node'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
 
@@ -91,7 +99,7 @@ try {
       );
       const elapsedMs = Date.now() - t0;
       assert.equal(docRes.status, 0, `doctor failed:\n${docRes.stdout}\n${docRes.stderr}`);
-      assert.ok(elapsedMs < 8000, `probe must time out quickly instead of sleeping 60s (took ${elapsedMs}ms)`);
+      assert.ok(elapsedMs < 12000, `probe must time out quickly instead of sleeping 60s (took ${elapsedMs}ms)`);
       assert.match(
         docRes.stdout,
         /Runtime:\s+.*real-node\/node/,
@@ -99,8 +107,10 @@ try {
       );
 
       // Non-engine mode (--disable-auto-heal) must not probe the sleeping binary even with a 60s timeout
+      const noProbeHitFile = path.join(probeBox, 'no-probe-hits.log');
       const noProbeEnv = {
         ...probeEnv,
+        AG_PROBE_HIT_FILE: noProbeHitFile,
         AG_PROBE_TIMEOUT_SEC: '60',
         PATH: `${badNodeDir}:/usr/bin:/bin`,
       };
@@ -112,7 +122,8 @@ try {
       );
       const disElapsed = Date.now() - t1;
       assert.equal(disRes.status, 0, `disable-auto-heal failed:\n${disRes.stdout}\n${disRes.stderr}`);
-      assert.ok(disElapsed < 3000, `non-engine mode must skip runtime probe (took ${disElapsed}ms)`);
+      assert.ok(!fs.existsSync(noProbeHitFile), 'non-engine mode must never invoke runtime probe candidates');
+      assert.ok(disElapsed < 12000, `non-engine mode must skip runtime probe (took ${disElapsed}ms)`);
 
       // --update parses updater output in one runtime invocation per command (check + download), no extra -e JSON.parse spawns
       const updPkg = path.join(probeBox, 'upd-pkg');

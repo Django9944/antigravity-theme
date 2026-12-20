@@ -1,21 +1,22 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const CORE_ASAR_SHARDS = [
-    'tests/asar/patcher-core.test.mjs',
-    'tests/asar/installer-windows.test.mjs',
-    'tests/asar/installer-macos.test.mjs',
+    'tests/asar/installer-contracts.test.mjs',
     'tests/asar/installer-macos-autoheal.test.mjs',
-    'tests/asar/updater-upstream.test.mjs',
+    'tests/asar/installer-macos.test.mjs',
+    'tests/asar/patcher-core.test.mjs',
     'tests/asar/hook-v4.test.mjs',
-    'tests/asar/installer-contracts.test.mjs'
+    'tests/asar/updater-upstream.test.mjs',
+    'tests/asar/installer-windows.test.mjs'
 ];
 
-export const EXTRA_ASAR_SHARDS = ['tests/asar/negative.test.mjs', 'tests/asar/parity.test.mjs'];
+export const EXTRA_ASAR_SHARDS = ['tests/asar/parity.test.mjs', 'tests/asar/negative.test.mjs'];
 
 function runShard(scriptRel, env = process.env) {
     return new Promise((resolveShard) => {
@@ -55,7 +56,16 @@ function runShard(scriptRel, env = process.env) {
 export async function runParallelAsarSuite({ includeExtras = true, env = process.env } = {}) {
     const shards = includeExtras ? [...CORE_ASAR_SHARDS, ...EXTRA_ASAR_SHARDS] : CORE_ASAR_SHARDS;
     const totalStart = Date.now();
-    const results = await Promise.all(shards.map((s) => runShard(s, env)));
+    const concurrency = Math.max(2, Math.min(shards.length, os.availableParallelism()));
+    const results = new Array(shards.length);
+    let nextIdx = 0;
+    const workers = Array.from({ length: concurrency }, async () => {
+        while (nextIdx < shards.length) {
+            const idx = nextIdx++;
+            results[idx] = await runShard(shards[idx], env);
+        }
+    });
+    await Promise.all(workers);
     let failed = false;
     let totalPassed = 0;
 
