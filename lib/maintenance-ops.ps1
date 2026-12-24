@@ -148,8 +148,7 @@ function Invoke-AutoHealAction {
         }
         Info (Get-Msg 'info_ah_restoring' $ahCheck.Stdout)
         Invoke-InstallAction
-    } catch {
+    } finally {
         Exit-WriteLock
-        throw
     }
 }
