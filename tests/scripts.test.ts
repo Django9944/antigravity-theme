@@ -2530,3 +2530,106 @@ describe('Host CSS Selector Bidirectional Audit (OPT-12)', () => {
     expect(parsed.summary.negativeViolationCount).toBe(0);
   });
 });
+
+describe('scripts/classify-ci-changes.mjs platform CI scope classifier', () => {
+  it('skips macOS and Windows jobs for release, host-watch, docs, and theme-only changes', async () => {
+    const mod = (await import(pathToFileURL(resolve(ROOT_DIR, 'scripts/classify-ci-changes.mjs')).href)) as {
+      hasManifestContractChange: (baseRaw: string, headRaw: string) => boolean;
+      classifyChangedFiles: (
+        files: string[],
+        opts?: { manifestContractChanged?: boolean },
+      ) => { macos: boolean; windows: boolean; reason: string };
+    };
+
+    const baseManifest = JSON.stringify({
+      name: 'antigravity-theme',
+      hookVersion: 'v4',
+      anchors: ['void loadHubWindowUrl(win, url, { skipBootstrapMint });'],
+      verifiedHostVersion: '2.43.0',
+      version: 'v0.5.12',
+    });
+    const metadataOnlyManifest = JSON.stringify({
+      name: 'antigravity-theme',
+      hookVersion: 'v4',
+      anchors: ['void loadHubWindowUrl(win, url, { skipBootstrapMint });'],
+      verifiedHostVersion: '2.43.1',
+      version: 'v0.5.13',
+    });
+    const hookChangedManifest = JSON.stringify({
+      name: 'antigravity-theme',
+      hookVersion: 'v5',
+      anchors: ['void loadHubWindowUrl(win, url, { skipBootstrapMint });'],
+      verifiedHostVersion: '2.43.1',
+      version: 'v0.5.13',
+    });
+
+    expect(mod.hasManifestContractChange(baseManifest, metadataOnlyManifest)).toBe(false);
+    expect(mod.hasManifestContractChange(baseManifest, hookChangedManifest)).toBe(true);
+    expect(mod.hasManifestContractChange(baseManifest, '{broken')).toBe(true);
+
+    expect(
+      mod.classifyChangedFiles(['.github/verified-host/2.43.1.json', 'manifest.json'], {
+        manifestContractChanged: false,
+      }),
+    ).toEqual({ macos: false, windows: false, reason: 'no_platform_asar_changes' });
+
+    expect(
+      mod.classifyChangedFiles(
+        ['CHANGELOG.md', 'README.md', 'README.zh-CN.md', 'package.json', 'dist/runtime/current.js', 'manifest.json'],
+        { manifestContractChanged: false },
+      ),
+    ).toEqual({ macos: false, windows: false, reason: 'no_platform_asar_changes' });
+
+    expect(mod.classifyChangedFiles(['manifest.json'], { manifestContractChanged: true })).toEqual({
+      macos: true,
+      windows: true,
+      reason: 'matched_paths',
+    });
+  });
+
+  it('isolates macOS-only vs Windows-only vs shared ASAR/CI changes and fails open on empty diffs', async () => {
+    const mod = (await import(pathToFileURL(resolve(ROOT_DIR, 'scripts/classify-ci-changes.mjs')).href)) as {
+      classifyChangedFiles: (
+        files: string[],
+        opts?: { manifestContractChanged?: boolean },
+      ) => { macos: boolean; windows: boolean; reason: string };
+      detectCiChangesFromGit: (opts?: Record<string, unknown>) => {
+        macos: boolean;
+        windows: boolean;
+        reason: string;
+      };
+    };
+
+    expect(mod.classifyChangedFiles(['lib/maintenance-ops.ps1', 'tests/asar/installer-windows.test.mjs'])).toEqual({
+      macos: false,
+      windows: true,
+      reason: 'matched_paths',
+    });
+    expect(mod.classifyChangedFiles(['lib/lock.sh', 'tests/asar/installer-macos.test.mjs'])).toEqual({
+      macos: true,
+      windows: false,
+      reason: 'matched_paths',
+    });
+    expect(mod.classifyChangedFiles(['core/asar-patcher.js'])).toEqual({
+      macos: true,
+      windows: true,
+      reason: 'matched_paths',
+    });
+    expect(mod.classifyChangedFiles(['.github/workflows/ci.yml'])).toEqual({
+      macos: true,
+      windows: true,
+      reason: 'matched_paths',
+    });
+    expect(mod.classifyChangedFiles([])).toEqual({
+      macos: true,
+      windows: true,
+      reason: 'empty_diff_fallback',
+    });
+    expect(mod.detectCiChangesFromGit({ eventName: 'workflow_dispatch', ref: 'refs/heads/main' })).toEqual({
+      macos: true,
+      windows: true,
+      reason: 'manual_main_dispatch',
+      files: [],
+    });
+  });
+});
