@@ -374,11 +374,14 @@ try {
       r = runPs([...psBase, '-EnableAutoHeal']);
       assert.equal(r.status, 0, `install.ps1 -EnableAutoHeal failed:\n${winOutput(r)}`);
 
+      const winLockDir = path.join(fakeUserData, 'custom-theme.lock');
       r = runPs([...psBase, '-AutoHeal']);
       assert.equal(r.status, 0, `install.ps1 -AutoHeal (patched) failed:\n${winOutput(r)}`);
+      assert.ok(!fs.existsSync(winLockDir), 'install.ps1 -AutoHeal (patched) must release custom-theme.lock');
       fs.writeFileSync(fakeAsar, stockBuf);
       r = runPs([...psBase, '-AutoHeal']);
       assert.equal(r.status, 0, `install.ps1 -AutoHeal (CLEAN) failed:\n${winOutput(r)}`);
+      assert.ok(!fs.existsSync(winLockDir), 'install.ps1 -AutoHeal (CLEAN) must release custom-theme.lock');
       assert.equal(
         runPatcher(['inspect', fakeAsar]).stdout.trim(),
         `PATCHED_${INS01_MANIFEST.hookVersion.toUpperCase()}`,
@@ -388,6 +391,7 @@ try {
       fs.writeFileSync(fakeAsar, anchorlessBuf);
       r = runPs([...psBase, '-AutoHeal']);
       assert.equal(r.status, 2, `install.ps1 -AutoHeal (anchor-less) must exit 2:\n${winOutput(r)}`);
+      assert.ok(!fs.existsSync(winLockDir), 'install.ps1 -AutoHeal (anchor-less) must release custom-theme.lock');
       assert.equal(
         (winOutput(r).match(INSPECT_ATTEMPT_RE) || []).length,
         3,
@@ -410,7 +414,6 @@ try {
 
       // Re-installing after an auto-heal failure clears autoheal-notify.state, and >600s live-PID lock is reclaimed.
       fs.writeFileSync(fakeAsar, stockBuf);
-      const winLockDir = path.join(fakeUserData, 'custom-theme.lock');
       fs.mkdirSync(winLockDir, { recursive: true });
       const winStaleIso = new Date(Date.now() - 15 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
       fs.writeFileSync(
