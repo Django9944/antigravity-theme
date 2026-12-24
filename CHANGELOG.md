@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.13
+
+### Patch Changes
+
+- Automated patch release: fix(autoheal): release write lock in finally block on Windows (#170) (`f7dd77c`)
+
 ## 0.5.12
 
 ### Patch Changes
