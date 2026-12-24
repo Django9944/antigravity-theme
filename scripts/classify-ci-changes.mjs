@@ -7,7 +7,12 @@ import { fileURLToPath } from 'node:url';
 const SHA_RE = /^[0-9a-f]{7,40}$/i;
 const ZERO_SHA_RE = /^0+$/;
 
-const MACOS_ONLY_TESTS = new Set(['tests/asar/installer-macos.test.mjs', 'tests/asar/installer-macos-autoheal.test.mjs']);
+const MACOS_ONLY_FILES = new Set([
+    'core/asar_patcher.py',
+    'tests/asar/installer-macos.test.mjs',
+    'tests/asar/installer-macos-autoheal.test.mjs',
+    'tests/asar/parity.test.mjs'
+]);
 const WINDOWS_ONLY_TESTS = new Set(['tests/asar/installer-windows.test.mjs']);
 const SHARED_EXACT_FILES = new Set([
     '.github/workflows/ci.yml',
@@ -84,20 +89,20 @@ export function classifyChangedFiles(rawFiles, options = {}) {
     let windows = false;
 
     for (const f of files) {
+        if (f === 'install.sh' || f.endsWith('.command') || (f.startsWith('lib/') && f.endsWith('.sh')) || MACOS_ONLY_FILES.has(f)) {
+            macos = true;
+            continue;
+        }
+
         if (
             SHARED_EXACT_FILES.has(f) ||
             f.startsWith('core/') ||
             f.startsWith('i18n/') ||
             (f === 'manifest.json' && manifestContractChanged) ||
-            (f.startsWith('tests/asar/') && !MACOS_ONLY_TESTS.has(f) && !WINDOWS_ONLY_TESTS.has(f))
+            (f.startsWith('tests/asar/') && !WINDOWS_ONLY_TESTS.has(f))
         ) {
             macos = true;
             windows = true;
-            continue;
-        }
-
-        if (f === 'install.sh' || f.endsWith('.command') || (f.startsWith('lib/') && f.endsWith('.sh')) || MACOS_ONLY_TESTS.has(f)) {
-            macos = true;
             continue;
         }
 

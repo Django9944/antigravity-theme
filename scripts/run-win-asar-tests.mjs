@@ -1,27 +1,26 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CORE_ASAR_SHARDS, EXTRA_ASAR_SHARDS } from './run-asar-tests.mjs';
+import { CORE_ASAR_SHARDS } from './run-asar-tests.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const WIN_INSTALLER_SHARD = 'tests/asar/installer-windows.test.mjs';
-const WIN_PART1_SRC =
-    '^(?:install\\.|installers |Windows (?:Get-ClientResources|install\\.ps1 (?:-AutoHeal rotates|builds Register|checks target)))';
-const WIN_PART2_SRC = '^Windows install\\.ps1 syncs the engine dir';
-const WIN_PART3_SRC = '^Windows install\\.ps1 (?:end-to-end|uninstall never|verifies AGT_NODE_OK)';
+// Split the 13-test Windows installer suite into two balanced halves (exhaustive via negative-lookahead complement).
+const WIN_HALF1_SRC =
+    '^(?:install\\.|installers |Windows (?:Get-ClientResources|install\\.ps1 (?:end-to-end|uninstall never|syncs the engine dir)))';
 const WIN_SUBSHARDS = [
-    { suffix: 'part 1/4', filter: WIN_PART1_SRC },
-    { suffix: 'part 2/4', filter: WIN_PART2_SRC },
-    { suffix: 'part 3/4', filter: WIN_PART3_SRC },
-    { suffix: 'part 4/4', filter: `^(?!(?:${WIN_PART1_SRC}|${WIN_PART2_SRC}|${WIN_PART3_SRC}))` }
+    { suffix: 'part 1/2', filter: WIN_HALF1_SRC },
+    { suffix: 'part 2/2', filter: `^(?!${WIN_HALF1_SRC})` }
 ];
 
-const OTHER_CORE_SHARDS = CORE_ASAR_SHARDS.filter((shard) => shard !== WIN_INSTALLER_SHARD);
+// Exclude macOS-only shards (0 tests on win32) and Python fallback parity (asar_patcher.py is macOS-only and runs on Linux + macOS).
+const MACOS_ONLY_SHARDS = new Set(['tests/asar/installer-macos.test.mjs', 'tests/asar/installer-macos-autoheal.test.mjs']);
+const OTHER_CORE_SHARDS = CORE_ASAR_SHARDS.filter((shard) => shard !== WIN_INSTALLER_SHARD && !MACOS_ONLY_SHARDS.has(shard));
 const OTHER_PWSH_SHARDS = ['tests/asar/installer-contracts.test.mjs', 'tests/asar/hook-v4.test.mjs'];
 
-// Launch all shards concurrently so I/O-bound PowerShell process startups and lock sleeps overlap across the suite.
 const TASKS = [
     ...WIN_SUBSHARDS.map((sub) => ({
         label: `${WIN_INSTALLER_SHARD} [${sub.suffix}] (PS 5.1)`,
@@ -55,11 +54,11 @@ const TASKS = [
         args: [shard],
         env: process.env
     })),
-    ...EXTRA_ASAR_SHARDS.map((shard) => ({
-        label: shard,
-        args: [shard],
+    {
+        label: 'tests/asar/negative.test.mjs',
+        args: ['tests/asar/negative.test.mjs'],
         env: process.env
-    }))
+    }
 ];
 
 /**
@@ -103,7 +102,17 @@ function runTask(task) {
 
 async function main() {
     const totalStart = Date.now();
-    const results = await Promise.all(TASKS.map(runTask));
+    // 2x logical CPUs (8 workers on 4-vCPU runners) overlaps PowerShell I/O sleeps without 18-process CLR thrashing.
+    const concurrency = Math.max(4, Math.min(TASKS.length, os.availableParallelism() * 2));
+    const results = new Array(TASKS.length);
+    let nextIdx = 0;
+    const workers = Array.from({ length: concurrency }, async () => {
+        while (nextIdx < TASKS.length) {
+            const idx = nextIdx++;
+            results[idx] = await runTask(TASKS[idx]);
+        }
+    });
+    await Promise.all(workers);
 
     let failed = false;
     let pwshPassed = 0;
@@ -133,7 +142,7 @@ async function main() {
     }
 
     const wallSec = ((Date.now() - totalStart) / 1000).toFixed(1);
-    console.log(`\nParallel Windows ASAR suite (${TASKS.length} shards) finished in ${wallSec}s.`);
+    console.log(`\nParallel Windows ASAR suite (${TASKS.length} shards, concurrency=${concurrency}) finished in ${wallSec}s.`);
     if (failed) {
         process.exitCode = 1;
     }
