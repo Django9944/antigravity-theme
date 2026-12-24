@@ -834,20 +834,29 @@ try {
         return await fn();
       } finally {
         await new Promise((resolve) => {
-          locker.once('close', resolve);
+          let killTimer = null;
+          const done = () => {
+            if (killTimer !== null) {
+              clearTimeout(killTimer);
+              killTimer = null;
+            }
+            resolve();
+          };
+          locker.once('close', done);
+          killTimer = setTimeout(() => {
+            try {
+              locker.kill();
+            } catch {}
+            done();
+          }, 3000);
+          killTimer.unref();
           try {
             locker.stdin.write('unlock\n');
             locker.stdin.end();
           } catch {
             locker.kill();
-            resolve();
+            done();
           }
-          setTimeout(() => {
-            try {
-              locker.kill();
-            } catch {}
-            resolve();
-          }, 3000);
         });
       }
     };
@@ -984,10 +993,12 @@ try {
         assert.ok(uninstRegion, 'lib/install-ops.ps1 must keep UninstallCleanup region');
 
         const engines = [psExe];
-        const pwshCheck = spawnSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], {
-          encoding: 'utf8',
-        });
-        if (pwshCheck.status === 0) engines.push('pwsh');
+        if (!/(?:^|[\\/])pwsh(?:\.exe)?$/i.test(psExe)) {
+          const pwshCheck = spawnSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], {
+            encoding: 'utf8',
+          });
+          if (pwshCheck.status === 0) engines.push('pwsh');
+        }
 
         for (const exe of engines) {
           const unitPs1 = path.join(tmpDir, `t40-unit-${engines.indexOf(exe)}.ps1`);
@@ -1191,20 +1202,29 @@ try {
             );
           } finally {
             await new Promise((resolve) => {
-              locker.once('close', resolve);
+              let killTimer = null;
+              const done = () => {
+                if (killTimer !== null) {
+                  clearTimeout(killTimer);
+                  killTimer = null;
+                }
+                resolve();
+              };
+              locker.once('close', done);
+              killTimer = setTimeout(() => {
+                try {
+                  locker.kill();
+                } catch {}
+                done();
+              }, 3000);
+              killTimer.unref();
               try {
                 locker.stdin.write('unlock\n');
                 locker.stdin.end();
               } catch {
                 locker.kill();
-                resolve();
+                done();
               }
-              setTimeout(() => {
-                try {
-                  locker.kill();
-                } catch {}
-                resolve();
-              }, 3000);
             });
             try {
               fs.rmSync(reqFile, { force: true });
