@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.14
+
+### Patch Changes
+
+- Automated patch release: fix(runtime): support localized and tiling maximized side-pane occlusion (#173) (`2e214eb`)
+
 ## 0.5.13
 
 ### Patch Changes
