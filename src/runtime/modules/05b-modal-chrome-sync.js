@@ -84,11 +84,7 @@ function countDescendants(root, predicate) {
 function isLegacySheetWrapper(el) {
     const cl = el?.classList;
     return Boolean(
-        cl?.contains('relative') &&
-            cl.contains('flex') &&
-            cl.contains('w-full') &&
-            cl.contains('h-full') &&
-            cl.contains('outline-none')
+        cl?.contains('relative') && cl.contains('flex') && cl.contains('w-full') && cl.contains('h-full') && cl.contains('outline-none')
     );
 }
 
