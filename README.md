@@ -30,7 +30,7 @@
 
 ### 3-Step Desktop Onboarding
 
-1. **Download**: Grab **`antigravity-theme-v0.5.13-macos.zip`** or **`antigravity-theme-v0.5.13-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
+1. **Download**: Grab **`antigravity-theme-v0.5.14-macos.zip`** or **`antigravity-theme-v0.5.14-windows.zip`** from [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) and extract it.
 2. **One-Click Install (Double-Click Launchers)**:
 
 | Action | macOS (`Antigravity.app`) | Windows (`%LOCALAPPDATA%\Programs\Antigravity`) |
@@ -220,7 +220,7 @@ The self-updater enforces Ed25519 signature verification (`SHA256SUMS.txt.sig`) 
 
 ## Project Status & Local Development
 
-- **Current Version**: `v0.5.13`
+- **Current Version**: `v0.5.14`
 - **Distribution**: [GitHub Releases](https://github.com/Django9944/antigravity-theme/releases) (`ZIP` bundles + `SHA256SUMS.txt`) & [npm (`@django9944/antigravity-theme`)](https://www.npmjs.com/package/@django9944/antigravity-theme)
 - **License**: [MIT License](./LICENSE)
 
@@ -256,7 +256,11 @@ pnpm preview          # Launch interactive 3-pane preview at http://127.0.0.1:41
 
 <!-- RELEASE_HISTORY:START -->
 
-### [v0.5.13](https://github.com/Django9944/antigravity-theme/releases/tag/v0.5.13) (Latest Release)
+### [v0.5.14](https://github.com/Django9944/antigravity-theme/releases/tag/v0.5.14) (Latest Release)
+
+- Automated patch release: fix(runtime): support localized and tiling maximized side-pane occlusion (#173) (`2e214eb`)
+
+### [v0.5.13](https://github.com/Django9944/antigravity-theme/releases/tag/v0.5.13)
 
 - Automated patch release: fix(autoheal): release write lock in finally block on Windows (#170) (`f7dd77c`)
 
