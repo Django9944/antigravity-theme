@@ -168,7 +168,8 @@ export function startEngineLifecycle() {
             observedMaximizeBtns.add(btn);
             maximizeObs.observe(btn, {
                 attributes: true,
-                attributeFilter: ['aria-label']
+                attributeFilter: ['aria-label', 'title', 'aria-pressed', 'data-state', 'data-maximized'],
+                childList: true
             });
         }
     }

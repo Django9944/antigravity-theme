@@ -138,6 +138,20 @@ html[data-ag-custom-theme][data-aux-pane-maximized="true"] .agy-sheet > div.rela
   pointer-events: none !important;
 }
 
+html[data-ag-custom-theme][data-aux-pane-maximized="true"] [data-ag-aux-maximized-pane="true"]:not([data-has-browser-hole="true"]):not(:has([data-has-browser-hole="true"])) {
+  background-color: var(--ag-base-bg) !important;
+  background-image: var(--ag-mesh) !important;
+  background-position: 0 0 !important;
+  background-size: 100vw 100vh !important;
+  background-attachment: fixed !important;
+  background-repeat: no-repeat !important;
+}
+
+html[data-ag-custom-theme][data-aux-pane-maximized="true"] .agy-sheet :has(> [data-ag-aux-maximized-pane="true"]) > :not([data-ag-aux-maximized-pane="true"]):not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]):not([data-testid="media-modal"]) {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 /* ---------- 4. macOS Frameless Titlebar No-Drag Click Protection ---------- */
 #antigravity-theme-selector,
 #antigravity-theme-selector *,

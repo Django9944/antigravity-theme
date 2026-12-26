@@ -1721,4 +1721,155 @@ describe('Desktop Runtime Engine (dist/runtime/current.js)', () => {
     );
     expect(hotUpdateBanner.style.display).toBe('flex');
   });
+
+  it('detects localized Chinese, attribute, SVG icon, and tiling maximized side panes and cleans up markers', async () => {
+    const win = createWindow((w) => {
+      Object.defineProperty(w.navigator, 'language', { configurable: true, value: 'zh-CN' });
+      w.document.body.innerHTML = `
+        <div class="agy-sheet" data-sheet-inset="true">
+          <div class="relative flex w-full h-full outline-none">
+            <div id="main-pane" class="flex flex-1" data-pane-id="main">Main</div>
+            <div id="aux-wrapper" data-tiling-pane="">
+              <div id="aux-pane" data-pane-id="aux">
+                <div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>
+                <button id="max-btn" type="button" data-testid="toggle-maximize-pane" aria-label="最大化窗格">
+                  <svg class="lucide lucide-maximize-2"></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    });
+
+    win.eval(RUNTIME_JS);
+    const root = win.document.documentElement;
+    const sheet = assertDefined(win.document.querySelector('.agy-sheet'), 'sheet');
+    const auxWrapper = assertDefined(win.document.getElementById('aux-wrapper'), 'aux-wrapper');
+    const mainPane = assertDefined(win.document.getElementById('main-pane'), 'main-pane');
+    const maxBtn = assertDefined(win.document.getElementById('max-btn'), 'max-btn');
+
+    // Initial state: maximize label means not maximized
+    expect(root.hasAttribute('data-aux-pane-maximized')).toBe(false);
+    expect(auxWrapper.hasAttribute('data-ag-aux-maximized-pane')).toBe(false);
+    expect(sheet.hasAttribute('data-ag-aux-maximized-pane')).toBe(false);
+    expect(mainPane.hasAttribute('data-ag-aux-maximized-pane')).toBe(false);
+
+    // 1) Localized Chinese aria-label
+    maxBtn.setAttribute('aria-label', '还原窗格');
+    await flushMicrotasks();
+    expect(root.getAttribute('data-aux-pane-maximized')).toBe('true');
+    expect(auxWrapper.getAttribute('data-ag-aux-maximized-pane')).toBe('true');
+    expect(sheet.hasAttribute('data-ag-aux-maximized-pane')).toBe(false);
+    expect(mainPane.hasAttribute('data-ag-aux-maximized-pane')).toBe(false);
+
+    // Restore back to non-maximized
+    maxBtn.setAttribute('aria-label', '最大化窗格');
+    await flushMicrotasks();
+    expect(root.hasAttribute('data-aux-pane-maximized')).toBe(false);
+    expect(auxWrapper.hasAttribute('data-ag-aux-maximized-pane')).toBe(false);
+
+    // 2) Localized title attribute
+    maxBtn.removeAttribute('aria-label');
+    maxBtn.setAttribute('title', '退出全屏');
+    await flushMicrotasks();
+    expect(root.getAttribute('data-aux-pane-maximized')).toBe('true');
+    expect(auxWrapper.getAttribute('data-ag-aux-maximized-pane')).toBe('true');
+
+    // 3) Explicit aria-pressed state attribute
+    maxBtn.removeAttribute('title');
+    await flushMicrotasks();
+    expect(root.hasAttribute('data-aux-pane-maximized')).toBe(false);
+
+    maxBtn.setAttribute('aria-pressed', 'true');
+    await flushMicrotasks();
+    expect(root.getAttribute('data-aux-pane-maximized')).toBe('true');
+    expect(auxWrapper.getAttribute('data-ag-aux-maximized-pane')).toBe('true');
+
+    // 4) SVG icon swap (childList)
+    maxBtn.removeAttribute('aria-pressed');
+    await flushMicrotasks();
+    expect(root.hasAttribute('data-aux-pane-maximized')).toBe(false);
+
+    maxBtn.innerHTML = '<svg class="lucide lucide-minimize-2"></svg>';
+    await flushMicrotasks();
+    expect(root.getAttribute('data-aux-pane-maximized')).toBe('true');
+    expect(auxWrapper.getAttribute('data-ag-aux-maximized-pane')).toBe('true');
+
+    // Switching to stock removes both markers
+    const engine = (
+      win as unknown as {
+        __antigravityThemeEngine: { setTheme(id: string): boolean; dispose(): void };
+      }
+    ).__antigravityThemeEngine;
+    engine.setTheme('stock');
+    expect(root.hasAttribute('data-aux-pane-maximized')).toBe(false);
+    expect(auxWrapper.hasAttribute('data-ag-aux-maximized-pane')).toBe(false);
+
+    // Re-enabling custom theme restores markers, and dispose() cleans them up
+    engine.setTheme('orbital');
+    expect(root.getAttribute('data-aux-pane-maximized')).toBe('true');
+    expect(auxWrapper.getAttribute('data-ag-aux-maximized-pane')).toBe('true');
+
+    engine.dispose();
+    expect(root.hasAttribute('data-aux-pane-maximized')).toBe(false);
+    expect(auxWrapper.hasAttribute('data-ag-aux-maximized-pane')).toBe(false);
+  });
+
+  it('marks only the auxiliary pane in legacy .agy-sheet layout and falls back to geometry when label is unknown', async () => {
+    const win = createWindow((w) => {
+      w.document.body.innerHTML = `
+        <div id="legacy-sheet" class="agy-sheet" data-sheet-inset="true">
+          <div class="relative flex w-full h-full outline-none">
+            <div id="legacy-main" class="flex flex-1">Main</div>
+            <div id="legacy-aux" class="flex absolute inset-0" style="position: absolute;">
+              <div data-testid="pane-titlebar-toolbar"><div class="flex"></div></div>
+              <button id="legacy-max-btn" type="button" data-testid="toggle-maximize-pane" aria-label="Toggle"></button>
+            </div>
+          </div>
+        </div>
+      `;
+    });
+
+    const sheet = assertDefined(win.document.getElementById('legacy-sheet'), 'legacy-sheet');
+    const mainPane = assertDefined(win.document.getElementById('legacy-main'), 'legacy-main');
+    const auxPane = assertDefined(win.document.getElementById('legacy-aux'), 'legacy-aux');
+
+    const setMockRect = (el: typeof sheet, left: number, top: number, width: number, height: number) => {
+      Object.defineProperty(el, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({
+          x: left,
+          y: top,
+          left,
+          top,
+          right: left + width,
+          bottom: top + height,
+          width,
+          height,
+          toJSON: () => ({}),
+        }),
+      });
+    };
+    setMockRect(sheet, 0, 0, 1200, 800);
+    setMockRect(mainPane, 0, 0, 1200, 800);
+    setMockRect(auxPane, 0, 0, 1200, 800);
+
+    win.eval(RUNTIME_JS);
+    const root = win.document.documentElement;
+    expect(root.getAttribute('data-aux-pane-maximized')).toBe('true');
+    expect(auxPane.getAttribute('data-ag-aux-maximized-pane')).toBe('true');
+    expect(sheet.hasAttribute('data-ag-aux-maximized-pane')).toBe(false);
+    expect(mainPane.hasAttribute('data-ag-aux-maximized-pane')).toBe(false);
+
+    // Restoring geometry removes markers
+    auxPane.setAttribute('style', 'position: relative;');
+    auxPane.className = 'flex';
+    setMockRect(auxPane, 800, 0, 400, 800);
+    const maxBtn = assertDefined(win.document.getElementById('legacy-max-btn'), 'legacy-max-btn');
+    maxBtn.setAttribute('data-state', 'normal');
+    await flushMicrotasks();
+    expect(root.hasAttribute('data-aux-pane-maximized')).toBe(false);
+    expect(auxPane.hasAttribute('data-ag-aux-maximized-pane')).toBe(false);
+  });
 });
