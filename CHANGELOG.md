@@ -3,6 +3,12 @@
 All notable changes to `@django9944/antigravity-theme` will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and is managed with [Changesets](https://github.com/changesets/changesets).
 
+## 0.5.15
+
+### Patch Changes
+
+- Automated patch release: build(deps-dev): bump the dev-dependencies group with 2 updates (#176) (`a3ceb84`)
+
 ## 0.5.14
 
 ### Patch Changes
