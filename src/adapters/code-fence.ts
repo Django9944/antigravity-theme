@@ -78,6 +78,8 @@ export function emitCodeFenceTheme(ir: SemanticIR): CodeFenceThemeDocument {
         'support.class',
         'storage.modifier.lifetime',
         'entity.name.lifetime',
+        'storage.type.primitive.rust',
+        'storage.type.numeric.rust',
       ],
       settings: { foreground: ir.code.type },
     },

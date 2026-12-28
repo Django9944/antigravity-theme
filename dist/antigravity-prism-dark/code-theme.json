@@ -88,7 +88,9 @@
         "support.type",
         "support.class",
         "storage.modifier.lifetime",
-        "entity.name.lifetime"
+        "entity.name.lifetime",
+        "storage.type.primitive.rust",
+        "storage.type.numeric.rust"
       ],
       "settings": {
         "foreground": "#5cd0dc"
